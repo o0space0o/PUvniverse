@@ -2,7 +2,7 @@
 
 > The screenshots and recording may show an earlier build.
 
-![PUvniverse Flight deck and universe controls on Windows](Media/PUvniverse%20Windows.png)
+![PUvniverse flight controls and Chillzone on Windows](Media/PUvniverse%20Windows.png)
 
 [Download the flight recording (MP4)](Media/PUvniverse%20recording.mp4?raw=true)
 
@@ -17,7 +17,7 @@ To render on the CPU, add `--cpu` when launching either executable from PowerShe
 
 ## Screenshots
 
-<a href="Media/PUvniverse%20Verdant.png"><img src="Media/PUvniverse%20Verdant.png" alt="PUvniverse observatory with the Verdant palette" width="49%"></a>
+<a href="Media/PUvniverse%20Verdant.png"><img src="Media/PUvniverse%20Verdant.png" alt="PUvniverse 4K scene with the Verdant palette" width="49%"></a>
 <a href="Media/PUvniverse%204K%20scene.png"><img src="Media/PUvniverse%204K%20scene.png" alt="PUvniverse scene exported at 3840 × 2160" width="49%"></a>
 
 ## Browser observatory
