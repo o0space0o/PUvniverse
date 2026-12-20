@@ -287,7 +287,7 @@ function draw(now) {
       inkingAt = now + 32;
     }
     renderer.present(time, settings, canvas.width / main.clientWidth, inkTime, particleInterface.travel,
-      particleInterface.chillzone.videoBounds);
+      particleInterface.chillzone.videoPreview);
   }
   dirty = false;
   if (!document.hidden) frame = requestAnimationFrame(draw);

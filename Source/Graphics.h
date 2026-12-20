@@ -14,7 +14,7 @@ namespace star
     struct MenuTravel
     {
         D2D1_RECT_F bounds{};
-        D2D1_RECT_F video{};
+        D2D1_ROUNDED_RECT video{};
         D2D1_POINT_2F icon{};
         float progress = 0;
         bool chillzone = false;

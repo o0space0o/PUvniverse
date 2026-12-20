@@ -1325,6 +1325,7 @@ uniform sampler2D SourceA, SourceB, InterfaceMask;
 uniform vec2 interfaceFrame; // CSS pixel scale and animation time
 uniform vec4 menuBounds;
 uniform vec4 videoBounds;
+uniform vec2 videoRadii;
 struct FullscreenVaryings { vec2 uv; };
 vec3 LinearToSrgb(vec3 c)
 {
@@ -1412,7 +1413,9 @@ vec3 ParticleInterface(vec3 scene)
     vec2 distanceFromCenter = abs(position - anchor - offset);
     float footprint = 1.0 - smoothstep(pitch * 0.29, pitch * 0.54, max(distanceFromCenter.x, distanceFromCenter.y));
     if (all(greaterThanEqual(position, videoBounds.xy)) && all(lessThan(position, videoBounds.zw))) {
-        return mix(pixel.rgb, inkSample.rgb, .24) * (.87 + .16 * footprint);
+        vec2 edge = min(position - videoBounds.xy, videoBounds.zw - position);
+        vec2 corner = max(1.0 - edge / videoRadii, 0.0);
+        if (dot(corner, corner) <= 1.0) return mix(pixel.rgb, inkSample.rgb, .24) * (.87 + .16 * footprint);
     }
     vec3 background = backdrop * (1.0 - darkBed.a) + darkBed.rgb;
     float brightness = dot(background, luma);

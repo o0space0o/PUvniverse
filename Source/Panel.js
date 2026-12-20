@@ -23,7 +23,8 @@ function paint(now) {
   panel.render(ctx, width / scale, height / scale, motion.matches ? 0 : now / 1000);
   pixels.set(ctx.getImageData(0, 0, width, height).data);
   drawing = true;
-  bridge.postMessage(["frame", version, ...(panel.videoBounds ?? [0, 0, 0, 0])].join(" "));
+  const { bounds = [0, 0, 0, 0], radii = [0, 0] } = panel.videoPreview ?? {};
+  bridge.postMessage(["frame", version, ...bounds, ...radii].join(" "));
 }
 
 bridge.addEventListener("sharedbufferreceived", event => {

@@ -75,7 +75,7 @@ namespace star
         bool pressed = false;
         bool hovered = false;
         RECT rect{};
-        D2D1_RECT_F video{};
+        D2D1_ROUNDED_RECT video{};
         float scale = 0;
         UINT version = 0;
         UINT width = 0, height = 0;
@@ -185,10 +185,12 @@ namespace star
                 if (code) PostMessageW(window, WM_KEYDOWN, code, 0);
             }
             UINT generation = 0;
-            D2D1_RECT_F bounds{};
-            if (!buffer || swscanf_s(message.c_str(), L"frame %u %f %f %f %f", &generation, &bounds.left,
-                &bounds.top, &bounds.right, &bounds.bottom) != 5 || generation != version) return;
-            video = { bounds.left + rect.left, bounds.top + rect.top, bounds.right + rect.left, bounds.bottom + rect.top };
+            D2D1_ROUNDED_RECT preview{};
+            auto& bounds = preview.rect;
+            if (!buffer || swscanf_s(message.c_str(), L"frame %u %f %f %f %f %f %f", &generation, &bounds.left,
+                &bounds.top, &bounds.right, &bounds.bottom, &preview.radiusX, &preview.radiusY) != 7 || generation != version) return;
+            preview.rect = { bounds.left + rect.left, bounds.top + rect.top, bounds.right + rect.left, bounds.bottom + rect.top };
+            video = preview;
             BYTE* bytes = nullptr;
             if (FAILED(buffer->get_Buffer(&bytes))) return;
             // Direct2D uses premultiplied BGRA, Canvas supplies straight RGBA.
@@ -258,7 +260,7 @@ namespace star
     void Chillzone::ReleaseTarget() { if (state_) state_->bitmap.Reset(); }
     bool Chillzone::Typing() const { return state_ && state_->typing; }
     bool Chillzone::Failed() const { return state_ && state_->failed; }
-    D2D1_RECT_F Chillzone::VideoBounds() const { return state_ ? state_->video : D2D1_RECT_F{}; }
+    D2D1_ROUNDED_RECT Chillzone::VideoPreview() const { return state_ ? state_->video : D2D1_ROUNDED_RECT{}; }
 
     bool Chillzone::Draw(ID2D1RenderTarget* rt, D2D1_RECT_F bounds, float scale)
     {

@@ -15,7 +15,7 @@ namespace star
         bool Draw(ID2D1RenderTarget* target, D2D1_RECT_F bounds, float scale);
         bool Mouse(UINT message, WPARAM keys, LPARAM coordinates);
         bool Typing() const;
-        D2D1_RECT_F VideoBounds() const;
+        D2D1_ROUNDED_RECT VideoPreview() const;
         bool Failed() const;
 
     private:

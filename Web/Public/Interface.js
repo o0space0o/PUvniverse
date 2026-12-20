@@ -311,7 +311,7 @@ export class ParticleInterface {
   }
 
   draw(width, height, time, dt, reduced, orbits) {
-    this.chillzone.videoBounds = null;
+    this.chillzone.videoPreview = null;
     this.updateTransition(reduced);
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;

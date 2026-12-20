@@ -9,6 +9,7 @@ cbuffer InterfaceFrame : register(b3)
     float4 menuBounds;
     float4 dock; // title icon center in DIPs, progress and current panel
     float4 videoBounds;
+    float2 videoRadii;
 };
 
 struct Vertex
@@ -51,7 +52,10 @@ float4 ParticleInterfacePS(Vertex vertex) : SV_Target
     if (all(vertex.position.xy >= videoBounds.xy) && all(vertex.position.xy < videoBounds.zw))
     {
         // Preserve the feed's own colors, including faces and bright screen content.
-        return float4(lerp(pixel.rgb, sample.rgb, 0.24) * (0.87 + 0.16 * footprint), 1.0);
+        const float2 edge = min(vertex.position.xy - videoBounds.xy, videoBounds.zw - vertex.position.xy);
+        const float2 corner = max(1.0 - edge / videoRadii, 0.0);
+        if (dot(corner, corner) <= 1.0)
+            return float4(lerp(pixel.rgb, sample.rgb, 0.24) * (0.87 + 0.16 * footprint), 1.0);
     }
     float3 background = backdrop * (1.0 - darkBed.a) + darkBed.rgb;
     const float brightness = dot(background, luma);

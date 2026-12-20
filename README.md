@@ -132,4 +132,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1 -Architecture ar
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1 -Architecture x64
 ```
 
-The script compiles the shaders, embeds resources, and links the selected native executable. Use `-KeepIntermediate` to retain the generated shader bytecode and object files under `Build`.
+The script writes `Build\Arm64\PUvniverse.exe` or `Build\X64\PUvniverse.exe`. Both builds can share the same project folder. Use `-KeepIntermediate` to retain the generated shader bytecode and object files alongside the selected build.

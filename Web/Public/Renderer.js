@@ -309,8 +309,10 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, this.interfaceMask);
     gl.uniform1i(final.uniform.InterfaceMask, 2);
     gl.uniform2f(final.uniform.interfaceFrame, scale, inkTime);
-    if (video) gl.uniform4fv(final.uniform.videoBounds, video);
-    else gl.uniform4f(final.uniform.videoBounds, 0, 0, 0, 0);
+    if (video) {
+      gl.uniform4fv(final.uniform.videoBounds, video.bounds);
+      gl.uniform2fv(final.uniform.videoRadii, video.radii);
+    } else gl.uniform4f(final.uniform.videoBounds, 0, 0, 0, 0);
     if (travel) {
       gl.uniform4f(final.uniform.menuBounds, scale * travel.x, scale * travel.y,
         scale * (travel.x + travel.width), scale * (travel.y + travel.height));

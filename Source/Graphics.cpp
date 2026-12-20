@@ -144,7 +144,7 @@ namespace star
         if (!LoadShader(IDR_SHADER_MENU_PS, L"MenuPS", menuPS_, error)) return false;
 
         D3D11_BUFFER_DESC interfaceDesc{};
-        interfaceDesc.ByteWidth = 16 * sizeof(float);
+        interfaceDesc.ByteWidth = 20 * sizeof(float);
         interfaceDesc.Usage = D3D11_USAGE_DEFAULT;
         interfaceDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         hr = device_->CreateBuffer(&interfaceDesc, nullptr, &interfaceConstants_);
@@ -258,12 +258,13 @@ namespace star
 
     void Graphics::DrawParticleInterface(float dpi, float time, const MenuTravel& menu)
     {
-        const float constants[16] = {
+        const float constants[20] = {
             static_cast<float>(width_), static_cast<float>(height_), dpi, time,
             std::round(menu.bounds.left * dpi), std::round(menu.bounds.top * dpi),
             std::round(menu.bounds.right * dpi), std::round(menu.bounds.bottom * dpi),
             menu.icon.x, menu.icon.y, menu.progress, menu.chillzone ? 1.0f : 0.0f,
-            menu.video.left, menu.video.top, menu.video.right, menu.video.bottom
+            menu.video.rect.left, menu.video.rect.top, menu.video.rect.right, menu.video.rect.bottom,
+            menu.video.radiusX, menu.video.radiusY, 0.0f, 0.0f
         };
         context_->CopyResource(sceneCopy_.Get(), backBuffer_.Get());
         context_->UpdateSubresource(interfaceConstants_.Get(), 0, nullptr, constants, 0, 0);

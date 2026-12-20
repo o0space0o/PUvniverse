@@ -4,6 +4,8 @@ const cyan = "#67edff";
 const violet = "#cf9aff";
 const white = "#f4f8ff";
 const soft = "#adbed9";
+const previewInset = 4;
+const previewCorner = 12;
 const marks = [cyan, violet, "#ffcb75", "#8af6cc", "#ff96c7", "#a9afff", "#ff9f87"];
 const icons = {
   bubble: "M-7 6C-16 -2 -10 -10 0 -10C16 -10 16 8 0 8L-2 8L-9 12Z M-5 0h.4 M0 0h.4 M5 0h.4",
@@ -282,7 +284,7 @@ export class Chillzone {
     const h = Math.min(860, height / scale, 536 + liveRows + (preview ? (portrait ? 312 : 248) : 0) +
       (voice ? 34 : 0) + Math.max(0, this.room.messages.length - 4) * 28);
     const compact = preview && h < 790;
-    this.videoBounds = null;
+    this.videoPreview = null;
     const left = width - 434 * scale;
     const controls = this.controls;
     place(controls, left, 0, 434, h);
@@ -344,8 +346,15 @@ export class Chillzone {
       // Reserve the controls, footer and complete chat lines before fitting the feed.
       const reserved = 42 + 103 + 136 + (voice ? 30 : 0) + (compact ? 56 : 84);
       const maxHeight = Math.min(portrait ? 278 : 214, h - y - reserved);
-      const videoHeight = Math.min(366 / ratio, maxHeight);
-      this.preview(ctx, y + 12, videoHeight, videoHeight * ratio, time, h);
+      const top = y + 12;
+      // The arc bows left between these endpoints, so the entire frame fits inside it.
+      const innerLeft = Math.max(81, Math.max(arc(h, top - previewInset),
+        arc(h, top + maxHeight + previewInset)) + 20) + previewInset;
+      const innerRight = 404 - previewInset;
+      const videoHeight = Math.min((innerRight - innerLeft) / ratio, maxHeight);
+      const videoWidth = videoHeight * ratio;
+      const left = (innerLeft + innerRight - videoWidth) / 2;
+      this.preview(ctx, left, top, videoWidth, videoHeight, time, h);
       y += videoHeight + 42;
     }
     this.actions(ctx, y + 12);
@@ -361,7 +370,7 @@ export class Chillzone {
     ctx.restore();
   }
 
-  preview(ctx, top, height, width, time, h) {
+  preview(ctx, left, top, width, height, time, h) {
     const room = this.room;
     const watching = room.watching;
     const source = watching?.source ?? room.calls.get("visual").source;
@@ -372,24 +381,33 @@ export class Chillzone {
       video.play().catch(() => {});
     }
     const bottom = top + height;
-    const left = 224 - width / 2;
+    const radius = Math.min(previewCorner - previewInset, width / 2, height / 2);
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(left - 4, top - 4, width + 8, height + 8, 10);
+    ctx.roundRect(left - previewInset, top - previewInset, width + 2 * previewInset,
+      height + 2 * previewInset, radius + previewInset);
     ctx.fillStyle = "#020819ed";
     ctx.fill();
-    if (video.readyState >= 2 && video.videoWidth) {
-      ctx.drawImage(video, left, top, width, height);
-      const matrix = ctx.getTransform();
-      const x = matrix.e + left * matrix.a, y = matrix.f + top * matrix.d;
-      this.videoBounds = [x, y, x + width * matrix.a, y + height * matrix.d];
-    } else label(ctx, "Connecting…", 224, top + height / 2, soft, 14, "center");
     ctx.setLineDash([1.3, 2.7]);
     ctx.lineDashOffset = -time * 3;
     ctx.strokeStyle = cyan;
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.restore();
+    if (video.readyState >= 2 && video.videoWidth) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(left, top, width, height, radius);
+      ctx.clip();
+      ctx.drawImage(video, left, top, width, height);
+      ctx.restore();
+      const matrix = ctx.getTransform();
+      const x = matrix.e + left * matrix.a, y = matrix.f + top * matrix.d;
+      this.videoPreview = {
+        bounds: [x, y, x + width * matrix.a, y + height * matrix.d],
+        radii: [radius * matrix.a, radius * matrix.d],
+      };
+    } else label(ctx, "Connecting…", left + width / 2, top + height / 2, soft, 14, "center");
     const orbitX = arc(h, top + height / 2);
     dot(ctx, orbitX, top + height / 2, 14, "#06243d");
     icon(ctx, source, orbitX, top + height / 2, cyan, .72);

@@ -306,7 +306,7 @@ namespace star
             bool waiting = false;
             if (showingRoom_)
             {
-                if (chillzone_.Draw(rt, room, dpiScale_)) menu.video = chillzone_.VideoBounds();
+                if (chillzone_.Draw(rt, room, dpiScale_)) menu.video = chillzone_.VideoPreview();
                 else
                 {
                     waiting = !chillzone_.Failed();

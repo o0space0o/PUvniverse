@@ -22,7 +22,7 @@ Wrangler runs `Prepare.mjs` to copy the shared Chillzone modules into `Public/Sh
 
 Chat, presence and WebRTC signaling use WebSockets. The Worker forwards session descriptions and ICE candidates only between the participants establishing a connection. Media flows between devices with Cloudflare's free STUN service for address discovery. The app needs no SFU credentials or TURN configuration.
 
-The Windows preview built with `Build.ps1 -LocalChillzone` connects to the local Worker on port 8788. Regular builds use the production route.
+The Windows preview built with `Build.ps1 -LocalChillzone` writes `PUvniverse.exe` under `Build\Preview\Arm64` or `Build\Preview\X64`. It connects to the local Worker on port 8788. Regular builds use the production route.
 
 On refresh the browser revalidates the page and its assets against Cloudflare’s ETags. Matching content returns `304 Not Modified`, so the browser can reuse the saved copy. Changed content is downloaded with its new ETag.
 

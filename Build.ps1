@@ -21,18 +21,13 @@ foreach ($tool in @($fxc, $rc, $vsDevCmd)) {
 }
 
 # Load the selected MSVC target toolchain into this process.
-$environment = cmd /c "`"$vsDevCmd`" -no_logo -arch=$Architecture -host_arch=x64 >nul && set"
+$environment = cmd.exe /c "`"$vsDevCmd`" -no_logo -arch=$Architecture -host_arch=x64 >nul && set"
 if ($LASTEXITCODE -ne 0) { throw "The $Architecture developer environment could not be initialized." }
 foreach ($line in $environment) {
     if ($line -match '^([^=]+)=(.*)$') {
         [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
     }
 }
-
-$build = Join-Path $root 'Build'
-$generated = Join-Path $build 'Generated'
-$objects = Join-Path $build "Objects\$Architecture"
-New-Item -ItemType Directory -Force -Path $generated, $objects | Out-Null
 
 $sdkVersion = '1.0.4370.26'
 $sdkRoot = Join-Path $env:LOCALAPPDATA "PUvniverse\WebView2 SDK\$sdkVersion"
@@ -77,44 +72,68 @@ $shaders = @(
     @{ name = 'Atlas';          profile = 'cs_5_0'; entry = 'main';          src = 'Shaders\Atlas.hlsl' }
 )
 
-Write-Host 'Compiling shaders...'
-foreach ($shader in $shaders) {
-    $output = Join-Path $generated ($shader.name + '.cso')
-    & $fxc /nologo /T $shader.profile /E $shader.entry /O3 /Fo $output $shader.src | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Shader compilation failed: $($shader.name)" }
-}
-
-Write-Host 'Compiling resources...'
-$resourceObject = Join-Path $objects 'Resources.res'
-& $rc /nologo /fo $resourceObject Resources\Resources.rc
-if ($LASTEXITCODE -ne 0) { throw 'Resource compilation failed.' }
-
-Write-Host "Compiling and linking PUvniverse for $Architecture..."
-$executable = if ($Architecture -eq 'x64') { 'PUvniverse x64.exe' } else { 'PUvniverse.exe' }
-if ($LocalChillzone) { $executable = "Build\Chillzone preview $Architecture.exe" }
-# Windows PowerShell 5.1 does not re-quote array elements, so paths with spaces carry explicit quotes.
-$sources = Get-ChildItem -Path 'Source' -Filter '*.cpp' | ForEach-Object { '"' + $_.FullName + '"' }
-$linkArgs = @(
-    '/nologo', '/std:c++20', '/O2', '/MT', '/EHsc', '/W3', '/utf-8', '/DNOMINMAX', '/DUNICODE', '/D_UNICODE',
-    '/ISource', '/IResources', ('/I"{0}\include"' -f $native),
-    ('/Fo"{0}\\"' -f $objects),
-    ('/Fe:"{0}"' -f $executable)
-) + $(if ($LocalChillzone) { '/DCHILLZONE_LOCAL' }) + $sources + @(
-    '/link', ('"' + $resourceObject + '"'), '/MANIFEST:NO', "/MACHINE:$Architecture",
-    'd3d11.lib', 'dxgi.lib', 'd2d1.lib', 'dwrite.lib', 'windowscodecs.lib', 'dwmapi.lib',
-    'user32.lib', 'gdi32.lib', 'shell32.lib', 'ole32.lib', 'uuid.lib', 'dcomp.lib', 'shlwapi.lib', 'version.lib', 'advapi32.lib',
-    ('"{0}\{1}\WebView2LoaderStatic.lib"' -f $native, $Architecture)
-)
-& cl.exe @linkArgs
-if ($LASTEXITCODE -ne 0) { throw 'Compilation or linking failed.' }
-
-if (-not $KeepIntermediate -and -not $LocalChillzone) {
-    $buildDirectory = Get-Item -LiteralPath $build
-    if ($buildDirectory.FullName -ne $build -or ($buildDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "Unexpected build output directory: $($buildDirectory.FullName)"
+$architectureFolder = if ($Architecture -eq 'arm64') { 'Arm64' } else { 'X64' }
+$build = Join-Path $root 'Build'
+$outputRoot = if ($LocalChillzone) { Join-Path $build 'Preview' } else { $build }
+$outputDirectory = Join-Path $outputRoot $architectureFolder
+foreach ($directory in @($build, $outputRoot, $outputDirectory) | Select-Object -Unique) {
+    $item = New-Item -ItemType Directory -Force -Path $directory
+    if ($item.FullName -ne $directory -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Unexpected build directory: $directory"
     }
-    Remove-Item -LiteralPath $buildDirectory.FullName -Recurse -Force
+}
+$executable = Join-Path $outputDirectory 'PUvniverse.exe'
+$intermediate = Join-Path $outputDirectory ("Intermediate " + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $intermediate | Out-Null
+
+try {
+    Write-Host 'Compiling shaders...'
+    foreach ($shader in $shaders) {
+        $output = Join-Path $intermediate ($shader.name + '.cso')
+        & $fxc /nologo /T $shader.profile /E $shader.entry /O3 /Fo $output $shader.src | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Shader compilation failed: $($shader.name)" }
+    }
+
+    Write-Host 'Compiling resources...'
+    $resourceObject = Join-Path $intermediate 'Resources.res'
+    & $rc /nologo /I $intermediate /fo $resourceObject 'Resources\Resources.rc'
+    if ($LASTEXITCODE -ne 0) { throw 'Resource compilation failed.' }
+
+    Write-Host "Compiling and linking PUvniverse for $Architecture..."
+    $linkedExecutable = Join-Path $intermediate 'PUvniverse.exe'
+    # Windows PowerShell 5.1 needs explicit quotes for paths in native argument arrays.
+    $sources = Get-ChildItem -LiteralPath 'Source' -Filter '*.cpp' -File | ForEach-Object { '"' + $_.FullName + '"' }
+    $linkArgs = @(
+        '/nologo', '/std:c++20', '/O2', '/MT', '/EHsc', '/W3', '/utf-8', '/DNOMINMAX', '/DUNICODE', '/D_UNICODE',
+        '/ISource', '/IResources', ('/I"{0}\include"' -f $native),
+        ('/Fo"{0}\\"' -f $intermediate),
+        ('/Fe:"{0}"' -f $linkedExecutable)
+    ) + $(if ($LocalChillzone) { '/DCHILLZONE_LOCAL' }) + $sources + @(
+        '/link', ('"' + $resourceObject + '"'), '/MANIFEST:NO', "/MACHINE:$Architecture",
+        'd3d11.lib', 'dxgi.lib', 'd2d1.lib', 'dwrite.lib', 'windowscodecs.lib', 'dwmapi.lib',
+        'user32.lib', 'gdi32.lib', 'shell32.lib', 'ole32.lib', 'uuid.lib', 'dcomp.lib', 'shlwapi.lib', 'version.lib', 'advapi32.lib',
+        ('"{0}\{1}\WebView2LoaderStatic.lib"' -f $native, $Architecture)
+    )
+    & cl.exe @linkArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Compilation or linking failed.' }
+
+    if ([IO.File]::Exists($executable)) {
+        [IO.File]::Replace($linkedExecutable, $executable, [NullString]::Value)
+    } else {
+        [IO.File]::Move($linkedExecutable, $executable)
+    }
+} finally {
+    if ($KeepIntermediate) {
+        Write-Host "Intermediate files kept in $intermediate"
+    } else {
+        $scratch = Get-Item -LiteralPath $intermediate
+        if ($scratch.FullName -ne $intermediate -or $scratch.Parent.FullName -ne $outputDirectory -or
+            ($scratch.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Unexpected intermediate directory: $($scratch.FullName)"
+        }
+        Remove-Item -LiteralPath $scratch.FullName -Recurse -Force
+    }
 }
 
-$exe = Get-Item -LiteralPath (Join-Path $root $executable)
-Write-Host ("Built {0} ({1:N0} bytes)" -f $exe.Name, $exe.Length)
+$exe = Get-Item -LiteralPath $executable
+Write-Host ("Built {0} ({1:N0} bytes)" -f $exe.FullName, $exe.Length)
