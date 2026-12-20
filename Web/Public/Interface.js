@@ -1,0 +1,345 @@
+// Canvas supplies the same color and coverage mask as Windows Direct2D.
+// The DOM controls remain the input targets and accessibility surface.
+const box = (element) => element.getBoundingClientRect();
+const visible = (element) => !element.hidden && element.getClientRects().length > 0;
+const ink = "#f2f6ff";
+const soft = "#a4b3ce";
+const cyan = "#7fe4ff";
+
+function gradient(ctx, x0, y0, x1, y1, stops) {
+  const fill = ctx.createLinearGradient(x0, y0, x1, y1);
+  for (const [position, color] of stops) fill.addColorStop(position, color);
+  return fill;
+}
+
+function rounded(ctx, x, y, width, height, radius, fill, border) {
+  if (width <= 0 || height <= 0) return;
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, height, radius);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (border) { ctx.lineWidth = 1; ctx.strokeStyle = border; ctx.stroke(); }
+}
+
+function dot(ctx, x, y, radius, color) {
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function line(ctx, color, width, ...points) {
+  ctx.beginPath();
+  ctx.moveTo(...points[0]);
+  for (const point of points.slice(1)) ctx.lineTo(...point);
+  ctx.lineWidth = width;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+}
+
+function separator(ctx, x, y, width) {
+  ctx.fillStyle = gradient(ctx, x, y, x + width, y, [[0, "#ffffff05"], [.5, "#d2e4ff1c"], [1, "#ffffff05"]]);
+  ctx.fillRect(x, y - .5, width, 1);
+}
+
+function text(ctx, node, color) {
+  const bounds = box(node);
+  if (!bounds.width || !bounds.height) return;
+  const style = getComputedStyle(node);
+  ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  ctx.fillStyle = color ?? style.color;
+  ctx.textBaseline = "middle";
+  const left = bounds.x + parseFloat(style.paddingLeft);
+  const right = bounds.right - parseFloat(style.paddingRight);
+  ctx.textAlign = style.textAlign === "right" ? "right" : "left";
+  ctx.fillText(node.textContent, ctx.textAlign === "right" ? right : left, bounds.y + bounds.height * .5, right - left + 2);
+}
+
+export function drawMark(ctx, { x, y, width }, time, accent = "#9cdcff") {
+  const scale = width / 72;
+  ctx.save();
+  ctx.translate(x + width * .5, y + width * .5);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = accent;
+  for (let orbit = 0; orbit < 3; orbit++) {
+    const tilt = orbit * Math.PI / 3 + .35;
+    const cosine = Math.cos(tilt), sine = Math.sin(tilt);
+    for (let index = 0; index < 19; index++) {
+      const angle = index * Math.PI * 2 / 19 + (orbit % 2 ? -1 : 1) * time * .72;
+      const x = 25 * Math.cos(angle), y = 10.2 * Math.sin(angle);
+      const size = index % 8 === 0 ? 3.5 : 2;
+      ctx.globalAlpha = .46 + .47 * Math.abs(Math.sin(angle + orbit));
+      ctx.fillRect(x * cosine - y * sine - size / 2, x * sine + y * cosine - size / 2, size, size);
+    }
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillRect(-2.2, -2.2, 4.4, 4.4);
+  ctx.restore();
+}
+
+const icons = new WeakMap();
+
+function vectorIcon(ctx, svg, color) {
+  const rect = box(svg);
+  const view = svg.viewBox.baseVal;
+  ctx.save();
+  ctx.translate(rect.x, rect.y);
+  ctx.scale(rect.width / view.width, rect.height / view.height);
+  for (const shape of svg.children) {
+    let path = icons.get(shape);
+    if (!path) {
+      const number = (attribute) => Number(shape.getAttribute(attribute));
+      path = new Path2D(shape.getAttribute("d") ?? undefined);
+      if (shape.localName === "circle") path.arc(number("cx"), number("cy"), number("r"), 0, 2 * Math.PI);
+      if (shape.localName === "rect") path.roundRect(number("x"), number("y"), number("width"), number("height"), number("rx"));
+      icons.set(shape, path);
+    }
+    const fill = shape.getAttribute("fill");
+    if (fill && fill !== "none") {
+      ctx.fillStyle = fill === "currentColor" ? color : fill;
+      ctx.fill(path);
+    }
+    if (shape.hasAttribute("stroke")) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Number(shape.getAttribute("stroke-width"));
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.stroke(path);
+    }
+  }
+  ctx.restore();
+}
+
+function focus(ctx, element) {
+  if (!element.matches(":focus-visible")) return;
+  const { x, y, width, height } = box(element);
+  ctx.save();
+  ctx.setLineDash([1, 2]);
+  rounded(ctx, x - 1, y - 1, width + 2, height + 2, 5, null, cyan);
+  ctx.restore();
+}
+
+function titleIcon(ctx, action, x, y, color, hidden) {
+  if (action === "still") {
+    rounded(ctx, x - 8.5, y - 6.5, 17, 13, 2.8, null, color);
+    ctx.fillStyle = color;
+    ctx.fillRect(x - .8, y - 3.4, 1.6, 6.8);
+    return;
+  }
+  if (action === "hide") {
+    ctx.beginPath();
+    ctx.moveTo(x - 9, y);
+    ctx.bezierCurveTo(x - 5, y - 5.6, x + 5, y - 5.6, x + 9, y);
+    ctx.bezierCurveTo(x + 5, y + 5.6, x - 5, y + 5.6, x - 9, y);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.35;
+    ctx.stroke();
+    if (hidden) line(ctx, color, 1.45, [x - 7.5, y + 6.5], [x + 7.5, y - 6.5]);
+    else dot(ctx, x, y, 2.5, color);
+    return;
+  }
+  if (action === "minimize") line(ctx, color, 1.25, [x - 5, y + .5], [x + 5, y + .5]);
+  if (action === "fullscreen") rounded(ctx, x - 4.5, y - 4.5, 9, 9, 0, null, color);
+  if (action === "close") {
+    line(ctx, color, 1.25, [x - 4.5, y - 4.5], [x + 4.5, y + 4.5]);
+    line(ctx, color, 1.25, [x - 4.5, y + 4.5], [x + 4.5, y - 4.5]);
+  }
+}
+
+function panelBackground(ctx, panel) {
+  const { x, y, width, height } = box(panel);
+  for (let layer = 0; layer < 7; layer++) {
+    const spread = 2 + layer * 1.7;
+    const opacity = .06 * (1 - layer / 7) ** 1.65;
+    rounded(ctx, x - spread, y - spread + 4, width + 2 * spread, height + 2 * spread + 2, 16 + spread, `rgba(0,0,0,${opacity})`);
+  }
+  const fill = gradient(ctx, x, y, x + 34, y + height, [[0, "#101a31"], [.48, "#0a1225"], [1, "#060a17"]]);
+  const border = gradient(ctx, x, y, x + width, y + height, [[0, "#a8e6ff6b"], [.34, "#7aa8ff24"], [.70, "#9a8cff1f"], [1, "#ffffff12"]]);
+  rounded(ctx, x, y, width, height, 16, fill);
+  rounded(ctx, x + .5, y + .5, width - 1, height - 1, 16, null, border);
+  const flight = panel.id === "flight";
+  const heading = box(panel.querySelector(".panel-heading"));
+  const section = box(panel.querySelector(flight ? ".region" : "#particle-caption"));
+  separator(ctx, x + 18, heading.bottom + 10, width - 36);
+  separator(ctx, x + 18, section.bottom, width - 36);
+  const icon = panel.querySelector(".panel-icon");
+  const mark = box(icon);
+  const shades = flight ? ["#4ca8ff4d", "#3a6bff1a"] : ["#9c7bff52", "#ff7a9c1a"];
+  const tint = gradient(ctx, mark.x, mark.y, mark.right, mark.bottom, [[0, shades[0]], [1, shades[1]]]);
+  rounded(ctx, mark.x, mark.y, mark.width, mark.height, 8, tint, flight ? "#7fe4ff4d" : "#d8a7ff4d");
+  vectorIcon(ctx, icon, flight ? "#bcebfff2" : "#d8b5fff2");
+}
+
+function slider(ctx, control) {
+  const pill = box(control.querySelector("output"));
+  const input = control.querySelector("input");
+  const { x, y, width, height } = box(input);
+  const hover = input.matches(":hover, :active");
+  const warm = control.classList.contains("warm");
+  const first = warm ? "#ffd18a" : cyan;
+  const last = warm ? "#ff8b7a" : "#9c8bff";
+  const left = x + 7, span = width - 14, cy = y + height / 2;
+  const fill = span * input.valueAsNumber / Number(input.max);
+  const thumb = left + fill;
+  rounded(ctx, pill.x, pill.y, pill.width, pill.height, 6.5, hover ? "#ffffff12" : "#ffffff0d", "#ffffff12");
+  rounded(ctx, left, cy - 2, span, 4, 2, hover ? "#ffffff1d" : "#ffffff18");
+  if (fill > .5) {
+    const ramp = gradient(ctx, left, cy, left + span, cy, [[0, first], [1, last]]);
+    rounded(ctx, left, cy - 2, fill, 4, 2, ramp);
+  }
+  dot(ctx, thumb, cy, 10.5, first + (hover ? "42" : "1a"));
+  dot(ctx, thumb, cy, 9.2, first + (hover ? "c2" : "5c"));
+  dot(ctx, thumb, cy, 8.1, "#152033");
+  dot(ctx, thumb, cy, hover ? 6.7 : 6.2, "#f8fbfffa");
+  focus(ctx, input);
+}
+
+function panelButton(ctx, button) {
+  const { x, width, height } = box(button);
+  const hover = button.matches(":hover");
+  const pressed = button.matches(":active");
+  const y = box(button).y + Number(pressed);
+  if (button.classList.contains("capture")) {
+    const shades = pressed ? ["#3289ff", "#5082ff", "#7f64ff"] : hover
+      ? ["#519fff", "#6f9aff", "#9e77ff"] : ["#3f92ff", "#5d8cff", "#8c6cff"];
+    const fill = gradient(ctx, x, y, x + width, y, [[0, shades[0]], [.5, shades[1]], [1, shades[2]]]);
+    rounded(ctx, x, y, width, height, 12, fill, "#ffffff3d");
+    line(ctx, "#ffffff2e", 1, [x + 14, y + 1.2], [x + width - 14, y + 1.2]);
+  } else {
+    rounded(ctx, x, y, width, height, 10, pressed ? "#ffffff1f" : hover ? "#ffffff18" : "#ffffff0a", hover ? "#ffffff30" : "#ffffff16");
+  }
+  focus(ctx, button);
+  const icon = button.querySelector("svg");
+  if (icon) vectorIcon(ctx, icon, button.classList.contains("reset") ? soft : "#fff");
+}
+
+export class ParticleInterface {
+  constructor(main) {
+    this.main = main;
+    this.canvas = document.createElement("canvas");
+    this.context = this.canvas.getContext("2d");
+    this.title = main.querySelector(".titlebar");
+    this.chrome = main.querySelector(".interface");
+    this.positions = new Map();
+  }
+
+  move(element, target, dt) {
+    const previous = this.positions.get(element) ?? target;
+    const position = target + (previous - target) * Math.exp(-18 * dt);
+    this.positions.set(element, position);
+    return position;
+  }
+
+  draw(width, height, time, dt, reduced, orbits) {
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
+    const ctx = this.context;
+    ctx.setTransform(width / this.main.clientWidth, 0, 0, height / this.main.clientHeight, 0, 0);
+    ctx.clearRect(0, 0, this.main.clientWidth, this.main.clientHeight);
+    if (visible(this.title)) {
+      drawMark(ctx, box(this.title.querySelector("#mark")), time);
+      for (const node of this.title.querySelectorAll("h1 [data-particles], .links [data-particles]")) text(ctx, node);
+      for (const button of this.title.querySelectorAll(".action")) {
+        const { x, y, width, height } = box(button);
+        const hot = button.matches(":hover");
+        const pressed = button.matches(":active");
+        if (hot || pressed) rounded(ctx, x + 1, y + 1, width - 2, height - 2, 8, null, pressed ? "#7fe4ffed" : "#7fe4ffad");
+        const hidden = this.chrome.hidden;
+        titleIcon(ctx, button.dataset.action, x + width / 2, y + height / 2, hot ? ink : "#f2f6ffc2", hidden);
+        focus(ctx, button);
+      }
+      for (const link of this.title.querySelectorAll(".links a")) focus(ctx, link);
+    }
+    if (visible(this.chrome)) {
+      const clip = box(this.chrome);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(clip.x, clip.y, clip.width, clip.height);
+      ctx.clip();
+      for (const panel of this.chrome.querySelectorAll(".panel")) this.panel(panel, reduced ? Infinity : dt);
+      this.telemetry(this.chrome.querySelector(".telemetry"));
+      ctx.restore();
+      this.scrollbar(clip);
+    }
+    for (const element of this.main.querySelectorAll(".toast:not(#error)")) {
+      if (!visible(element)) continue;
+      const { x, y, width, height } = box(element);
+      rounded(ctx, x, y, width, height, 14, "#0c1428f5", "#9bd8ff70");
+      for (const button of element.querySelectorAll("button")) panelButton(ctx, button);
+      for (const node of element.querySelectorAll("[data-particles]")) text(ctx, node);
+    }
+    if (orbits) ctx.drawImage(orbits, 0, 0, this.main.clientWidth, this.main.clientHeight);
+    return this.canvas;
+  }
+
+  panel(panel, dt) {
+    const ctx = this.context;
+    panelBackground(ctx, panel);
+    for (const control of panel.querySelectorAll(".toggle")) {
+      const { x, y, width, height } = box(control.querySelector("i"));
+      const active = this.move(control, Number(control.getAttribute("aria-checked") === "true"), dt);
+      const eased = active * active * (3 - 2 * active);
+      rounded(ctx, x, y + 2, width, height + 2, 12, "#0003");
+      rounded(ctx, x, y, width, height, 12, control.matches(":hover") ? "#fff2" : "#ffffff1b", "#ffffff1a");
+      if (eased > .01) {
+        ctx.globalAlpha = eased;
+        const glow = gradient(ctx, x, y, x + width, y, [[0, "#4b9bffe6"], [1, "#8f72ffe6"]]);
+        rounded(ctx, x, y, width, height, 12, glow, "#bee3ff57");
+        ctx.globalAlpha = 1;
+      }
+      const thumb = x + 12 + (width - 24) * eased;
+      dot(ctx, thumb, y + height / 2 + .8, 8, "#0004");
+      dot(ctx, thumb, y + height / 2, 8, eased > .5 ? "#fff" : "#e4ecfa");
+      focus(ctx, control);
+    }
+    for (const row of panel.querySelectorAll(".segment-row")) {
+      const { x, y, width, height } = box(row);
+      const buttons = Array.from(row.children);
+      const selected = buttons.findIndex((button) => button.getAttribute("aria-pressed") === "true");
+      const segment = (width - 6) / buttons.length;
+      rounded(ctx, x, y, width, height, 10.5, "#ffffff0b", "#ffffff13");
+      buttons.forEach((button, index) => {
+        if (index !== selected && button.matches(":hover")) {
+          rounded(ctx, x + 4 + index * segment, y + 4, segment - 2, height - 8, 7.5, "#ffffff0e");
+        }
+        focus(ctx, button);
+      });
+      const knob = x + 3 + this.move(row, selected, dt) * segment;
+      rounded(ctx, knob - 1, y + 5, segment + 2, height - 4, 9, "#3d6bff29");
+      const fill = gradient(ctx, knob, y + 3, knob + 6, y + height - 3, [[0, "#4e94ff7a"], [.55, "#4a6eea61"], [1, "#7659e857"]]);
+      rounded(ctx, knob, y + 3, segment, height - 6, 8, fill, "#a5d6ff7a");
+    }
+    for (const control of panel.querySelectorAll(".slider")) slider(ctx, control);
+    for (const button of panel.querySelectorAll(".panel-button")) panelButton(ctx, button);
+    for (const node of panel.querySelectorAll("[data-particles]")) text(ctx, node);
+  }
+
+  telemetry(element) {
+    const ctx = this.context;
+    const { x, y, width, height } = box(element);
+    rounded(ctx, x - 5, y, width + 10, height + 9, 22, "#0000003d");
+    const fill = gradient(ctx, x, y, x, y + height, [[0, "#101a31"], [1, "#070c1a"]]);
+    rounded(ctx, x, y, width, height, height / 2, fill, "#9bd8ff2b");
+    const signal = box(element.querySelector(".signal"));
+    dot(ctx, signal.x + signal.width / 2, signal.y + signal.height / 2, 6.5, "#6fe3b429");
+    dot(ctx, signal.x + signal.width / 2, signal.y + signal.height / 2, 3, "#6fe3b4f2");
+    const labels = element.querySelectorAll("[data-particles]");
+    labels.forEach((label, index) => {
+      if (index > 0) {
+        const labelBox = box(label);
+        line(ctx, "#ffffff1c", 1, [labelBox.x + .5, labelBox.y], [labelBox.x + .5, labelBox.bottom]);
+      }
+      text(ctx, label);
+    });
+  }
+
+  scrollbar(clip) {
+    const { clientHeight, scrollHeight, scrollTop } = this.chrome;
+    if (scrollHeight <= clientHeight + 1) return;
+    const ctx = this.context;
+    const x = clip.right - 7;
+    const thumb = Math.max(25, clip.height * clientHeight / scrollHeight);
+    const y = clip.y + (clip.height - thumb) * scrollTop / (scrollHeight - clientHeight);
+    rounded(ctx, x, clip.y, 7, clip.height, 3.5, "#11182a");
+    rounded(ctx, x + 1, y, 5, thumb, 2.5, "#617396", "#bfd3ff80");
+  }
+}

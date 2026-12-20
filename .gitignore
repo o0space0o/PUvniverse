@@ -1,4 +1,6 @@
 /Build/
+/PUvniverse.exe
+/PUvniverse x64.exe
 /Web/.wrangler/
 /Web/node_modules/
 /Web/.dev.vars*

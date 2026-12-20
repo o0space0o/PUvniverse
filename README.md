@@ -1,22 +1,22 @@
 # PUvniverse
 
-![PUvniverse flight deck and universe controls in the Scarlet reach sector](Media/PUvniverse%20image.png)
+![PUvniverse Flight deck and universe controls on Windows](Media/PUvniverse%20Windows.png)
 
 [Download the flight recording (MP4)](Media/PUvniverse%20recording.mp4?raw=true)
 
 Choose the build for your Windows 11 PC. Both executables contain the shaders, icon and manifest. They run offline with Direct3D 11 and the Windows imaging and text libraries. The default profile is Ultra.
 
-- [Download the Windows x64 build](PUvniverse%20x64.exe?raw=true) for Intel and AMD PCs.
-- [Download the Windows ARM64 build](PUvniverse.exe?raw=true) for Arm PCs.
+- [Download the Windows x64 build](https://github.com/o0space0o/PUvniverse/releases/latest/download/PUvniverse-x64.exe) for Intel and AMD PCs.
+- [Download the Windows ARM64 build](https://github.com/o0space0o/PUvniverse/releases/latest/download/PUvniverse-arm64.exe) for Arm PCs.
 
 The Windows builds on GitHub and the browser edition are free. The optional Microsoft Store purchase is a way to support the project and is pending.
 
 To render on the CPU, add `--cpu` when launching either executable from PowerShell. This selects Microsoft’s WARP software rasterizer and starts in High. The same shader pipeline runs on the CPU, so rendering is slower. Neither mode requires an NPU or Python.
 
-## 4K screenshots
+## Screenshots
 
-<a href="Media/PUvniverse%202026-12-20%2002-22-17.png"><img src="Media/PUvniverse%202026-12-20%2002-22-17.png" alt="PUvniverse 4K scene captured at 02:22:17" width="49%"></a>
-<a href="Media/PUvniverse%202026-12-20%2002-22-26.png"><img src="Media/PUvniverse%202026-12-20%2002-22-26.png" alt="PUvniverse 4K scene captured at 02:22:26" width="49%"></a>
+<a href="Media/PUvniverse%20Verdant.png"><img src="Media/PUvniverse%20Verdant.png" alt="PUvniverse observatory with the Verdant palette" width="49%"></a>
+<a href="Media/PUvniverse%204K%20scene.png"><img src="Media/PUvniverse%204K%20scene.png" alt="PUvniverse scene exported at 3840 × 2160" width="49%"></a>
 
 ## Browser observatory
 

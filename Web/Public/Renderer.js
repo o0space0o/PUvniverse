@@ -5,8 +5,6 @@ const periods = [8200, 4600, 2800];
 const meteorSlots = 48;
 const slopes = [[-0.48, 0.29], [0.51, 0.18], [0.30, -0.42], [-0.27, -0.25], [0.14, 0.32], [-0.04, 0.04], [0.02, -0.08]];
 const zero = new Float32Array(4);
-const contrastWidth = 48;
-const contrastHeight = 32;
 const remainder = (value, period) => value - period * Math.round(value / period);
 
 function compile(gl, kind, source, name) {
@@ -99,13 +97,13 @@ export class Renderer {
     };
     this.empty = gl.createVertexArray();
     this.atlas = target(gl, 512, 512, false);
-    this.contrastTarget = target(gl, contrastWidth, contrastHeight, false);
-    this.contrast = new Uint8Array(contrastWidth * contrastHeight * 4);
-    this.contrastBuffer = gl.createBuffer();
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.contrastBuffer);
-    gl.bufferData(gl.PIXEL_PACK_BUFFER, this.contrast.byteLength, gl.STREAM_READ);
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    this.sampleAt = 0;
+    this.interfaceMask = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.interfaceMask);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.feedback = gl.createTransformFeedback();
     this.cloudBuffers = [this.cloudBuffer(), this.cloudBuffer()];
     this.current = 0;
@@ -251,7 +249,7 @@ export class Renderer {
     const targets = this.targets;
     const { width, height } = targets;
     const { offset, rows } = this.prepareClouds(camera, universe, time, settings, profile, width, height);
-    const { stars, gas, composite, down, up, final } = this.programs;
+    const { stars, gas, composite, down, up } = this.programs;
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
     this.pass(stars, targets.stars);
@@ -279,51 +277,38 @@ export class Renderer {
       gl.uniform4f(up.uniform.bloomParams, 0, 0, 1 / source.width, 1 / source.height);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
-    const grade = (destination) => {
-      this.pass(final, destination, [targets.scene, targets.up[0]]);
-      gl.uniform4f(final.uniform.target, width, height, 1 / width, 1 / height);
-      gl.uniform4f(final.uniform.postParams, settings.exposure, settings.bloom, 0.20, 0.28);
-      gl.uniform4f(final.uniform.extras, time, 0.10, 1.60, 1);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-    };
-    grade(null);
-    if (!still) this.sampleContrast(grade);
   }
 
-  collectContrast() {
+  uploadInterface(mask) {
     const gl = this.gl;
-    if (!this.sampleFence) return;
-    const result = gl.clientWaitSync(this.sampleFence, 0, 0);
-    if (result === gl.TIMEOUT_EXPIRED) return;
-    gl.deleteSync(this.sampleFence);
-    this.sampleFence = null;
-    if (result === gl.WAIT_FAILED) return;
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.contrastBuffer);
-    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.contrast);
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.interfaceMask);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    if (this.maskWidth === mask.width && this.maskHeight === mask.height) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, mask);
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mask);
+      this.maskWidth = mask.width;
+      this.maskHeight = mask.height;
+    }
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   }
 
-  sampleContrast(grade) {
+  present(time, settings, scale = 0, inkTime = 0) {
     const gl = this.gl;
-    const now = performance.now();
-    this.collectContrast();
-    if (this.sampleFence) return;
-    if (now < this.sampleAt) return;
-    this.sampleAt = now + 240;
-    grade(this.contrastTarget);
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.contrastBuffer);
-    gl.readPixels(0, 0, contrastWidth, contrastHeight, gl.RGBA, gl.UNSIGNED_BYTE, 0);
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    this.sampleFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.flush();
-  }
-
-  luminance(x, y) {
-    const px = Math.min(contrastWidth - 1, Math.max(0, Math.floor(x * contrastWidth / this.canvas.clientWidth)));
-    const py = Math.min(contrastHeight - 1, Math.max(0, Math.floor((1 - y / this.canvas.clientHeight) * contrastHeight)));
-    const index = 4 * (py * contrastWidth + px);
-    return (0.2126 * this.contrast[index] + 0.7152 * this.contrast[index + 1] + 0.0722 * this.contrast[index + 2]) / 255;
+    const { final } = this.programs;
+    const { width, height, scene, up } = this.targets;
+    this.pass(final, null, [scene, up[0]]);
+    gl.uniform4f(final.uniform.target, width, height, 1 / width, 1 / height);
+    gl.uniform4f(final.uniform.postParams, settings.exposure, settings.bloom, 0.20, 0.28);
+    gl.uniform4f(final.uniform.extras, time, 0.10, 1.60, 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.interfaceMask);
+    gl.uniform1i(final.uniform.InterfaceMask, 2);
+    gl.uniform2f(final.uniform.interfaceFrame, scale, inkTime);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
   async still(camera, universe, time, settings) {
@@ -336,6 +321,7 @@ export class Renderer {
       this.canvas.width = width;
       this.canvas.height = height;
       this.draw(camera, universe, time, settings, true);
+      this.present(time, settings);
       const blob = new Promise((resolve) => this.canvas.toBlob(resolve, "image/png"));
       return await blob;
     } finally {

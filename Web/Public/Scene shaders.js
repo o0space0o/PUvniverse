@@ -1131,7 +1131,8 @@ vec3 saturate(vec3 value) { return clamp(value, 0.0, 1.0); }
 in vec2 uv;
 out vec4 outputColor;
 uniform vec4 target, postParams, extras, bloomParams;
-uniform sampler2D SourceA, SourceB;
+uniform sampler2D SourceA, SourceB, InterfaceMask;
+uniform vec2 interfaceFrame; // CSS pixel scale and animation time
 struct FullscreenVaryings { vec2 uv; };
 vec3 LinearToSrgb(vec3 c)
 {
@@ -1189,5 +1190,61 @@ vec4 FinalPS(FullscreenVaryings i)
     float dither = (Hash21(px * 1.37 + 7.1) + Hash21(px * 0.73 + extras.x * 3.7) - 1.0) / 255.0;
     return vec4(saturate(srgb + dither), 1.0);
 }
-void main() { outputColor = FinalPS(FullscreenVaryings(uv)); }
+// The particle composite from Shaders/Interface.hlsl, using the browser's
+// bottom-left texture coordinates and the same premultiplied interface mask.
+vec4 InterfaceAt(vec2 position)
+{
+    return texture(InterfaceMask, vec2(position.x / target.x, 1.0 - position.y / target.y));
+}
+
+vec3 ParticleInterface(vec3 scene)
+{
+    vec2 position = vec2(gl_FragCoord.x, target.y - gl_FragCoord.y);
+    float pitch = max(1.55, 1.60 * interfaceFrame.x);
+    vec2 cell = floor(position / pitch);
+    vec2 anchor = (cell + 0.5) * pitch;
+    vec4 pixel = InterfaceAt(position);
+    vec4 inkSample = InterfaceAt(anchor);
+    if (pixel.a == 0.0 && inkSample.a == 0.0 && position.y >= 48.0 * interfaceFrame.x) return scene;
+
+    float coverage = smoothstep(0.96, 1.0, pixel.a);
+    float phase = Hash21(cell) * 6.2831853 + interfaceFrame.y * 2.5 * (1.0 - coverage);
+    vec2 offset = vec2(cos(phase), sin(phase)) * pitch * 0.10;
+    vec3 backdrop = mix(scene, vec3(0.026, 0.040, 0.075), coverage);
+    const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+    float ink = dot(inkSample.rgb, luma) / max(inkSample.a, 0.001);
+    float glyph = smoothstep(0.21, 0.54, ink);
+    float pixelInk = dot(pixel.rgb, luma) / max(pixel.a, 0.001);
+    vec4 darkBed = pixel * (1.0 - smoothstep(0.20, 0.45, pixelInk)) * 0.86;
+    vec2 distanceFromCenter = abs(position - anchor - offset);
+    float footprint = 1.0 - smoothstep(pitch * 0.29, pitch * 0.54, max(distanceFromCenter.x, distanceFromCenter.y));
+    vec3 background = backdrop * (1.0 - darkBed.a) + darkBed.rgb;
+    float brightness = dot(background, luma);
+    if (position.y < 48.0 * interfaceFrame.x && pixel.a < 0.45) {
+        vec3 neighbor = max(max(InterfaceAt(position + vec2(1, 0)).rgb, InterfaceAt(position - vec2(1, 0)).rgb),
+            max(InterfaceAt(position + vec2(0, 1)).rgb, InterfaceAt(position - vec2(0, 1)).rgb));
+        float halo = saturate(dot(neighbor, luma) - dot(pixel.rgb, luma)) * 0.64;
+        vec3 opposite = mix(vec3(0.02, 0.03, 0.07), vec3(0.84, 0.89, 0.99), smoothstep(0.50, 0.75, brightness));
+        background = mix(background, opposite, halo);
+    }
+
+    vec3 inkColor = inkSample.rgb / max(inkSample.a, 0.001);
+    vec3 readable = mix(inkColor, vec3(0.055, 0.074, 0.13), smoothstep(0.50, 0.75, brightness));
+    vec3 spark = mix(inkColor, readable, glyph);
+    vec3 particles = mix(background, spark, saturate(inkSample.a * footprint));
+    float edge = saturate(length(inkSample.rgb - pixel.rgb) * 2.8);
+    float fine = smoothstep(0.25, 0.55, pixelInk);
+    vec3 pixelColor = pixel.rgb / max(pixel.a, 0.001);
+    vec3 lightInk = max(pixelColor, vec3(0.65, 0.72, 0.86));
+    vec3 highContrast = mix(lightInk, vec3(0.055, 0.074, 0.13), smoothstep(0.55, 0.78, brightness));
+    vec3 pixelParticle = mix(pixelColor, highContrast, fine * max(0.58 + 0.20 * edge, smoothstep(0.40, 0.68, brightness)));
+    vec3 fineParticles = mix(backdrop, pixelParticle, saturate(pixel.a));
+    return mix(particles, fineParticles, saturate(0.24 + 0.39 * fine + 0.29 * edge));
+}
+
+void main()
+{
+    vec3 scene = FinalPS(FullscreenVaryings(uv)).rgb;
+    outputColor = vec4(interfaceFrame.x > 0.0 ? ParticleInterface(scene) : scene, 1.0);
+}
 `;

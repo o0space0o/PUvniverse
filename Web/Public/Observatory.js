@@ -1,12 +1,13 @@
 import { Renderer } from "./Renderer.js";
 import { Camera, Universe, profiles, regionAt } from "./Universe.js";
-import { Lettering, drawMark } from "./Lettering.js";
+import { ParticleInterface } from "./Interface.js";
 import { ControlOrbits } from "./Control%20orbits.js";
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId("field");
-const controlOrbits = new ControlOrbits(byId("orbits"));
+const controlOrbits = new ControlOrbits(document.createElement("canvas"));
 const main = byId("observatory");
+const particleInterface = new ParticleInterface(main);
 const titlebar = byId("titlebar");
 const chrome = byId("interface");
 const toast = byId("toast");
@@ -40,6 +41,7 @@ function dotLabel(text) {
 }
 
 for (const [id, key, labels] of segments) {
+  const row = byId(id);
   for (const [index, label] of labels.entries()) {
     const button = document.createElement("button");
     button.type = "button";
@@ -47,14 +49,13 @@ for (const [id, key, labels] of segments) {
     button.append(dotLabel(label));
     button.addEventListener("click", () => {
       if (settings[key] === index) return;
-      if (settings.experimentalOrbits && !motion.matches) controlOrbits.start(byId(id).children[settings[key]], button);
+      if (settings.experimentalOrbits && !motion.matches) controlOrbits.start(row.children[settings[key]], button);
       settings[key] = index;
-      for (const [slot, sibling] of Array.from(byId(id).children).entries()) sibling.setAttribute("aria-pressed", String(slot === index));
+      for (const [slot, sibling] of Array.from(row.children).entries()) sibling.setAttribute("aria-pressed", String(slot === index));
       updateTelemetry();
-      refreshInk = true;
       invalidate();
     });
-    byId(id).append(button);
+    row.append(button);
   }
 }
 
@@ -77,7 +78,6 @@ for (const [id, controls] of sliderGroups) {
     let previous = initial;
     input.value = String(Math.round(initial * 1000));
     input.setAttribute("aria-valuetext", format(settings[key]));
-    input.style.setProperty("--value", `${initial * 100}%`);
     input.addEventListener("input", () => {
       const ratio = Number(input.value) / 1000;
       if (settings.experimentalOrbits && !motion.matches && Math.abs(previous - ratio) >= 0.0001) {
@@ -87,7 +87,6 @@ for (const [id, controls] of sliderGroups) {
       settings[key] = key === "speed" ? min * (max / min) ** ratio : min + (max - min) * ratio;
       setLabel(value, format(settings[key]));
       input.setAttribute("aria-valuetext", format(settings[key]));
-      input.style.setProperty("--value", `${ratio * 100}%`);
       updateTelemetry();
       invalidate();
     });
@@ -102,7 +101,6 @@ for (const [id, controls] of sliderGroups) {
   }
 }
 
-const lettering = new Lettering();
 const camera = new Camera();
 const universe = new Universe();
 let pointerY = -100;
@@ -115,7 +113,6 @@ let drag;
 let closed = false;
 let renderingStill = false;
 let dirty = true;
-let refreshInk = true;
 let frame;
 let last;
 let statisticsAt = 0;
@@ -126,7 +123,6 @@ let smoothedMs = 16.7;
 function setLabel(node, value) {
   if (node.textContent === value) return;
   node.textContent = value;
-  lettering.update(node);
 }
 
 function updateRegion() {
@@ -164,7 +160,6 @@ function show(message) {
   setLabel(toast.firstElementChild, message);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { toast.hidden = true; }, 3600);
-  refreshInk = true;
   invalidate();
 }
 
@@ -172,7 +167,6 @@ function setHidden(hidden) {
   settings.hidden = hidden;
   syncVisibility();
   if (hidden) show("Interface hidden · press Tab to show");
-  refreshInk = true;
   invalidate();
 }
 
@@ -190,7 +184,6 @@ function setClosed(value) {
   syncVisibility();
   if (closed) byId("closed").querySelector("button").focus();
   else main.focus({ preventScroll: true });
-  refreshInk = true;
   invalidate();
 }
 
@@ -203,6 +196,7 @@ function fullscreen() {
 async function save() {
   if (!renderer || renderingStill || closed) return;
   renderingStill = true;
+  main.classList.add("exporting");
   show("Rendering 4K still…");
   try {
     const blob = await renderer.still(camera, universe, time, settings);
@@ -218,6 +212,7 @@ async function save() {
     show("Could not render the 4K still");
   } finally {
     renderingStill = false;
+    main.classList.remove("exporting");
     invalidate();
   }
 }
@@ -262,7 +257,7 @@ function draw(now) {
     const blending = universe.update(camera.position, settings.palette, dt);
     if (dirty || blending || hadShutterMotion || (!settings.paused && (settings.motion > 0 || settings.autoFlight || keys.size || wasMoving))) {
       renderer.draw(camera, universe, time, settings);
-    } else renderer.collectContrast();
+    }
   }
   if (now >= statisticsAt && !closed && !renderingStill) {
     smoothedMs += (measured - smoothedMs) * 0.4;
@@ -272,16 +267,17 @@ function draw(now) {
     updateRegion();
     statisticsAt = now + 330;
   }
-  if (refreshInk) {
-    lettering.measure();
-    refreshInk = false;
+  if (!renderingStill && renderer.targets) {
+    if (now >= inkingAt || dirty) {
+      controlOrbits.draw(now, settings.experimentalOrbits && !closed, motion.matches);
+      const { width, height } = canvas;
+      const orbits = controlOrbits.wasVisible ? controlOrbits.canvas : null;
+      const mask = particleInterface.draw(width, height, inkTime, dt, motion.matches, orbits);
+      renderer.uploadInterface(mask);
+      inkingAt = now + 32;
+    }
+    renderer.present(time, settings, canvas.width / main.clientWidth, inkTime);
   }
-  if (now >= inkingAt || dirty) {
-    lettering.draw(renderer, inkTime, true);
-    drawMark(byId("mark"), inkTime, "#9cdcff");
-    inkingAt = now + 32;
-  }
-  controlOrbits.draw(now, settings.experimentalOrbits && !closed, motion.matches);
   dirty = false;
   if (!document.hidden) frame = requestAnimationFrame(draw);
 }
@@ -300,9 +296,7 @@ window.addEventListener("pointermove", (event) => {
     drag.y = event.clientY;
     invalidate();
   }
-  const previous = titlebar.hidden;
   syncVisibility();
-  refreshInk ||= previous !== titlebar.hidden;
 });
 function releaseDrag() {
   const id = drag?.id;
@@ -351,9 +345,7 @@ document.addEventListener("fullscreenchange", () => {
   const label = document.fullscreenElement ? "Restore observatory" : "Maximize observatory";
   button.setAttribute("aria-label", label);
   button.title = `${label} (F11)`;
-  setLabel(button.firstElementChild, document.fullscreenElement ? "▣" : "□");
   syncVisibility();
-  refreshInk = true;
   invalidate();
 });
 document.addEventListener("visibilitychange", () => {
@@ -364,9 +356,9 @@ document.addEventListener("visibilitychange", () => {
     keys.clear();
   } else invalidate();
 });
-chrome.addEventListener("scroll", () => { lettering.place(); controlOrbits.clear(); }, { passive: true });
-new ResizeObserver(() => { controlOrbits.resize(main.clientWidth, main.clientHeight); refreshInk = true; invalidate(); }).observe(main);
-document.fonts.ready.then(() => { refreshInk = true; invalidate(); });
+chrome.addEventListener("scroll", () => { controlOrbits.clear(); invalidate(); }, { passive: true });
+new ResizeObserver(() => { controlOrbits.resize(main.clientWidth, main.clientHeight); invalidate(); }).observe(main);
+document.fonts.ready.then(invalidate);
 motion.addEventListener("change", (event) => { if (event.matches) setSwitch("paused", true); });
 canvas.addEventListener("webglcontextlost", (event) => {
   event.preventDefault();

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <numbers>
 
 using Microsoft::WRL::ComPtr;
 
@@ -19,11 +20,13 @@ namespace star
         constexpr uint32_t kCyan = 0x7FE4FF;
         constexpr uint32_t kViolet = 0x9C8BFF;
         constexpr uint32_t kPositive = 0x6FE3B4;
+        constexpr wchar_t kGenerateImageLabel[] = L"Generate 4K image ( F12 ).";
 
         constexpr float kChromeInset = 16.0f;
         constexpr float kControlOrbitDuration = 0.80f;
         constexpr float kLeftWidth = 292.0f;
         constexpr float kRightWidth = 308.0f;
+        constexpr float kSliderRowStride = 58.0f;
 
         float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
         float Lerp(float a, float b, float t) { return a + (b - a) * t; }
@@ -519,46 +522,36 @@ namespace star
 
     void Interface::DrawBrandMark(ID2D1RenderTarget* rt, float x, float y, float size)
     {
-        const D2D1_RECT_F rect = D2D1::RectF(x, y, x + size, y + size);
-        D2D1_GRADIENT_STOP stops[3] = {
-            { 0.0f, Rgba(0x243C8C, 1.0f) },
-            { 0.55f, Rgba(0x132252, 1.0f) },
-            { 1.0f, Rgba(0x080D22, 1.0f) },
-        };
-        ComPtr<ID2D1GradientStopCollection> collection;
-        if (SUCCEEDED(rt->CreateGradientStopCollection(stops, 3, &collection)))
+        // The browser mark uses three 19-particle orbits on a 72-unit canvas.
+        constexpr float pi = std::numbers::pi_v<float>;
+        constexpr uint32_t accent = 0x9CDCFF;
+        const float scale = size / 72.0f;
+        const float cx = x + size * 0.5f;
+        const float cy = y + size * 0.5f;
+        const auto drawParticle = [&](float offsetX, float offsetY, float width, float opacity)
         {
-            const D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES props = D2D1::LinearGradientBrushProperties(D2D1::Point2F(x, y), D2D1::Point2F(x + size, y + size));
-            ComPtr<ID2D1LinearGradientBrush> fill;
-            if (SUCCEEDED(rt->CreateLinearGradientBrush(&props, nullptr, collection.Get(), &fill)))
+            const float dx = cx + offsetX * scale;
+            const float dy = cy + offsetY * scale;
+            const float radius = width * scale * 0.5f;
+            if (auto* brush = ColorBrush(rt, accent, opacity))
+                rt->FillRectangle(D2D1::RectF(dx - radius, dy - radius, dx + radius, dy + radius), brush);
+        };
+        for (int orbit = 0; orbit < 3; ++orbit)
+        {
+            const float tilt = orbit * pi / 3.0f + 0.35f;
+            const float cosine = std::cos(tilt);
+            const float sine = std::sin(tilt);
+            const float spin = (orbit == 1 ? -1.0f : 1.0f) * particleTime_ * 0.72f;
+            for (int index = 0; index < 19; ++index)
             {
-                rt->FillRoundedRectangle(D2D1::RoundedRect(rect, size * 0.30f, size * 0.30f), fill.Get());
+                const float angle = index * (2.0f * pi / 19.0f) + spin;
+                const float horizontal = 25.0f * std::cos(angle);
+                const float vertical = 10.2f * std::sin(angle);
+                drawParticle(horizontal * cosine - vertical * sine, horizontal * sine + vertical * cosine,
+                    index % 8 == 0 ? 3.5f : 2.0f, 0.46f + 0.47f * std::abs(std::sin(angle + orbit)));
             }
         }
-        // Inner glow.
-        D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES glowProps;
-        glowProps.center = D2D1::Point2F(x + size * 0.5f, y + size * 0.5f);
-        glowProps.gradientOriginOffset = D2D1::Point2F(0.0f, 0.0f);
-        glowProps.radiusX = size * 0.5f;
-        glowProps.radiusY = size * 0.5f;
-        D2D1_GRADIENT_STOP glowStops[2] = {
-            { 0.0f, Rgba(0x6E98FF, 0.45f) },
-            { 1.0f, Rgba(0x6E98FF, 0.0f) },
-        };
-        ComPtr<ID2D1GradientStopCollection> glowCollection;
-        if (SUCCEEDED(rt->CreateGradientStopCollection(glowStops, 2, &glowCollection)))
-        {
-            ComPtr<ID2D1RadialGradientBrush> glow;
-            if (SUCCEEDED(rt->CreateRadialGradientBrush(&glowProps, nullptr, glowCollection.Get(), &glow)))
-            {
-                rt->FillRoundedRectangle(D2D1::RoundedRect(rect, size * 0.30f, size * 0.30f), glow.Get());
-            }
-        }
-        StrokeRounded(rt, Inset(rect, 0.5f, 0.5f), size * 0.30f, Rgba(0x9AD9FF, 0.38f), 1.0f);
-        DrawSparkle(rt, x + size * 0.50f, y + size * 0.50f, size * 0.36f, size * 0.085f, Rgba(0xFFD795, 1.0f), 0.0f);
-        DrawSparkle(rt, x + size * 0.50f, y + size * 0.50f, size * 0.24f, size * 0.06f, Rgba(0xFFF6E2, 0.95f), 0.785398f);
-        ID2D1SolidColorBrush* dot = ColorBrush(rt, kCyan, 0.95f);
-        if (dot) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + size * 0.76f, y + size * 0.23f), size * 0.045f, size * 0.045f), dot);
+        drawParticle(0.0f, 0.0f, 4.4f, 1.0f);
     }
 
     void Interface::DrawPanelIcon(Graphics& graphics, ID2D1RenderTarget* rt, float x, float y, float size, int icon)
@@ -613,10 +606,10 @@ namespace star
 
     void Interface::DrawPanelHeader(Graphics& graphics, ID2D1RenderTarget* rt, const D2D1_RECT_F& panel, const wchar_t* title, int icon)
     {
-        DrawPanelIcon(graphics, rt, panel.left + 18.0f, panel.top + 15.0f, 30.0f, icon);
+        DrawPanelIcon(graphics, rt, panel.left + 18.0f, panel.top + 19.0f, 30.0f, icon);
         if (title)
-            DrawText(rt, title, panelTitleFormat_.Get(), D2D1::RectF(panel.left + 58.0f, panel.top + 14.0f, panel.right - 18.0f, panel.top + 46.0f), kInk, 0.97f);
-        DrawSeparator(rt, panel.left + 18.0f, panel.right - 18.0f, panel.top + 54.0f);
+            DrawText(rt, title, panelTitleFormat_.Get(), D2D1::RectF(panel.left + 58.0f, panel.top + 18.0f, panel.right - 18.0f, panel.top + 50.0f), kInk, 0.97f);
+        DrawSeparator(rt, panel.left + 18.0f, panel.right - 18.0f, panel.top + 60.0f);
     }
 
     void Interface::DrawWindowIcon(ID2D1RenderTarget* rt, int id, const D2D1_RECT_F& rect, const D2D1_COLOR_F& color)
@@ -789,7 +782,7 @@ namespace star
             AddWidget(kIdTitleStill, WidgetType::button, D2D1::RectF(stillRect.left, stillRect.top - 2.0f, stillRect.right, stillRect.bottom));
             const float hover = drawContour(kIdTitleStill, stillRect);
             DrawActionIcon(rt, 1, (stillRect.left + stillRect.right) * 0.5f, centerY, Rgba(hover > 0.5f ? kCyan : kInk, 0.80f + 0.20f * hover));
-            markHot(kIdTitleStill, stillRect, L"Render 4K still (F12)");
+            markHot(kIdTitleStill, stillRect, kGenerateImageLabel);
         }
         {
             AddWidget(kIdHideInterface, WidgetType::button, D2D1::RectF(eyeRect.left, eyeRect.top - 2.0f, eyeRect.right, eyeRect.bottom));
@@ -953,8 +946,8 @@ namespace star
         const float t = Clamp01(normalized);
         const float trackLeft = x + 7.0f;
         const float trackRight = x + width - 7.0f;
-        const float centerY = y + 31.0f;
-        AddWidget(id, WidgetType::slider, D2D1::RectF(trackLeft - 9.0f, y + 17.0f, trackRight + 9.0f, y + 45.0f));
+        const float centerY = y + 39.0f;
+        AddWidget(id, WidgetType::slider, D2D1::RectF(trackLeft - 9.0f, centerY - 14.0f, trackRight + 9.0f, centerY + 14.0f));
 
         const float hover = HoverAmount(id);
 
@@ -1122,9 +1115,6 @@ namespace star
         if (primary)
         {
             const float radius = 12.0f;
-            FillRounded(rt, D2D1::RectF(shifted.left - 1.0f, shifted.top + 5.0f, shifted.right + 1.0f, shifted.bottom + 8.0f), radius + 2.0f, Rgba(0x576CFF, 0.20f + 0.14f * hover));
-            FillRounded(rt, D2D1::RectF(shifted.left - 5.0f, shifted.top + 8.0f, shifted.right + 5.0f, shifted.bottom + 14.0f), radius + 6.0f, Rgba(0x000000, 0.20f));
-
             const float lift = 0.07f * hover + (pressed ? -0.05f : 0.0f);
             const auto lit = [lift](uint32_t rgb, float greenFactor)
             {
@@ -1187,7 +1177,7 @@ namespace star
     {
         const float left = kChromeInset;
         const float top = kTitleBarHeight + kChromeInset;
-        const float panelHeight = 462.0f;
+        const float panelHeight = 568.0f;
         const D2D1_RECT_F panel = D2D1::RectF(left, top, left + kLeftWidth, top + panelHeight);
         chromeRects_.push_back(panel);
 
@@ -1199,38 +1189,39 @@ namespace star
         const float innerWidth = kLeftWidth - 36.0f;
 
         // Current region.
-        DrawText(rt, L"Current region", sectionFormat_.Get(), D2D1::RectF(innerX, top + 64.0f, innerX + innerWidth, top + 82.0f), kInkSoft, 0.72f);
-        DrawText(rt, region_.name.c_str(), regionNameFormat_.Get(), D2D1::RectF(innerX, top + 80.0f, innerX + innerWidth, top + 106.0f), kInk, 0.98f);
+        DrawText(rt, L"Current region", sectionFormat_.Get(), D2D1::RectF(innerX, top + 77.0f, innerX + innerWidth, top + 95.0f), kInkSoft, 0.72f);
+        DrawText(rt, region_.name.c_str(), regionNameFormat_.Get(), D2D1::RectF(innerX, top + 93.0f, innerX + innerWidth, top + 119.0f), kInk, 0.98f);
         wchar_t regionLine[192];
         swprintf_s(regionLine, L"%s · Sector %d · %d · %d", region_.kind.c_str(), region_.sector[0], region_.sector[1], region_.sector[2]);
-        DrawText(rt, regionLine, smallFormat_.Get(), D2D1::RectF(innerX, top + 106.0f, innerX + innerWidth + 8.0f, top + 122.0f), 0x8E9EBC, 0.94f);
-        DrawSeparator(rt, innerX, innerX + innerWidth, top + 136.0f);
+        DrawText(rt, regionLine, smallFormat_.Get(), D2D1::RectF(innerX, top + 119.0f, innerX + innerWidth + 8.0f, top + 135.0f), 0x8E9EBC, 0.94f);
+        DrawSeparator(rt, innerX, innerX + innerWidth, top + 151.0f);
 
         // Motion toggles.
-        DrawToggle(graphics, rt, kIdAutoFlight, innerX, top + 146.0f, innerWidth, L"Auto flight", settings.autoFlight, deltaTime);
-        DrawToggle(graphics, rt, kIdPause, innerX, top + 178.0f, innerWidth, L"Pause motion", settings.paused, deltaTime);
+        DrawToggle(graphics, rt, kIdAutoFlight, innerX, top + 165.0f, innerWidth, L"Auto flight", settings.autoFlight, deltaTime);
+        DrawToggle(graphics, rt, kIdPause, innerX, top + 203.0f, innerWidth, L"Pause motion", settings.paused, deltaTime);
 
         // Flight sliders.
-        DrawSlider(graphics, rt, settings, kIdSpeed, innerX, top + 214.0f, innerWidth, L"Flight speed",
+        const float sliderTop = top + 259.5f;
+        DrawSlider(graphics, rt, settings, kIdSpeed, innerX, sliderTop, innerWidth, L"Flight speed",
             FormatNumber(L"%.0f u/s", settings.flightSpeed), GetSliderNormalized(kIdSpeed, settings), false);
-        DrawSlider(graphics, rt, settings, kIdFieldOfView, innerX, top + 261.0f, innerWidth, L"Field of view",
+        DrawSlider(graphics, rt, settings, kIdFieldOfView, innerX, sliderTop + kSliderRowStride, innerWidth, L"Field of view",
             FormatNumber(L"%.0f°", settings.fieldOfView), GetSliderNormalized(kIdFieldOfView, settings), false);
-        DrawSlider(graphics, rt, settings, kIdMotion, innerX, top + 308.0f, innerWidth, L"Motion speed",
+        DrawSlider(graphics, rt, settings, kIdMotion, innerX, sliderTop + 2.0f * kSliderRowStride, innerWidth, L"Motion speed",
             FormatNumber(L"%.2f×", settings.motionSpeed), GetSliderNormalized(kIdMotion, settings), true);
 
         // Guidance.
         const float hintX = innerX + 1.0f;
-        DrawText(rt, L"Drag in space to look around", hintFormat_.Get(), D2D1::RectF(hintX, top + 360.0f, innerX + innerWidth, top + 374.0f), kInkMuted, 0.96f);
-        DrawText(rt, L"W A S D fly · E / Q up / down · Shift boost", hintFormat_.Get(), D2D1::RectF(hintX, top + 375.0f, innerX + innerWidth + 6.0f, top + 389.0f), kInkMuted, 0.96f);
-        DrawText(rt, L"F auto flight · Tab hides interface", hintFormat_.Get(), D2D1::RectF(hintX, top + 390.0f, innerX + innerWidth + 6.0f, top + 404.0f), kInkMuted, 0.96f);
+        DrawText(rt, L"Drag in space to look around", hintFormat_.Get(), D2D1::RectF(hintX, top + 449.5f, innerX + innerWidth, top + 465.5f), kInkMuted, 0.96f);
+        DrawText(rt, L"W A S D fly · E / Q up / down · Shift boost", hintFormat_.Get(), D2D1::RectF(hintX, top + 465.5f, innerX + innerWidth + 6.0f, top + 481.5f), kInkMuted, 0.96f);
+        DrawText(rt, L"F auto flight · Tab hides interface", hintFormat_.Get(), D2D1::RectF(hintX, top + 481.5f, innerX + innerWidth + 6.0f, top + 497.5f), kInkMuted, 0.96f);
 
-        const D2D1_RECT_F resetRect = D2D1::RectF(innerX, top + 412.0f, innerX + innerWidth, top + 446.0f);
+        const D2D1_RECT_F resetRect = D2D1::RectF(innerX, top + 514.0f, innerX + innerWidth, top + 548.0f);
         DrawButton(graphics, rt, kIdResetView, resetRect, L"Reset view", false, 2);
     }
 
     void Interface::DrawUniversePanel(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, float deltaTime)
     {
-        const float panelHeight = 500.0f;
+        const float panelHeight = 588.0f;
         const float top = kTitleBarHeight + kChromeInset;
         const float right = viewWidth_ - kChromeInset;
         const D2D1_RECT_F panel = D2D1::RectF(right - kRightWidth, top, right, top + panelHeight);
@@ -1242,46 +1233,42 @@ namespace star
 
         const float innerX = panel.left + 18.0f;
         const float innerWidth = kRightWidth - 36.0f;
-        DrawToggle(graphics, rt, kIdExperimentalOrbits, innerX + 40.0f, top + 15.0f,
+        DrawToggle(graphics, rt, kIdExperimentalOrbits, innerX + 40.0f, top + 19.0f,
             innerWidth - 40.0f, L"Experimental orbits", settings.experimentalOrbits, deltaTime);
 
         // Palette.
-        DrawText(rt, L"Palette", labelFormat_.Get(), D2D1::RectF(innerX, top + 66.0f, innerX + innerWidth, top + 85.0f), kInkSoft, 0.94f);
+        DrawText(rt, L"Palette", labelFormat_.Get(), D2D1::RectF(innerX, top + 77.0f, innerX + innerWidth, top + 96.0f), kInkSoft, 0.94f);
         const wchar_t* paletteLabels[4] = { L"Nursery", L"Verdant", L"Ember", L"Adaptive" };
-        DrawSegmented(graphics, rt, kIdPalette, innerX, top + 86.0f, innerWidth, paletteLabels, 4, static_cast<int>(settings.palette), deltaTime);
+        DrawSegmented(graphics, rt, kIdPalette, innerX, top + 104.0f, innerWidth, paletteLabels, 4, static_cast<int>(settings.palette), deltaTime);
 
         // Quality.
-        DrawText(rt, L"Particle quality", labelFormat_.Get(), D2D1::RectF(innerX, top + 132.0f, innerX + innerWidth, top + 151.0f), kInkSoft, 0.94f);
+        DrawText(rt, L"Particle quality", labelFormat_.Get(), D2D1::RectF(innerX, top + 150.0f, innerX + innerWidth, top + 169.0f), kInkSoft, 0.94f);
         const wchar_t* qualityLabels[3] = { L"High", L"Ultra", L"Astronomical" };
-        DrawSegmented(graphics, rt, kIdQuality, innerX, top + 150.0f, innerWidth, qualityLabels, 3, static_cast<int>(settings.quality), deltaTime);
+        DrawSegmented(graphics, rt, kIdQuality, innerX, top + 177.0f, innerWidth, qualityLabels, 3, static_cast<int>(settings.quality), deltaTime);
 
         const QualityProfile& profile = GetQualityProfile(settings.quality);
         wchar_t caption[128];
         swprintf_s(caption, L"%s particles · %.2f× volume grid", FormatCount(Renderer::IssuedParticleCount(settings)).c_str(), profile.volumeScale);
-        DrawText(rt, caption, smallFormat_.Get(), D2D1::RectF(innerX, top + 190.0f, innerX + innerWidth, top + 206.0f), kInkMuted, 0.96f);
-        DrawSeparator(rt, innerX, innerX + innerWidth, top + 214.0f);
+        DrawText(rt, caption, smallFormat_.Get(), D2D1::RectF(innerX, top + 223.0f, innerX + innerWidth, top + 239.0f), kInkMuted, 0.96f);
+        DrawSeparator(rt, innerX, innerX + innerWidth, top + 252.0f);
 
         // Look and exposure controls.
-        DrawSlider(graphics, rt, settings, kIdDensity, innerX, top + 224.0f, innerWidth, L"Volumetric density",
+        const float sliderTop = top + 278.0f;
+        DrawSlider(graphics, rt, settings, kIdDensity, innerX, sliderTop, innerWidth, L"Volumetric density",
             FormatNumber(L"%.2f×", settings.density), GetSliderNormalized(kIdDensity, settings), false);
-        DrawSlider(graphics, rt, settings, kIdStars, innerX, top + 271.0f, innerWidth, L"Star richness",
+        DrawSlider(graphics, rt, settings, kIdStars, innerX, sliderTop + kSliderRowStride, innerWidth, L"Star richness",
             FormatNumber(L"%.2f×", settings.starRichness), GetSliderNormalized(kIdStars, settings), false);
 
         wchar_t exposureText[32];
         swprintf_s(exposureText, L"%+.2f EV", settings.exposure);
-        DrawSlider(graphics, rt, settings, kIdExposure, innerX, top + 318.0f, innerWidth, L"Exposure",
+        DrawSlider(graphics, rt, settings, kIdExposure, innerX, sliderTop + 2.0f * kSliderRowStride, innerWidth, L"Exposure",
             exposureText, GetSliderNormalized(kIdExposure, settings), true);
-        DrawSlider(graphics, rt, settings, kIdBloom, innerX, top + 365.0f, innerWidth, L"Bloom",
+        DrawSlider(graphics, rt, settings, kIdBloom, innerX, sliderTop + 3.0f * kSliderRowStride, innerWidth, L"Bloom",
             FormatNumber(L"%.2f", settings.bloom), GetSliderNormalized(kIdBloom, settings), true);
 
         // Primary capture action.
-        const D2D1_RECT_F stillRect = D2D1::RectF(innerX, top + 422.0f, innerX + innerWidth, top + 464.0f);
-        DrawButton(graphics, rt, kIdRenderStill, stillRect, L"Render 4K still", true, 1);
-        const wchar_t* saveHint = L"F12 · Saves to Pictures\\PUvniverse";
-        float hintWidth = 0.0f;
-        float hintHeight = 0.0f;
-        MeasureText(graphics, saveHint, hintFormat_.Get(), innerWidth, hintWidth, hintHeight);
-        DrawText(rt, saveHint, hintFormat_.Get(), D2D1::RectF(innerX + (innerWidth - hintWidth) * 0.5f, top + 471.0f, innerX + innerWidth, top + 487.0f), kInkMuted, 0.94f);
+        const D2D1_RECT_F stillRect = D2D1::RectF(innerX, top + 526.0f, innerX + innerWidth, top + 568.0f);
+        DrawButton(graphics, rt, kIdRenderStill, stillRect, kGenerateImageLabel, true, 1);
     }
 
     // -----------------------------------------------------------------------

@@ -1,4 +1,4 @@
-import { drawMark } from "./Lettering.js";
+import { drawMark } from "./Interface.js";
 import { Renderer } from "./Renderer.js";
 import { Camera, Universe } from "./Universe.js";
 
@@ -9,7 +9,8 @@ const settings = { quality: 0, fov: 87, density: 1.16, stars: 1.12, exposure: 0.
 let renderer;
 let frame;
 
-drawMark(document.getElementById("privacy-mark"), 0, "#a4edf2");
+const privacyMark = document.getElementById("privacy-mark");
+drawMark(privacyMark.getContext("2d"), { x: 0, y: 0, width: privacyMark.width }, 0, "#a4edf2");
 camera.look(-128, 24);
 universe.reset(camera.position, 1);
 
