@@ -53,7 +53,7 @@ namespace star
 
         void Reset();
         void Look(float deltaX, float deltaY);
-        void Update(float deltaTime, float worldTime, const Settings& settings, const FlightInput& input);
+        void Update(float deltaTime, const Settings& settings, const FlightInput& input);
 
         WorldPosition position{};
         Vec3 forward{};
@@ -67,6 +67,7 @@ namespace star
 
     private:
         void UpdateBasis();
+        double flightTime_ = 0.0;
         float previousYaw_ = 0.0f;
         float previousPitch_ = 0.0f;
     };

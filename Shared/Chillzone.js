@@ -55,11 +55,14 @@ function label(ctx, text, x, y, color = white, size = 14, align = "left", weight
   ctx.fillText(text, x, y, width);
 }
 
-function surface(ctx, x, y, width, height, radius, fill, border) {
+function surface(ctx, x, y, width, height, radius, fill, border, opacity = 1) {
   ctx.beginPath();
   ctx.roundRect(x, y, width, height, radius);
+  const alpha = ctx.globalAlpha;
+  ctx.globalAlpha = alpha * opacity;
   ctx.fillStyle = fill;
   ctx.fill();
+  ctx.globalAlpha = alpha;
   if (border) {
     ctx.strokeStyle = border;
     ctx.lineWidth = 1;
@@ -149,7 +152,7 @@ function makeShade(h) {
 }
 
 function backdrop(ctx, h, opacity, time, shade) {
-  ctx.globalAlpha = 1 - opacity / 100;
+  ctx.globalAlpha = opacity;
   ctx.drawImage(shade, 0, 0);
   ctx.globalAlpha = 1;
   for (let y = 8; y < h; y += 4) {
@@ -253,12 +256,6 @@ export class Chillzone {
       if (!["F11", "F12"].includes(event.key)) event.stopPropagation();
     });
     this.controls.append(this.entry);
-    this.transparency = document.createElement("input");
-    this.transparency.type = "range";
-    this.transparency.max = "60";
-    this.transparency.value = "20";
-    this.transparency.setAttribute("aria-label", "Chillzone transparency");
-    this.controls.append(this.transparency);
     this.controls.addEventListener("wheel", event => {
       if (this.liveOpen && this.liveList.contains(event.target)) return;
       event.preventDefault();
@@ -288,7 +285,6 @@ export class Chillzone {
         lastY = y;
       }
     }, { passive: true });
-    this.transparency.style.touchAction = "none";
   }
 
   send() {
@@ -371,7 +367,7 @@ export class Chillzone {
     return hovered;
   }
 
-  render(ctx, width, height, time) {
+  render(ctx, width, height, time, opacity) {
     const watching = this.room.watching;
     const preview = watching || this.room.calls.get("visual")?.stream;
     const streams = this.streams;
@@ -398,14 +394,14 @@ export class Chillzone {
     ctx.scale(scale, scale);
     ctx.lineJoin = ctx.lineCap = "round";
     if (this.shade?.height !== Math.ceil(h)) this.shade = makeShade(h);
-    backdrop(ctx, h, this.transparency.valueAsNumber, time, this.shade);
+    backdrop(ctx, h, opacity, time, this.shade);
     icon(ctx, "bubble", 161, 52, cyan, 1.22);
     label(ctx, "Chillzone", 200, 42, white, 21, "left", 600);
     if (this.confirm && performance.now() > this.confirm.until) this.confirm = null;
     const notice = this.confirm ? "Peers can see your IP address" : performance.now() < this.until && this.notice;
     label(ctx, notice || this.room.status, 200, 68, notice ? "#ffcf97" : soft, 13, "left", 500, 207);
     const drawerRoom = preview ? h - reserved - 100 : h - 298 - (voice ? 36 : 0);
-    let y = this.drawLive(ctx, streams, watching, drawerRoom, time);
+    let y = this.drawLive(ctx, streams, watching, drawerRoom, time, opacity);
     if (preview) {
       const maxHeight = Math.min(portrait ? 278 : 214, Math.max(52, h - y - reserved));
       const top = y + previewTop;
@@ -416,7 +412,7 @@ export class Chillzone {
       const videoHeight = Math.min((innerRight - innerLeft) / ratio, maxHeight);
       const videoWidth = videoHeight * ratio;
       const left = (innerLeft + innerRight - videoWidth) / 2;
-      this.preview(ctx, left, top, videoWidth, videoHeight, time, h);
+      this.preview(ctx, left, top, videoWidth, videoHeight, time, h, opacity);
       y += videoHeight + previewSpace;
     }
     this.actions(ctx, y + 12);
@@ -427,17 +423,17 @@ export class Chillzone {
       y += 36;
     }
     this.chat(ctx, y, footer - 9, time, h);
-    this.composer(ctx, footer, time);
+    this.composer(ctx, footer, time, opacity);
     for (const [id, button] of this.buttons) if (!this.used.has(id)) button.hidden = true;
     ctx.restore();
   }
 
-  drawLive(ctx, streams, watching, availableBottom, time) {
+  drawLive(ctx, streams, watching, availableBottom, time, opacity) {
     const left = 96;
     const width = 308;
     const headerY = 94;
     const ink = this.liveOpen ? white : soft;
-    surface(ctx, left, headerY, width, 31, 10, "#0b1c34db", "#91cfff38");
+    surface(ctx, left, headerY, width, 31, 10, "#0b1c34db", "#91cfff38", opacity);
     const header = "Live · " + streams.length;
     const hot = this.button("live", header, left, headerY, width, 31, () => this.toggleLive(), this.liveControls);
     const toggle = this.buttons.get("live");
@@ -455,10 +451,10 @@ export class Chillzone {
     this.pinnedStream.hidden = !watching;
     if (watching) {
       place(this.pinnedStream, left, y, width, 36);
-      surface(ctx, left, y, width, 36, 9, "#12334ded", "#67edff70");
+      surface(ctx, left, y, width, 36, 9, "#12334ded", "#67edff70", opacity);
       icon(ctx, watching.source, left + 17, y + 18, watching.source === "camera" ? violet : cyan, .68);
       label(ctx, streamName(watching), left + 35, y + 18, white, 13);
-      surface(ctx, left + width - 108, y + 8, 99, 20, 7, "#204b63", null);
+      surface(ctx, left + width - 108, y + 8, 99, 20, 7, "#204b63", null, opacity);
       icon(ctx, "pin", left + width - 96, y + 18, cyan, .58);
       label(ctx, "Watching", left + width - 84, y + 18, cyan, 12, "left", 600);
       y += 42;
@@ -479,7 +475,7 @@ export class Chillzone {
     const listWidth = width - 14;
     const maxScroll = Math.max(0, contentHeight - height);
     this.liveList.tabIndex = maxScroll ? 0 : -1;
-    surface(ctx, left, y, width, height + footerHeight + 4, 10, "#09162cef", "#91cfff38");
+    surface(ctx, left, y, width, height + footerHeight + 4, 10, "#09162cef", "#91cfff38", opacity);
     place(this.liveList, left + 1, listTop, listWidth, height);
     const listName = "Live streams, page " + (this.streamPage + 1) + " of " + pages;
     if (this.liveList.ariaLabel !== listName) this.liveList.setAttribute("aria-label", listName);
@@ -568,7 +564,7 @@ export class Chillzone {
     }
   }
 
-  preview(ctx, left, top, width, height, time, h) {
+  preview(ctx, left, top, width, height, time, h, opacity) {
     const room = this.room;
     const watching = room.watching;
     const source = watching?.source ?? room.calls.get("visual").source;
@@ -584,8 +580,10 @@ export class Chillzone {
     ctx.beginPath();
     ctx.roundRect(left - previewInset, top - previewInset, width + 2 * previewInset,
       height + 2 * previewInset, radius + previewInset);
-    ctx.fillStyle = "#020819ed";
+    ctx.fillStyle = "#020819";
+    ctx.globalAlpha = opacity;
     ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.setLineDash([1.3, 2.7]);
     ctx.lineDashOffset = -time * 3;
     ctx.strokeStyle = cyan;
@@ -709,7 +707,7 @@ export class Chillzone {
     ctx.restore();
   }
 
-  composer(ctx, y, time) {
+  composer(ctx, y, time, opacity) {
     const input = this.entry;
     place(input, 137, y, 213, 42);
     const focused = document.activeElement === input;
@@ -720,7 +718,9 @@ export class Chillzone {
     ctx.fillStyle = wash;
     ctx.beginPath();
     ctx.roundRect(113, y, 292, 42, 16);
+    ctx.globalAlpha = opacity;
     ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.save();
     ctx.beginPath();
     ctx.rect(136, y, 216, 42);
@@ -746,13 +746,7 @@ export class Chillzone {
     rule(ctx, 111, 406, y + 41, underline);
     this.button("send", "Send to everyone", 355, y, 49, 42, () => this.send());
     icon(ctx, "send", 380, y + 21, cyan, .84);
-    const range = this.transparency;
-    range.setAttribute("aria-valuetext", range.value + "% transparent");
-    place(range, 169, y + 60, 100, 26);
     const cy = y + 73;
-    rule(ctx, 176, 262, cy, "#a9dcff7e");
-    marker(ctx, 0, 176 + 86 * range.valueAsNumber / 60, cy, 7, time);
-    label(ctx, range.value + "%", 280, cy, white, 13);
     label(ctx, this.room.latency == null ? "— ms" : this.room.latency + " ms", 404, cy, white, 13, "right");
   }
 }

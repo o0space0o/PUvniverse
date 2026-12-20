@@ -10,7 +10,13 @@ cbuffer InterfaceFrame : register(b3)
     float4 dock; // title icon center in DIPs, progress and current panel
     float4 videoBounds;
     float2 videoRadii;
+    float4 electronBounds;
+    float4 electronDrive; // flow, pulse, drive, swell
+    float4 electronTone;  // bass, mids, treble, brightness
+    float4 electronState; // spread, time, onset, age
 };
+
+#include "../Shared/Electron.hlsl"
 
 struct Vertex
 {
@@ -27,7 +33,7 @@ float RandomCell(float2 position)
 
 float4 ParticleInterfacePS(Vertex vertex) : SV_Target
 {
-    const float3 scene = Scene.SampleLevel(LinearClamp, vertex.uv, 0).rgb;
+    float3 scene = Scene.SampleLevel(LinearClamp, vertex.uv, 0).rgb;
     if (all(vertex.position.xy >= menuBounds.xy) && all(vertex.position.xy < menuBounds.zw))
         return float4(scene, 1.0);
     const float pitch = max(1.55, 1.60 * surface.z);
@@ -39,7 +45,6 @@ float4 ParticleInterfacePS(Vertex vertex) : SV_Target
     const float phase = RandomCell(cell) * 6.2831853 + surface.w * 2.5 * (1.0 - coverage);
     const float2 offset = float2(cos(phase), sin(phase)) * pitch * 0.10;
     const float4 sample = InterfaceMask.SampleLevel(LinearClamp, anchor / surface.xy, 0);
-    const float3 backdrop = lerp(scene, float3(0.026, 0.040, 0.075), coverage);
     const float3 luma = float3(0.2126, 0.7152, 0.0722);
     const float ink = dot(sample.rgb, luma) / max(sample.a, 0.001);
     const float glyph = smoothstep(0.21, 0.54, ink);
@@ -57,6 +62,19 @@ float4 ParticleInterfacePS(Vertex vertex) : SV_Target
         if (dot(corner, corner) <= 1.0)
             return float4(lerp(pixel.rgb, sample.rgb, 0.24) * (0.87 + 0.16 * footprint), 1.0);
     }
+    if (all(vertex.position.xy >= electronBounds.xy) && all(vertex.position.xy < electronBounds.zw))
+    {
+        // Procedural 3D electron cloud, composited like the Web final pass.
+        const float2 orbitSize = max(electronBounds.zw - electronBounds.xy, float2(1.0, 1.0));
+        const float2 orbitUv = (vertex.position.xy - electronBounds.xy) / orbitSize;
+        const float2 q = float2(orbitUv.x * 2.0 - 1.0, 1.0 - orbitUv.y * 2.0);
+        const float4 field = ElectronField(q, 2.0 / orbitSize, electronDrive, electronTone, electronState);
+        scene = saturate(scene * (1.0 - 0.82 * field.a) + field.rgb);
+    }
+    // Hover labels and seek times share the lower edge of the orbit.
+    if (pixel.a == 0.0 && sample.a == 0.0 && vertex.position.y >= 48.0 * surface.z)
+        return float4(scene, 1.0);
+    const float3 backdrop = lerp(scene, float3(0.026, 0.040, 0.075), coverage);
     float3 background = backdrop * (1.0 - darkBed.a) + darkBed.rgb;
     const float brightness = dot(background, luma);
     if (vertex.position.y < 48.0 * surface.z && pixel.a < 0.45)

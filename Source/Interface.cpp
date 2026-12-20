@@ -1,6 +1,5 @@
 #include "Interface.h"
 
-#include "Renderer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,9 +20,7 @@ namespace star
         constexpr uint32_t kPositive = 0x6FE3B4;
         constexpr wchar_t kGenerateImageLabel[] = L"Generate 4K image ( F12 ).";
 
-        constexpr float kChromeInset = 16.0f;
         constexpr float kControlOrbitDuration = 0.80f;
-        constexpr float kLeftWidth = 292.0f;
         constexpr float kRightWidth = 308.0f;
         constexpr float kUniversePanelHeight = 500.0f;
         constexpr float kSliderRowStride = 58.0f;
@@ -48,13 +45,6 @@ namespace star
         bool Contains(const D2D1_RECT_F& r, float x, float y)
         {
             return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
-        }
-
-        std::wstring FormatCount(uint64_t count)
-        {
-            wchar_t buffer[32];
-            swprintf_s(buffer, L"%lluK", static_cast<unsigned long long>((count + 500) / 1000));
-            return buffer;
         }
 
         std::wstring FormatNumber(const wchar_t* pattern, float value)
@@ -112,7 +102,6 @@ namespace star
         ok = ok && createFormat(text, 11.8f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, segmentFormat_);
         ok = ok && createFormat(text, 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, buttonFormat_);
         ok = ok && createFormat(text, 12.0f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, ghostFormat_);
-        ok = ok && createFormat(mono, 11.0f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, telemetryFormat_);
         ok = ok && createFormat(text, 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, toastFormat_);
         ok = ok && createFormat(text, 11.0f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, tooltipFormat_);
         if (!ok)
@@ -120,6 +109,7 @@ namespace star
             error = L"DirectWrite text format creation failed.";
             return false;
         }
+        music_.Play();
         return true;
     }
 
@@ -132,6 +122,7 @@ namespace star
 
     void Interface::Shutdown()
     {
+        music_.Shutdown();
         chillzone_.Shutdown();
         ReleaseTarget();
         roundStroke_.Reset();
@@ -144,7 +135,6 @@ namespace star
         segmentFormat_.Reset();
         buttonFormat_.Reset();
         ghostFormat_.Reset();
-        telemetryFormat_.Reset();
         toastFormat_.Reset();
         tooltipFormat_.Reset();
         graphics_ = nullptr;
@@ -265,6 +255,7 @@ namespace star
         if (!rt) return;
         ClearTargetCacheIfNeeded(rt);
         BeginFrame(frame, settings);
+        music_.Update(deltaTime, !settings.hideInterface && particleMotion_, capturedId_ == kIdMusicSeek);
 
         rt->BeginDraw();
         rt->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
@@ -272,6 +263,7 @@ namespace star
         rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
         MenuTravel menu;
+        D2D1_RECT_F electron{};
         if (settings.hideInterface)
         {
             wantRoom_ = showingRoom_ = false;
@@ -302,7 +294,7 @@ namespace star
             bool waiting = false;
             if (showingRoom_)
             {
-                if (chillzone_.Draw(rt, room, dpiScale_)) menu.video = chillzone_.VideoPreview();
+                if (chillzone_.Draw(rt, room, dpiScale_, settings.overlayOpacity)) menu.video = chillzone_.VideoPreview();
                 else
                 {
                     waiting = !chillzone_.Failed();
@@ -328,10 +320,10 @@ namespace star
                 menu.progress = menuPhase_;
                 menu.chillzone = showingRoom_;
             }
-            DrawTelemetry(rt, settings, frame);
+            electron = DrawMusic(rt, deltaTime);
         }
-        DrawToast(rt, deltaTime);
-        DrawTooltip(graphics, rt);
+        DrawToast(rt, deltaTime, settings);
+        DrawTooltip(graphics, rt, settings.overlayOpacity);
         DrawControlOrbit(rt, deltaTime);
 
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -343,7 +335,7 @@ namespace star
         if (SUCCEEDED(hr))
         {
             if (particleMotion_) particleTime_ = std::fmod(particleTime_ + deltaTime, 4096.0f);
-            graphics.DrawParticleInterface(dpiScale_, particleTime_, menu);
+            graphics.DrawParticleInterface(dpiScale_, particleTime_, menu, electron, electronFrame_);
         }
     }
 
@@ -441,13 +433,13 @@ namespace star
     // -----------------------------------------------------------------------
     // Glass panels and vector artwork
     // -----------------------------------------------------------------------
-    void Interface::FillGlassPanel(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, float radius)
+    void Interface::FillGlassPanel(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, float radius, float opacity)
     {
         // Layered soft shadow.
         for (int layer = 0; layer < 7; ++layer)
         {
             const float spread = 2.0f + static_cast<float>(layer) * 1.7f;
-            const float alpha = 0.060f * std::pow(1.0f - static_cast<float>(layer) / 7.0f, 1.65f);
+            const float alpha = opacity * 0.060f * std::pow(1.0f - static_cast<float>(layer) / 7.0f, 1.65f);
             const D2D1_RECT_F shadow = D2D1::RectF(rect.left - spread, rect.top - spread + 4.0f, rect.right + spread, rect.bottom + spread + 6.0f);
             FillRounded(rt, shadow, radius + spread, Rgba(0x000000, alpha));
         }
@@ -464,6 +456,7 @@ namespace star
         ComPtr<ID2D1LinearGradientBrush> brush;
         if (SUCCEEDED(rt->CreateLinearGradientBrush(&properties, nullptr, collection.Get(), &brush)))
         {
+            brush->SetOpacity(opacity);
             const float maxRadius = std::min(rect.right - rect.left, rect.bottom - rect.top) * 0.5f;
             rt->FillRoundedRectangle(D2D1::RoundedRect(rect, std::min(radius, maxRadius), std::min(radius, maxRadius)), brush.Get());
         }
@@ -665,7 +658,7 @@ namespace star
     }
 
     // -----------------------------------------------------------------------
-    // Title bar, telemetry, toast, tooltips
+    // Title bar, toast, tooltips
     // -----------------------------------------------------------------------
     void Interface::DrawTitleBar(ID2D1RenderTarget* rt, const Settings& settings, float deltaTime)
     {
@@ -787,7 +780,7 @@ namespace star
         tooltipActive_ = hotTitleId_ != 0 && hotTitleSeconds_ > 0.40f;
     }
 
-    void Interface::DrawTooltip(Graphics& graphics, ID2D1RenderTarget* rt)
+    void Interface::DrawTooltip(Graphics& graphics, ID2D1RenderTarget* rt, float opacity)
     {
         if (!tooltipActive_ || hotTitleId_ == 0) return;
         float textWidth = 0.0f;
@@ -799,90 +792,13 @@ namespace star
         x = std::clamp(x, 8.0f, std::max(8.0f, viewWidth_ - tipWidth - 8.0f));
         const float y = kTitleBarHeight + 6.0f;
         const D2D1_RECT_F rect = D2D1::RectF(x, y, x + tipWidth, y + tipHeight);
-        FillRounded(rt, D2D1::RectF(rect.left - 2.0f, rect.top + 2.0f, rect.right + 2.0f, rect.bottom + 5.0f), 9.0f, Rgba(0x000000, 0.28f));
-        FillRounded(rt, rect, 8.0f, Rgba(0x0B1226, 0.97f));
+        FillRounded(rt, D2D1::RectF(rect.left - 2.0f, rect.top + 2.0f, rect.right + 2.0f, rect.bottom + 5.0f), 9.0f, Rgba(0x000000, 0.28f * opacity));
+        FillRounded(rt, rect, 8.0f, Rgba(0x0B1226, opacity));
         StrokeRounded(rt, Inset(rect, 0.5f, 0.5f), 8.0f, Rgba(0x9AD9FF, 0.24f), 1.0f);
         DrawText(rt, hotTitleText_, tooltipFormat_.Get(), rect, kInk, 0.94f);
     }
 
-    void Interface::DrawTelemetry(ID2D1RenderTarget* rt, const Settings& settings, const UiFrame& frame)
-    {
-        const QualityProfile& profile = GetQualityProfile(settings.quality);
-        wchar_t fpsText[32];
-        wchar_t frameText[32];
-        wchar_t qualityText[64];
-        wchar_t resolutionText[64];
-        swprintf_s(fpsText, L"%4d fps", static_cast<int>(frame.fps + 0.5f));
-        swprintf_s(frameText, L"%6.1f ms", frame.frameMs);
-        swprintf_s(qualityText, L"%s · %.2f× grid", profile.label, profile.volumeScale);
-        swprintf_s(resolutionText, L"%u × %u · %s", frame.pixelWidth, frame.pixelHeight, graphics_->CpuRendering() ? L"CPU" : L"GPU");
-        const std::wstring particleText = FormatCount(Renderer::IssuedParticleCount(settings)) + L" particles";
-
-        struct Item { const wchar_t* text; bool dot; };
-        const Item items[5] = {
-            { fpsText, true }, { frameText, false }, { particleText.c_str(), false }, { qualityText, false }, { resolutionText, false }
-        };
-
-        float widths[5]{};
-        float totalWidth = 14.0f;
-        for (int i = 0; i < 5; ++i)
-        {
-            float textWidth = 0.0f;
-            float textHeight = 0.0f;
-            MeasureText(*graphics_, items[i].text, telemetryFormat_.Get(), 400.0f, textWidth, textHeight);
-            widths[i] = textWidth + (items[i].dot ? 16.0f : 0.0f);
-            totalWidth += widths[i] + (i > 0 ? 17.0f : 0.0f);
-        }
-        totalWidth += 14.0f;
-
-        const float height = 34.0f;
-        const float x = (viewWidth_ - totalWidth) * 0.5f;
-        const float y = viewHeight_ - 16.0f - height;
-        const D2D1_RECT_F pill = D2D1::RectF(x, y, x + totalWidth, y + height);
-        chromeRects_.push_back(pill);
-
-        FillRounded(rt, D2D1::RectF(pill.left - 5.0f, pill.top, pill.right + 5.0f, pill.bottom + 9.0f), 22.0f, Rgba(0x000000, 0.24f));
-        D2D1_GRADIENT_STOP stops[2] = {
-            { 0.0f, Rgba(0x101A31) },
-            { 1.0f, Rgba(0x070C1A) },
-        };
-        ComPtr<ID2D1GradientStopCollection> collection;
-        if (SUCCEEDED(rt->CreateGradientStopCollection(stops, 2, &collection)))
-        {
-            const D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES props = D2D1::LinearGradientBrushProperties(D2D1::Point2F(x, y), D2D1::Point2F(x, y + height));
-            ComPtr<ID2D1LinearGradientBrush> fill;
-            if (SUCCEEDED(rt->CreateLinearGradientBrush(&props, nullptr, collection.Get(), &fill)))
-            {
-                rt->FillRoundedRectangle(D2D1::RoundedRect(pill, height * 0.5f, height * 0.5f), fill.Get());
-            }
-        }
-        StrokeRounded(rt, Inset(pill, 0.5f, 0.5f), height * 0.5f, Rgba(0x9BD8FF, 0.17f), 1.0f);
-
-        float cursor = x + 14.0f;
-        for (int i = 0; i < 5; ++i)
-        {
-            if (i > 0)
-            {
-                const float sepX = cursor + 6.0f;
-                rt->FillRectangle(D2D1::RectF(sepX, y + 10.0f, sepX + 1.0f, y + height - 10.0f), ColorBrush(rt, 0xFFFFFF, 0.11f));
-                cursor += 17.0f;
-            }
-            float textOffset = 0.0f;
-            if (items[i].dot)
-            {
-                ID2D1SolidColorBrush* dot = ColorBrush(rt, kPositive, 0.95f);
-                if (dot) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cursor + 4.0f, y + height * 0.5f), 3.0f, 3.0f), dot);
-                ID2D1SolidColorBrush* halo = ColorBrush(rt, kPositive, 0.16f);
-                if (halo) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cursor + 4.0f, y + height * 0.5f), 6.5f, 6.5f), halo);
-                textOffset = 16.0f;
-            }
-            const uint32_t color = i == 0 ? 0xD9F8EC : (i == 3 ? 0xD4C8FF : kInkSoft);
-            DrawText(rt, items[i].text, telemetryFormat_.Get(), D2D1::RectF(cursor + textOffset, y + 1.0f, cursor + widths[i] + 4.0f, y + height - 1.0f), color, 0.96f);
-            cursor += widths[i];
-        }
-    }
-
-    void Interface::DrawToast(ID2D1RenderTarget* rt, float deltaTime)
+    void Interface::DrawToast(ID2D1RenderTarget* rt, float deltaTime, const Settings& settings)
     {
         if (toastRemaining_ <= 0.0f) return;
         const float elapsed = toastDuration_ - toastRemaining_;
@@ -898,12 +814,13 @@ namespace star
         const float width = textWidth + 58.0f;
         const float height = 40.0f;
         const float x = (viewWidth_ - width) * 0.5f;
-        const float y = viewHeight_ - 16.0f - 34.0f - 12.0f - height;
+        const float bottom = settings.hideInterface ? 16.0f : MusicOrbitSize(viewHeight_) + 72.0f;
+        const float y = viewHeight_ - bottom - height;
         const D2D1_RECT_F pill = D2D1::RectF(x, y, x + width, y + height);
         const uint32_t accent = toastSuccess_ ? kPositive : 0xFF8A8E;
 
-        FillRounded(rt, D2D1::RectF(pill.left - 8.0f, pill.top + 1.0f, pill.right + 8.0f, pill.bottom + 10.0f), 26.0f, Rgba(0x000000, 0.30f * alpha));
-        FillRounded(rt, pill, height * 0.5f, Rgba(0x0C1428, 0.95f * alpha));
+        FillRounded(rt, D2D1::RectF(pill.left - 8.0f, pill.top + 1.0f, pill.right + 8.0f, pill.bottom + 10.0f), 26.0f, Rgba(0x000000, 0.30f * alpha * settings.overlayOpacity));
+        FillRounded(rt, pill, height * 0.5f, Rgba(0x0C1428, alpha * settings.overlayOpacity));
         StrokeRounded(rt, Inset(pill, 0.5f, 0.5f), height * 0.5f, Rgba(accent, 0.42f * alpha), 1.0f);
 
         const float iconX = pill.left + 21.0f;
@@ -933,7 +850,7 @@ namespace star
     void Interface::DrawSlider(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, int id, float x, float y, float width,
         const wchar_t* label, const std::wstring& valueText, float normalized, bool accentWarm)
     {
-        (void)settings;
+        const float opacity = settings.overlayOpacity;
         const float t = Clamp01(normalized);
         const float trackLeft = x + 7.0f;
         const float trackRight = x + width - 7.0f;
@@ -945,7 +862,7 @@ namespace star
         // Label and value pill.
         DrawText(rt, label, labelFormat_.Get(), D2D1::RectF(x, y, x + width - 84.0f, y + 20.0f), kInkSoft, 0.96f);
         const D2D1_RECT_F pill = D2D1::RectF(x + width - 82.0f, y - 1.0f, x + width, y + 21.0f);
-        FillRounded(rt, pill, 6.5f, Rgba(0xFFFFFF, 0.052f + 0.02f * hover));
+        FillRounded(rt, pill, 6.5f, Rgba(0xFFFFFF, (0.052f + 0.02f * hover) * opacity));
         StrokeRounded(rt, Inset(pill, 0.5f, 0.5f), 6.5f, Rgba(0xFFFFFF, 0.07f + 0.06f * hover), 1.0f);
         DrawText(rt, valueText.c_str(), valueFormat_.Get(), D2D1::RectF(pill.left + 4.0f, pill.top + 0.5f, pill.right - 8.0f, pill.bottom - 0.5f), kInk, 0.94f);
 
@@ -984,14 +901,14 @@ namespace star
         if (glint) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumbX - 1.5f, centerY - 1.8f), 1.8f, 1.2f), glint);
     }
 
-    void Interface::DrawSegmented(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* const* labels, int count, int selected, float deltaTime)
+    void Interface::DrawSegmented(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* const* labels, int count, int selected, float deltaTime, float opacity)
     {
         (void)graphics;
         const float height = 34.0f;
         const D2D1_RECT_F rect = D2D1::RectF(x, y, x + width, y + height);
         AddWidget(id, WidgetType::segmented, rect);
 
-        FillRounded(rt, rect, 10.5f, Rgba(0xFFFFFF, 0.042f));
+        FillRounded(rt, rect, 10.5f, Rgba(0xFFFFFF, 0.042f * opacity));
         StrokeRounded(rt, Inset(rect, 0.5f, 0.5f), 10.5f, Rgba(0xFFFFFF, 0.075f), 1.0f);
 
         const float innerWidth = width - 6.0f;
@@ -1006,13 +923,13 @@ namespace star
             {
                 const D2D1_RECT_F hoverRect = D2D1::RectF(rect.left + 3.0f + hoverIndex * segmentWidth + 1.0f, y + 4.0f,
                     rect.left + 3.0f + (hoverIndex + 1) * segmentWidth - 1.0f, y + height - 4.0f);
-                FillRounded(rt, hoverRect, 7.5f, Rgba(0xFFFFFF, 0.055f));
+                FillRounded(rt, hoverRect, 7.5f, Rgba(0xFFFFFF, 0.055f * opacity));
             }
         }
 
         const float knobX = rect.left + 3.0f + position * segmentWidth;
         const D2D1_RECT_F knob = D2D1::RectF(knobX, y + 3.0f, knobX + segmentWidth, y + height - 3.0f);
-        FillRounded(rt, D2D1::RectF(knob.left - 1.0f, knob.top + 2.0f, knob.right + 1.0f, knob.bottom + 4.0f), 9.0f, Rgba(0x3D6BFF, 0.16f));
+        FillRounded(rt, D2D1::RectF(knob.left - 1.0f, knob.top + 2.0f, knob.right + 1.0f, knob.bottom + 4.0f), 9.0f, Rgba(0x3D6BFF, 0.16f * opacity));
         D2D1_GRADIENT_STOP knobStops[3] = {
             { 0.0f, Rgba(0x4E94FF, 0.48f) },
             { 0.55f, Rgba(0x4A6EEA, 0.38f) },
@@ -1025,6 +942,7 @@ namespace star
             ComPtr<ID2D1LinearGradientBrush> knobBrush;
             if (SUCCEEDED(rt->CreateLinearGradientBrush(&props, nullptr, knobCollection.Get(), &knobBrush)))
             {
+                knobBrush->SetOpacity(opacity);
                 rt->FillRoundedRectangle(D2D1::RoundedRect(knob, 8.0f, 8.0f), knobBrush.Get());
             }
         }
@@ -1047,7 +965,7 @@ namespace star
         }
     }
 
-    void Interface::DrawToggle(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* label, bool enabled, float deltaTime)
+    void Interface::DrawToggle(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* label, bool enabled, float deltaTime, float opacity)
     {
         (void)graphics;
         const float height = 30.0f;
@@ -1057,8 +975,8 @@ namespace star
         const float eased = position * position * (3.0f - 2.0f * position);
 
         const D2D1_RECT_F track = D2D1::RectF(x + width - 42.0f, y + 3.0f, x + width, y + 27.0f);
-        FillRounded(rt, D2D1::RectF(track.left, track.top + 2.0f, track.right, track.bottom + 4.0f), 12.0f, Rgba(0x000000, 0.16f));
-        FillRounded(rt, track, 12.0f, Rgba(0xFFFFFF, 0.105f + 0.035f * hover));
+        FillRounded(rt, D2D1::RectF(track.left, track.top + 2.0f, track.right, track.bottom + 4.0f), 12.0f, Rgba(0x000000, 0.16f * opacity));
+        FillRounded(rt, track, 12.0f, Rgba(0xFFFFFF, (0.105f + 0.035f * hover) * opacity));
         if (eased > 0.01f)
         {
             D2D1_GRADIENT_STOP stops[2] = { { 0.0f, Rgba(0x4B9BFF, 0.90f * eased) }, { 1.0f, Rgba(0x8F72FF, 0.90f * eased) } };
@@ -1069,6 +987,7 @@ namespace star
                 ComPtr<ID2D1LinearGradientBrush> brush;
                 if (SUCCEEDED(rt->CreateLinearGradientBrush(&props, nullptr, collection.Get(), &brush)))
                 {
+                    brush->SetOpacity(opacity);
                     rt->FillRoundedRectangle(D2D1::RoundedRect(track, 12.0f, 12.0f), brush.Get());
                 }
             }
@@ -1089,7 +1008,7 @@ namespace star
         DrawText(rt, label, labelFormat_.Get(), D2D1::RectF(x, y, track.left - 10.0f, y + height), enabled ? kInk : kInkSoft, enabled ? 0.97f : 0.86f);
     }
 
-    void Interface::DrawButton(Graphics& graphics, ID2D1RenderTarget* rt, int id, const D2D1_RECT_F& rect, const wchar_t* label, bool primary, int icon)
+    void Interface::DrawButton(Graphics& graphics, ID2D1RenderTarget* rt, int id, const D2D1_RECT_F& rect, const wchar_t* label, bool primary, int icon, float opacity)
     {
         AddWidget(id, primary ? WidgetType::primaryButton : WidgetType::button, rect);
         const float hover = HoverAmount(id);
@@ -1126,6 +1045,7 @@ namespace star
                 ComPtr<ID2D1LinearGradientBrush> fill;
                 if (SUCCEEDED(rt->CreateLinearGradientBrush(&props, nullptr, collection.Get(), &fill)))
                 {
+                    fill->SetOpacity(opacity);
                     rt->FillRoundedRectangle(D2D1::RoundedRect(shifted, radius, radius), fill.Get());
                 }
             }
@@ -1140,7 +1060,7 @@ namespace star
         }
         else
         {
-            FillRounded(rt, shifted, 10.0f, Rgba(0xFFFFFF, 0.040f + 0.055f * hover + (pressed ? 0.025f : 0.0f)));
+            FillRounded(rt, shifted, 10.0f, Rgba(0xFFFFFF, (0.040f + 0.055f * hover + (pressed ? 0.025f : 0.0f)) * opacity));
             StrokeRounded(rt, Inset(shifted, 0.5f, 0.5f), 10.0f, Rgba(0xFFFFFF, 0.085f + 0.10f * hover), 1.0f);
             const float iconX = cx - textWidth * 0.5f - 12.0f;
             DrawActionIcon(rt, icon, iconX, cy + offsetY, Rgba(kInkSoft, 0.78f + 0.20f * hover));
@@ -1168,19 +1088,19 @@ namespace star
     {
         const float left = kChromeInset;
         const float top = kTitleBarHeight + kChromeInset;
-        const float panelHeight = 542.0f;
+        const float panelHeight = kFlightPanelHeight;
         const D2D1_RECT_F panel = D2D1::RectF(left, top, left + kLeftWidth, top + panelHeight);
         chromeRects_.push_back(panel);
 
-        FillGlassPanel(rt, panel, kCorner);
+        FillGlassPanel(rt, panel, kCorner, settings.overlayOpacity);
         StrokeGlassBorder(rt, panel, kCorner);
 
         const float innerX = panel.left + 18.0f;
         const float innerWidth = kLeftWidth - 36.0f;
 
         // Motion toggles.
-        DrawToggle(graphics, rt, kIdAutoFlight, innerX, top + 19.0f, innerWidth, L"Auto flight", settings.autoFlight, deltaTime);
-        DrawToggle(graphics, rt, kIdPause, innerX, top + 57.0f, innerWidth, L"Pause motion", settings.paused, deltaTime);
+        DrawToggle(graphics, rt, kIdAutoFlight, innerX, top + 19.0f, innerWidth, L"Auto flight", settings.autoFlight, deltaTime, settings.overlayOpacity);
+        DrawToggle(graphics, rt, kIdPause, innerX, top + 57.0f, innerWidth, L"Pause motion", settings.paused, deltaTime, settings.overlayOpacity);
 
         // Flight sliders.
         const float sliderTop = top + 113.5f;
@@ -1191,20 +1111,23 @@ namespace star
         DrawSlider(graphics, rt, settings, kIdMotion, innerX, sliderTop + 2.0f * kSliderRowStride, innerWidth, L"Motion speed",
             FormatNumber(L"%.2f×", settings.motionSpeed), GetSliderNormalized(kIdMotion, settings), true);
 
-        DrawFlightGuide(rt, innerX, top + 305.0f, innerWidth, frame);
+        DrawSlider(graphics, rt, settings, kIdOverlayOpacity, innerX, sliderTop + 3.0f * kSliderRowStride, innerWidth, L"Overlay opacity",
+            FormatNumber(L"%.0f%%", settings.overlayOpacity * 100.0f), GetSliderNormalized(kIdOverlayOpacity, settings), false);
 
-        const D2D1_RECT_F resetRect = D2D1::RectF(innerX, top + 488.0f, innerX + innerWidth, top + 522.0f);
-        DrawButton(graphics, rt, kIdResetView, resetRect, L"Reset view", false, 2);
+        DrawFlightGuide(rt, innerX, top + 305.0f + kSliderRowStride, innerWidth, frame, settings.overlayOpacity);
+
+        const D2D1_RECT_F resetRect = D2D1::RectF(innerX, top + 488.0f + kSliderRowStride, innerX + innerWidth, top + 522.0f + kSliderRowStride);
+        DrawButton(graphics, rt, kIdResetView, resetRect, L"Reset view", false, 2, settings.overlayOpacity);
     }
 
-    void Interface::DrawFlightGuide(ID2D1RenderTarget* rt, float x, float y, float width, const UiFrame& frame)
+    void Interface::DrawFlightGuide(ID2D1RenderTarget* rt, float x, float y, float width, const UiFrame& frame, float opacity)
     {
         constexpr uint32_t amber = 0xFFD18A;
         const FlightInput& input = frame.flightInput;
         const auto key = [&](float left, float top, float keyWidth, const wchar_t* name, bool active = false, uint32_t accent = kCyan)
         {
             const auto rect = D2D1::RectF(left, top, left + keyWidth, top + 21.0f);
-            FillRounded(rt, rect, 5.0f, Rgba(active ? accent : 0x1C2840, active ? 0.26f : 1.0f));
+            FillRounded(rt, rect, 5.0f, Rgba(active ? accent : 0x1C2840, (active ? 0.26f : 1.0f) * opacity));
             StrokeRounded(rt, Inset(rect, 0.5f, 0.5f), 5.0f, Rgba(accent, active ? 0.90f : 0.25f), 1.0f);
             DrawText(rt, name, keyFormat_.Get(), rect, active ? kInk : accent);
         };
@@ -1224,7 +1147,7 @@ namespace star
         for (float left : { x, right })
         {
             const auto card = D2D1::RectF(left, top, left + cardWidth, top + 103.0f);
-            FillRounded(rt, card, 9.0f, Rgba(0x0B1325));
+            FillRounded(rt, card, 9.0f, Rgba(0x0B1325, opacity));
             StrokeRounded(rt, Inset(card, 0.5f, 0.5f), 9.0f, Rgba(0xA8E6FF, 0.14f), 1.0f);
         }
 
@@ -1267,7 +1190,7 @@ namespace star
         const D2D1_RECT_F panel = D2D1::RectF(right - kRightWidth, top, right, top + kUniversePanelHeight);
         chromeRects_.push_back(panel);
 
-        FillGlassPanel(rt, panel, kCorner);
+        FillGlassPanel(rt, panel, kCorner, settings.overlayOpacity);
         StrokeGlassBorder(rt, panel, kCorner);
 
         const float innerX = panel.left + 18.0f;
@@ -1276,12 +1199,12 @@ namespace star
         // Palette.
         DrawText(rt, L"Palette", labelFormat_.Get(), D2D1::RectF(innerX, top + 19.0f, innerX + innerWidth, top + 38.0f), kInkSoft, 0.94f);
         const wchar_t* paletteLabels[4] = { L"Nursery", L"Verdant", L"Ember", L"Adaptive" };
-        DrawSegmented(graphics, rt, kIdPalette, innerX, top + 46.0f, innerWidth, paletteLabels, 4, static_cast<int>(settings.palette), deltaTime);
+        DrawSegmented(graphics, rt, kIdPalette, innerX, top + 46.0f, innerWidth, paletteLabels, 4, static_cast<int>(settings.palette), deltaTime, settings.overlayOpacity);
 
         // Quality.
         DrawText(rt, L"Particle quality", labelFormat_.Get(), D2D1::RectF(innerX, top + 92.0f, innerX + innerWidth, top + 111.0f), kInkSoft, 0.94f);
         const wchar_t* qualityLabels[3] = { L"High", L"Ultra", L"Astronomical" };
-        DrawSegmented(graphics, rt, kIdQuality, innerX, top + 119.0f, innerWidth, qualityLabels, 3, static_cast<int>(settings.quality), deltaTime);
+        DrawSegmented(graphics, rt, kIdQuality, innerX, top + 119.0f, innerWidth, qualityLabels, 3, static_cast<int>(settings.quality), deltaTime, settings.overlayOpacity);
 
         DrawSeparator(rt, innerX, innerX + innerWidth, top + 166.0f);
 
@@ -1301,7 +1224,7 @@ namespace star
 
         // Primary capture action.
         const D2D1_RECT_F stillRect = D2D1::RectF(innerX, top + 438.0f, innerX + innerWidth, top + 480.0f);
-        DrawButton(graphics, rt, kIdRenderStill, stillRect, kGenerateImageLabel, true, 1);
+        DrawButton(graphics, rt, kIdRenderStill, stillRect, kGenerateImageLabel, true, 1, settings.overlayOpacity);
     }
 
     // -----------------------------------------------------------------------
@@ -1314,10 +1237,13 @@ namespace star
         case kIdSpeed: return Clamp01(SpeedToNormalized(settings.flightSpeed));
         case kIdFieldOfView: return Clamp01((settings.fieldOfView - kFovMin) / (kFovMax - kFovMin));
         case kIdMotion: return Clamp01((settings.motionSpeed - kMotionMin) / (kMotionMax - kMotionMin));
+        case kIdOverlayOpacity: return Clamp01((settings.overlayOpacity - kOverlayOpacityMin) / (kOverlayOpacityMax - kOverlayOpacityMin));
         case kIdDensity: return Clamp01((settings.density - kDensityMin) / (kDensityMax - kDensityMin));
         case kIdStars: return Clamp01((settings.starRichness - kStarMin) / (kStarMax - kStarMin));
         case kIdExposure: return Clamp01((settings.exposure - kExposureMin) / (kExposureMax - kExposureMin));
         case kIdBloom: return Clamp01((settings.bloom - kBloomMin) / (kBloomMax - kBloomMin));
+        case kIdMusicSeek: return music_.Duration() > 0.0f ? Clamp01(music_.Position() / music_.Duration()) : 0.0f;
+        case kIdMusicVolume: return music_.Volume();
         default: return 0.0f;
         }
     }
@@ -1330,6 +1256,7 @@ namespace star
         case kIdSpeed: settings.flightSpeed = NormalizedToSpeed(t); break;
         case kIdFieldOfView: settings.fieldOfView = kFovMin + t * (kFovMax - kFovMin); break;
         case kIdMotion: settings.motionSpeed = kMotionMin + t * (kMotionMax - kMotionMin); break;
+        case kIdOverlayOpacity: settings.overlayOpacity = kOverlayOpacityMin + t * (kOverlayOpacityMax - kOverlayOpacityMin); break;
         case kIdDensity: settings.density = kDensityMin + t * (kDensityMax - kDensityMin); break;
         case kIdStars: settings.starRichness = kStarMin + t * (kStarMax - kStarMin); break;
         case kIdExposure: settings.exposure = kExposureMin + t * (kExposureMax - kExposureMin); break;
@@ -1344,6 +1271,17 @@ namespace star
         const float right = widget.rect.right - 9.0f;
         const float start = GetSliderNormalized(widget.id, settings);
         const float finish = Clamp01(value);
+        if (widget.id == kIdMusicSeek)
+        {
+            if (capturedId_ == kIdMusicSeek) musicScrub_ = finish;
+            else music_.Seek(finish * music_.Duration());
+            return;
+        }
+        if (widget.id == kIdMusicVolume)
+        {
+            music_.SetVolume(finish);
+            return;
+        }
         SetSliderNormalized(widget.id, finish, settings);
         if (std::abs(start - finish) < 0.0001f) return;
         const float y = (widget.rect.top + widget.rect.bottom) * 0.5f;
@@ -1363,6 +1301,11 @@ namespace star
     {
         switch (id)
         {
+        case kIdMusicPlay: music_.TogglePlayback(); break;
+        case kIdMusicPrevious: music_.Select(-1); break;
+        case kIdMusicNext: music_.Select(1); break;
+        case kIdMusicMute: music_.ToggleMute(); break;
+        case kIdMusicRepeat: music_.CycleRepeat(); break;
         case kIdResetView: pendingActions_ |= uiActionResetView; break;
         case kIdRenderStill:
         case kIdTitleStill: pendingActions_ |= uiActionRenderStill; break;
@@ -1466,6 +1409,7 @@ namespace star
         pointY_ = y;
         const int id = capturedId_;
         capturedId_ = 0;
+        if (id == kIdMusicSeek) music_.Seek(musicScrub_ * music_.Duration());
         if (id == 0) return false;
         const Widget* widget = FindWidget(id);
         const bool inside = widget && Contains(widget->rect, x, y);
@@ -1483,28 +1427,18 @@ namespace star
     {
         pointX_ = x;
         pointY_ = y;
-        if (capturedId_ != 0)
+        if (!capturedId_) hotId_ = HitTestWidget(x, y);
+        const Widget* widget = FindWidget(capturedId_ ? capturedId_ : hotId_);
+        if (!widget || widget->type != WidgetType::slider) return capturedId_ || IsOverChrome(x, y);
+
+        const float notches = static_cast<float>(wheelDelta) / WHEEL_DELTA;
+        if (widget->id == kIdMusicSeek && music_.Duration() > 0.0f)
         {
-            if (const Widget* widget = FindWidget(capturedId_))
-            {
-                if (widget->type == WidgetType::slider)
-                {
-                    const float step = static_cast<float>(wheelDelta) / 120.0f * 0.035f;
-                    MoveSlider(*widget, GetSliderNormalized(widget->id, settings) + step, settings);
-                }
-            }
-            return true;
+            const float seconds = (GetKeyState(VK_SHIFT) < 0) ? 0.25f : 1.0f;
+            const float current = capturedId_ ? musicScrub_ : GetSliderNormalized(widget->id, settings);
+            MoveSlider(*widget, current + notches * seconds / music_.Duration(), settings);
         }
-        hotId_ = HitTestWidget(x, y);
-        if (const Widget* widget = FindWidget(hotId_))
-        {
-            if (widget->type == WidgetType::slider)
-            {
-                const float step = static_cast<float>(wheelDelta) / 120.0f * 0.035f;
-                MoveSlider(*widget, GetSliderNormalized(widget->id, settings) + step, settings);
-                return true;
-            }
-        }
-        return IsOverChrome(x, y);
+        else MoveSlider(*widget, GetSliderNormalized(widget->id, settings) + notches * 0.035f, settings);
+        return true;
     }
 }

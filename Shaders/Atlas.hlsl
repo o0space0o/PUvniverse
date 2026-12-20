@@ -63,11 +63,20 @@ float Puff(float2 p, float seed, float2 drift)
     float fine = Fbm2(q * 12.7 + warp * 2.5);
     float n = body * 0.40 + detail * 0.32 + wisps * 0.16 + fine * 0.12;
 
+    // Sheared sheets of dust break into narrower strands along the gas flow.
+    // Bake the ridges into the atlas so the moving currents carry them with
+    // their sites, without adding texture reads during flight.
+    float2 sheet = Rotate(pq, 0.73 * seed) * float2(1.7, 5.2);
+    sheet.y += 1.5 * body + 0.68 * detail + 0.24 * wisps;
+    float fold = Noise2(sheet + seed * 1.41);
+    float ridge = 1.0 - smoothstep(0.018, 0.22, abs(fold - 0.5));
+    float fibres = 0.90 + 0.33 * ridge + 0.13 * (fine - 0.5);
+
     // A second, lower-frequency warp breaks the silhouette so no two puffs read as discs.
     float shapeWarp = Fbm2(q * 0.55 + 9.2) - 0.5;
     float core = smoothstep(0.14, 0.82, n + shapeWarp * 0.20 - 0.08 * r);
     float radial = 1.0 - smoothstep(0.06, 0.97, r);
-    return saturate(core * (0.31 + 0.69 * radial) * (0.82 + 0.49 * fine) * border);
+    return saturate(core * (0.31 + 0.69 * radial) * (0.82 + 0.49 * fine) * fibres * border);
 }
 
 [numthreads(8, 8, 1)]

@@ -1,7 +1,7 @@
 {
   "name": "puvniverse",
   "main": "Worker.js",
-  "build": { "command": "node Prepare.mjs", "watch_dir": "../Shared" },
+  "build": { "command": "node Prepare.mjs", "watch_dir": ["../Shared", "../Media"] },
   "durable_objects": {
     "bindings": [{ "name": "CHILLZONE", "class_name": "Chillzone" }]
   },

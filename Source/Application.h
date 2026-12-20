@@ -77,9 +77,7 @@ namespace star
         Settings settings_;
         FlightInput flightInput_;
 
-        float universeTime_ = 0.0f;
-        float smoothedFps_ = 60.0f;
-        float smoothedFrameMs_ = 16.7f;
+        double universeTime_ = 0.0;
         float uiDelta_ = 0.016f;
         uint64_t lastCounter_ = 0;
         uint64_t counterFrequency_ = 1;

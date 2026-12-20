@@ -1,8 +1,8 @@
 # PUvniverse for browsers
 
-The observatory mirrors the Windows app’s initial universe, palettes, quality profiles, flight controls, universe settings, and telemetry. The WebGL 2 renderer ports the desktop particle shaders, including their cloud seeding, cloud-current merging, blackbody starlight, dust extinction, bloom, and grading. Frame rate and individual pixels can vary by graphics driver and display.
+The observatory mirrors the Windows app’s generator, palettes, quality profiles, flight controls and universe settings. Refreshing creates a new sky with its own stars, gas, dust, meteors and orbiting black holes. **R** replays the current sky from the starting point. The default **Adaptive** palette follows the colors of each sector. The WebGL 2 renderer ports the desktop particle shaders, including their cloud seeding, cloud-current merging, blackbody starlight, dust extinction, bloom, and grading, along with the shared black-hole ray tracer and procedural electron music visualizer. Frame rate and individual pixels can vary by graphics driver and display.
 
-Drag to look around. Use **W**, **A**, **S**, **D** or the arrow keys to travel, **E** and **Q** to rise and descend, and **Shift** to boost. Use **F** for auto flight, **P** to pause motion, and **R** to reset the view. **Tab** hides or reveals the panels while the field has focus. Use **F12** or the **Generate 4K image** button to download the scene as a 3840 × 2160 PNG. The observatory starts paused when the browser requests reduced motion.
+Drag to look around. Use **W**, **A**, **S**, **D** or the arrow keys to travel, **E** and **Q** to rise and descend, and **Shift** to boost. Use **F** for auto flight, **P** to pause motion, and **R** to reset the view. **Tab** hides or reveals the panels while the field has focus. Use **F12** or the **Generate 4K image** button to download the scene as a 3840 × 2160 PNG. Auto flight is on by default. The observatory starts paused when the browser requests reduced motion. Music starts on load if the browser allows it. Otherwise, click in space or press a flight key to start playback.
 
 The window controls operate within the page. Minimize hides the panels, maximize toggles browser full screen, and close suspends flight until you resume. On narrow displays the menus stack and scroll.
 
@@ -18,7 +18,7 @@ Run the following from the `Web` folder with Node.js and npm available.
 npx wrangler dev --port 8788
 ```
 
-Wrangler runs `Prepare.mjs` to copy the Chillzone modules and package the shared opening shader in `Public/Shared`. The Worker serves the observatory and routes `/chillzone` WebSockets to one public Durable Object. The production route is [o0space0o.app](https://o0space0o.app/).
+Wrangler runs `Prepare.mjs` to copy the Chillzone modules and package the shared shader sources (opening, black hole and electron) in `Public/Shared`. The Worker serves the observatory and routes `/chillzone` WebSockets to one public Durable Object. The production route is [o0space0o.app](https://o0space0o.app/).
 
 Chat, presence and WebRTC signaling use WebSockets. The Worker forwards session descriptions and ICE candidates only between the participants establishing a connection. Media flows between devices with Cloudflare's free STUN service for address discovery. The app needs no SFU credentials or TURN configuration.
 

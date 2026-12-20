@@ -23,7 +23,6 @@ namespace star
         constexpr float kDustAbsorption = 1.60f;
         constexpr float kSharpen = 0.20f;
         constexpr float kVignette = 0.28f;
-        constexpr int32_t kUniverseSeed = 1337;
         constexpr uint32_t kMeteorSlots = 48; // Keep in sync with Renderer.js.
 
         std::wstring FormatError(const wchar_t* step, HRESULT hr)
@@ -68,16 +67,6 @@ namespace star
             if (FAILED(hr)) { error = FormatError(L"PNG encoding", hr); return false; }
             return true;
         }
-    }
-
-    uint64_t Renderer::IssuedParticleCount(const Settings& settings)
-    {
-        const QualityProfile& profile = GetQualityProfile(settings.quality);
-        const uint64_t gas = static_cast<uint64_t>(profile.gasPerCell) * static_cast<uint64_t>(kGasCellCount);
-        const uint64_t starCeiling = static_cast<uint64_t>(profile.starCount[0]) + profile.starCount[1] + profile.starCount[2];
-        const float visibility = std::clamp(settings.starRichness / kStarMax, 0.0f, 1.0f);
-        const uint64_t stars = static_cast<uint64_t>(static_cast<float>(starCeiling) * visibility + 0.5f);
-        return gas + stars;
     }
 
     bool Renderer::Initialize(Graphics& graphics, std::wstring& error)
@@ -199,9 +188,9 @@ namespace star
         auto fieldOffset = [](double offset) {
             return static_cast<float>(std::remainder(offset / kCellSize, 8192.0));
         };
-        constants.cloudOffset[0] = fieldOffset(cloudAnchor_.x - kStartPosition.x);
-        constants.cloudOffset[1] = fieldOffset(cloudAnchor_.y - kStartPosition.y);
-        constants.cloudOffset[2] = fieldOffset(cloudAnchor_.z - kStartPosition.z);
+        constants.cloudOffset[0] += fieldOffset(cloudAnchor_.x - kStartPosition.x);
+        constants.cloudOffset[1] += fieldOffset(cloudAnchor_.y - kStartPosition.y);
+        constants.cloudOffset[2] += fieldOffset(cloudAnchor_.z - kStartPosition.z);
         constants.cloudOffset[3] = initialize ? 1.0f : 0.0f;
         UpdateConstantBuffer(frameBuffer_.Get(), &constants, sizeof(constants));
         if (!initialize && !advanced) return;
@@ -294,6 +283,14 @@ namespace star
             error = L"Scene layer allocation failed.";
             return false;
         }
+        constexpr uint32_t holeHeight = 64;
+        constexpr uint32_t holeWidth = kHoleSlots * holeHeight;
+        if (!CreateTarget(holeWidth, holeHeight, DXGI_FORMAT_R16G16B16A16_FLOAT, true, targets.holeA) ||
+            !CreateTarget(holeWidth, holeHeight, DXGI_FORMAT_R16G16B16A16_FLOAT, true, targets.holeB))
+        {
+            error = L"Black hole lensing layer allocation failed.";
+            return false;
+        }
 
         uint32_t bw = std::max(8u, width / 2);
         uint32_t bh = std::max(8u, height / 2);
@@ -347,15 +344,26 @@ namespace star
         constants.cloudCenter[1] = static_cast<float>(kStartPosition.y / kCellSize);
         constants.cloudCenter[2] = static_cast<float>(kStartPosition.z / kCellSize);
         constants.cloudCenter[3] = universeTime;
+        const auto origin = universe.CloudOrigin();
+        constants.cloudOffset[0] = origin.x;
+        constants.cloudOffset[1] = origin.y;
+        constants.cloudOffset[2] = origin.z;
         const double position[] = { camera.position.x, camera.position.y, camera.position.z };
         constexpr float periods[] = { 8200.0f, 4600.0f, 2800.0f };
-        for (int axis = 0; axis < 3; ++axis)
+        // Keep the 24-bit star tile keys in the unused fourth palette channels.
+        // Work in double precision until the camera is relative to each tile.
+        constexpr uint32_t tileStride[] = { 73856093u, 19349663u, 83492791u };
+        for (int layer = 0; layer < 3; ++layer)
         {
-            for (int layer = 0; layer < 3; ++layer)
+            uint32_t key = 0;
+            for (int axis = 0; axis < 3; ++axis)
             {
-                constants.starOffset[layer][axis] = static_cast<float>(std::remainder(position[axis], periods[layer]));
+                const double tile = std::floor(position[axis] / periods[layer] + 0.5);
+                constants.starOffset[layer][axis] = static_cast<float>(position[axis] - tile * periods[layer]);
+                key += static_cast<uint32_t>(static_cast<int64_t>(tile)) * tileStride[axis];
             }
-            constants.starOffset[axis][3] = periods[axis];
+            constants.starOffset[layer][3] = periods[layer];
+            constants.palette[layer][3] = static_cast<float>(key & 0x00ffffffu);
         }
 
         constants.camRight[0] = camera.right.x;
@@ -394,7 +402,6 @@ namespace star
             constants.palette[index][0] = color.x;
             constants.palette[index][1] = color.y;
             constants.palette[index][2] = color.z;
-            constants.palette[index][3] = 0.0f;
         };
         setColor(0, palette.cool);
         setColor(1, palette.pale);
@@ -412,7 +419,7 @@ namespace star
         constants.counts[0] = profile.gasPerCell;
         constants.counts[1] = profile.gasSide;
         constants.counts[2] = kGasCellsPerAxis;
-        constants.counts[3] = kUniverseSeed;
+        constants.counts[3] = universe.ParticleSeed();
 
         constants.counts2[0] = kGasCellCount;
         constants.counts2[1] = profile.starCount[0];
@@ -431,7 +438,7 @@ namespace star
         }
     }
 
-    void Renderer::RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, float realTime,
+    void Renderer::RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime,
         SceneTargets& targets, uint32_t outputWidth, uint32_t outputHeight, ID3D11RenderTargetView* finalRtv)
     {
         ID3D11DeviceContext* context = graphics.Context();
@@ -501,10 +508,51 @@ namespace star
         post.postParams[1] = settings.bloom;
         post.postParams[2] = kSharpen;
         post.postParams[3] = kVignette;
-        post.extras[0] = realTime;
+        post.extras[0] = universeTime;
         post.extras[1] = kVolumeExposure;
         post.extras[2] = kDustAbsorption;
-        post.extras[3] = 1.0f;
+        const int count = universe.ProjectHoles(camera, frame.camUp[3], frame.camRight[3], universeTime, post.holes);
+        post.extras[3] = static_cast<float>(count);
+
+        // Only trace and filter the visible tiles. Their local sample grid stays
+        // fixed to the source as the camera moves across the sky.
+        if (count > 0)
+        {
+            ID3D11RenderTargetView* holeRtv = targets.holeA.rtv.Get();
+            const float size = static_cast<float>(targets.holeA.height);
+            D3D11_VIEWPORT holeVp{ 0.0f, 0.0f, size * count, size, 0.0f, 1.0f };
+            context->RSSetViewports(1, &holeVp);
+            context->OMSetRenderTargets(1, &holeRtv, nullptr);
+            context->ClearRenderTargetView(holeRtv, clearZero);
+            context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+            context->PSSetSamplers(0, 1, &sampler);
+            UpdateConstantBuffer(postBuffer_.Get(), &post, sizeof(post));
+            context->PSSetConstantBuffers(1, 1, &postCb);
+            context->VSSetShader(graphics.FullscreenVS(), nullptr, 0);
+            context->PSSetShader(graphics.HoleEmissionPS(), nullptr, 0);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->Draw(3, 0);
+
+            constexpr float step = 0.36f / 8.0f / 3.0f;
+            post.holeBlur[2] = 2.35f;
+            post.holeBlur[3] = float(count) / kHoleSlots;
+            context->PSSetShader(graphics.HoleBlurPS(), nullptr, 0);
+            for (int blurPass = 0; blurPass < 2; ++blurPass)
+            {
+                const Target2D& source = blurPass == 0 ? targets.holeA : targets.holeB;
+                const Target2D& destination = blurPass == 0 ? targets.holeB : targets.holeA;
+                post.holeBlur[0] = blurPass == 0 ? step / kHoleSlots : 0.0f;
+                post.holeBlur[1] = blurPass == 0 ? 0.0f : step;
+                UpdateConstantBuffer(postBuffer_.Get(), &post, sizeof(post));
+                ID3D11RenderTargetView* rtv = destination.rtv.Get();
+                context->OMSetRenderTargets(1, &rtv, nullptr);
+                ID3D11ShaderResourceView* sourceSrv = source.srv.Get();
+                context->PSSetShaderResources(0, 1, &sourceSrv);
+                context->Draw(3, 0);
+                ID3D11ShaderResourceView* nullHole = nullptr;
+                context->PSSetShaderResources(0, 1, &nullHole);
+            }
+        }
 
         {
             D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(outputWidth), static_cast<float>(outputHeight), 0.0f, 1.0f };
@@ -513,8 +561,8 @@ namespace star
             context->OMSetRenderTargets(1, &rtv, nullptr);
             context->ClearRenderTargetView(rtv, clearZero);
             context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
-            ID3D11ShaderResourceView* srvs[2] = { targets.stars.srv.Get(), targets.volume.srv.Get() };
-            context->PSSetShaderResources(0, 2, srvs);
+            ID3D11ShaderResourceView* srvs[3] = { targets.stars.srv.Get(), targets.volume.srv.Get(), targets.holeA.srv.Get() };
+            context->PSSetShaderResources(0, 3, srvs);
             context->PSSetSamplers(0, 1, &sampler);
             UpdateConstantBuffer(postBuffer_.Get(), &post, sizeof(post));
             context->PSSetConstantBuffers(1, 1, &postCb);
@@ -523,6 +571,10 @@ namespace star
             context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context->Draw(3, 0);
         }
+
+        // Release all scene inputs before the next tile update.
+        ID3D11ShaderResourceView* nullBeam = nullptr;
+        context->PSSetShaderResources(2, 1, &nullBeam);
 
         // 4. Bloom downsample chain.
         context->PSSetShader(graphics.BloomDownPS(), nullptr, 0);
@@ -589,23 +641,23 @@ namespace star
         }
 
         // Release bindings before Direct2D or the next frame touches the back buffer.
-        ID3D11ShaderResourceView* nullSrvs[2] = { nullptr, nullptr };
-        context->PSSetShaderResources(0, 2, nullSrvs);
+        ID3D11ShaderResourceView* nullSrvs[3] = { nullptr, nullptr, nullptr };
+        context->PSSetShaderResources(0, 3, nullSrvs);
         ID3D11RenderTargetView* nullRtv[1] = { nullptr };
         context->OMSetRenderTargets(1, nullRtv, nullptr);
         context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
     }
 
-    void Renderer::RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, float realTime)
+    void Renderer::RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime)
     {
         std::wstring error;
         if (!EnsureWindowTargets(graphics, settings, error)) return;
-        RenderScene(graphics, settings, camera, universe, universeTime, realTime, windowTargets_,
+        RenderScene(graphics, settings, camera, universe, universeTime, windowTargets_,
             graphics.Width(), graphics.Height(), graphics.BackBufferRtv());
         graphics.Context()->Flush();
     }
 
-    bool Renderer::RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, float realTime,
+    bool Renderer::RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime,
         uint32_t width, uint32_t height, std::wstring& savedPath, std::wstring& error)
     {
         SceneTargets stillTargets;
@@ -618,7 +670,7 @@ namespace star
             return false;
         }
 
-        RenderScene(graphics, settings, camera, universe, universeTime, realTime, stillTargets, width, height, finalTarget.rtv.Get());
+        RenderScene(graphics, settings, camera, universe, universeTime, stillTargets, width, height, finalTarget.rtv.Get());
 
         D3D11_TEXTURE2D_DESC stagingDesc{};
         stagingDesc.Width = width;

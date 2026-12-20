@@ -35,7 +35,7 @@
     <div id="interface" class="interface">
       <section id="flight" class="panel flight" aria-label="Flight controls">
         <div class="flight-toggles">
-          <button type="button" role="switch" aria-checked="false" class="toggle" data-action="autoFlight"><span data-particles>Auto flight</span><i aria-hidden="true"></i></button>
+          <button type="button" role="switch" aria-checked="true" class="toggle" data-action="autoFlight"><span data-particles>Auto flight</span><i aria-hidden="true"></i></button>
           <button type="button" role="switch" aria-checked="false" class="toggle" data-action="paused"><span data-particles>Pause motion</span><i aria-hidden="true"></i></button>
         </div>
         <div id="flight-sliders" class="sliders"></div>
@@ -70,6 +70,18 @@
         </button>
       </section>
 
+      <section id="music" class="music" aria-label="Music controls">
+        <div class="music-orbit" aria-hidden="true"></div>
+        <div class="music-transport">
+          <button type="button" data-music="previous" data-icon="previous" aria-label="Previous track" title="Previous track"></button>
+          <button type="button" data-music="play" data-icon="play" aria-label="Play music"></button>
+          <button type="button" data-music="next" data-icon="next" aria-label="Next track" title="Next track"></button>
+          <button type="button" data-music="repeat" data-icon="repeat" aria-label="Repeat all"></button>
+          <button type="button" data-music="mute" data-icon="sound" aria-label="Mute music"></button>
+          <input class="music-volume" type="range" min="0" max="100" step="1" value="65" aria-label="Music volume">
+        </div>
+        <input class="music-seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Track position" disabled>
+      </section>
       <section id="generator" class="panel generator" aria-label="Universe settings">
         <fieldset class="palette-group">
           <legend><span data-particles>Palette</span></legend>
@@ -89,14 +101,6 @@
         </button>
       </section>
       <section id="chillzone" aria-label="Chillzone" hidden></section>
-      <aside class="telemetry" aria-label="Rendering telemetry">
-        <span class="signal" aria-hidden="true"></span>
-        <span id="fps" data-particles>0 fps</span>
-        <span id="milliseconds" data-particles>0.0 ms</span>
-        <span id="particle-total" data-particles>0K particles</span>
-        <span id="grid" data-particles>Ultra · 0.75× grid</span>
-        <span id="resolution" data-particles>WebGL 2</span>
-      </aside>
     </div>
     <div id="toast" class="toast" role="status" hidden><span data-particles></span></div>
     <div id="closed" class="toast closed" hidden>

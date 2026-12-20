@@ -6,6 +6,13 @@ for (const name of ["Chillzone.js", "Realtime.js"]) {
 }
 
 // Keep the opening's particle trajectories and timing identical in both renderers.
-const expansion = readFileSync(new URL("../Shared/Expansion.hlsl", import.meta.url), "utf8");
-writeFileSync(new URL("Public/Shared/Expansion.js", import.meta.url),
-  "export default " + JSON.stringify(expansion) + ";\n");
+for (const name of ["Expansion", "Black hole", "Electron"]) {
+  const source = readFileSync(new URL("../Shared/" + name + ".hlsl", import.meta.url), "utf8");
+  writeFileSync(new URL("Public/Shared/" + name + ".js", import.meta.url),
+    "export default " + JSON.stringify(source) + ";\n");
+}
+
+// Serve the same songs that the Windows executable embeds.
+for (const name of ["Lost and found.mp3", "Finding yourself in the void.mp3"]) {
+  cpSync(new URL("../Media/" + name, import.meta.url), new URL("Public/Shared/" + name, import.meta.url));
+}

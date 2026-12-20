@@ -1,8 +1,6 @@
 # PUvniverse
 
-> The screenshots and recording may show an earlier build.
-
-![PUvniverse flight controls and Chillzone on Windows](Media/PUvniverse%20Windows.png)
+![PUvniverse flight controls, orbiting black hole and music visualizer on Windows](Media/PUvniverse%20Windows.png)
 
 [Download the flight recording (MP4)](Media/PUvniverse%20recording.mp4?raw=true)
 
@@ -17,16 +15,18 @@ To render on the CPU, add `--cpu` when launching either executable from PowerShe
 
 ## Screenshots
 
-<a href="Media/PUvniverse%20Verdant.png"><img src="Media/PUvniverse%20Verdant.png" alt="PUvniverse 4K scene with the Verdant palette" width="49%"></a>
+<a href="Media/PUvniverse%20Chillzone.png"><img src="Media/PUvniverse%20Chillzone.png" alt="PUvniverse with the Chillzone panel open" width="49%"></a>
 <a href="Media/PUvniverse%204K%20scene.png"><img src="Media/PUvniverse%204K%20scene.png" alt="PUvniverse scene exported at 3840 × 2160" width="49%"></a>
 
 ## Browser observatory
 
-The [browser version](https://o0space0o.app/) recreates the Windows app’s universe, flight controls, universe settings, and telemetry. Both versions use the same starting view, procedural seed, palette and quality profiles, and flight settings. The title bar is transparent in both versions. [Browser controls and deployment](Web/README.md)
+The [browser version](https://o0space0o.app/) shares the Windows app’s procedural generator, flight controls, palettes and quality profiles. Each Windows launch or browser refresh draws a fresh pair of random seeds for the particles and surrounding regions. **R** returns to the start of the same universe. Changing quality or capturing a 4K still preserves that universe. [Browser controls and deployment](Web/README.md)
 
 Find development on [GitHub](https://github.com/o0space0o/PUvniverse) or email [o0webspace0o@gmail.com](mailto:o0webspace0o@gmail.com) for support.
 
 ## Flight
+
+**Auto flight** starts on launch. Press **F** to take manual control. With reduced motion enabled, the camera and sky start paused and **P** starts them.
 
 The 14-second opening starts with a tiny point of light. The stars, menu panels, and lettering expand together from that point. Their grains carry the live image as they settle, so the starfield keeps moving through the landing. Click or press Escape to skip the expansion. Windows animation settings and the browser’s reduced-motion preference can also skip it.
 
@@ -40,20 +40,30 @@ The 14-second opening starts with a tiny point of light. The stars, menu panels,
 | F | Toggle auto flight |
 | P | Pause or resume particle motion and travel. You can still look around. |
 | R | Return to the initial camera position and direction |
-| Tab | Show or hide the panels and telemetry |
+| Tab | Show or hide the interface |
 | F11 | Toggle full screen. With panels hidden, move the pointer to the top to reveal the title bar. |
 | Esc | Release a look drag, exit full screen or restore the panels, in that order |
 | F12 | Render a 3840 × 2160 PNG to `Pictures\PUvniverse` without the interface |
 
-Drag a slider or turn the wheel over its track. Flight speed starts at 10 u/s. The vertical field of view starts at 80° and ranges from 40° to 120°. The flight panel shows the camera and movement shortcuts and highlights movement keys as you use them. Motion speed controls the simulation clock. Setting it to zero lets you fly through a frozen scene. The Adaptive palette blends toward the local sector's colors. Exposure is in stops: +1 doubles the light before tone mapping.
+Drag a slider or turn the wheel over its track. Flight speed starts at 10 u/s. The vertical field of view starts at 80° and ranges from 40° to 120°. The flight panel shows the camera and movement shortcuts and highlights movement keys as you use them. Motion speed controls the simulation clock. Setting it to zero lets you fly through a frozen scene. The default **Adaptive** palette blends toward the local sector's colors as you travel. Increasing exposure by one stop doubles the light before tone mapping.
 
 ## Particle interface
 
-Tiny, sharp particles form the title, controls, panel surfaces, labels, slider tracks and values, telemetry, and status messages. Opaque backings keep menu and telemetry lettering steady over bright stars. The transparent title bar uses localized contrast around lettering and symbols.
+Tiny, sharp particles form the title, controls, panel surfaces, labels, slider tracks and values, and status messages. Adjustable backings help keep menu lettering steady over bright stars. The transparent title bar uses localized contrast around lettering and symbols.
 
 When you adjust a slider, a brief cluster of orbiting particles follows the thumb. Both versions respect the system’s reduced-motion preference.
 
-### Chillzone
+### Music
+
+Music starts with **Lost and found** and continues to **Finding yourself in the void**. If your browser requires interaction before playing sound, click in space or press a flight key. Use the controls below the electron to play or pause, change tracks, adjust or mute the volume, and cycle through **All**, **Off**, or **One** repeat. Drag the seek bar or scroll over it to move one second at a time. Hold Shift while scrolling for quarter-second steps.
+
+The electron floats above the controls. Three outer arms, three crossing filaments and three inner coils carry 90 persistent sparks. Bass moves the orbits outward, mids change how their filaments braid, and treble lights the sparks. Stereo width changes the tilt. The whole structure keeps moving through track changes. The visualizer follows the audio even at zero volume and respects reduced motion.
+
+Both versions use `Shared/Electron.hlsl`. The shader projects each tilted plane in perspective and tracks the strands in circular coordinates so their paths join across a full turn. The Windows build includes both songs for offline listening.
+
+Use **Overlay opacity** in the left menu to set the panel and Chillzone backdrops from 20% to 80%. The default is 50%.
+
+## Chillzone
 
 Select the speech bubble beside the universe settings button to join the public room. Each participant has a temporary particle symbol. Everyone in the room can read your messages and watch your public stream. Open **Live** to browse the scrollable list of cameras and screen shares. Use the page arrows to browse, or **Shuffle** to mix the order. The feed you’re watching stays pinned while you browse.
 
@@ -69,21 +79,31 @@ Voice, camera and screen sharing connect directly over WebRTC. Peers in a call o
 | Ultra | 16³ | 228,000 | 75% |
 | Astronomical | 20³ | 504,000 | 100% |
 
-Stars render at full resolution. Still export keeps the selected particle budget and renders both layers at full 4K. The telemetry estimate is `27 × sites per cell + star candidates × richness / 1.65`. The number on screen varies with the direction, distance, density and visibility tests.
+Stars render at full resolution. Still export keeps the selected particle budget and renders both layers at full 4K.
 
 ## How the scene is generated
 
-`Source/Camera.cpp` integrates velocity with `v += (desired − v) × (1 − exp(−7.5 Δt))`. Position uses double precision. `Source/Renderer.cpp` computes the star offsets and cloud transforms before converting them to shader precision. `Source/Universe.cpp` hashes 4,096-unit sectors to choose the adaptive palette. Distances are procedural world units.
+`Source/Camera.cpp` integrates exponential acceleration over the frame and the camera’s shutter interval. The browser uses the same response rate of 7.5 per second. Positions use double precision. `Source/Renderer.cpp` computes the star offsets and cloud transforms before converting them to shader precision. `Source/Universe.cpp` hashes 4,096-unit sectors to choose the adaptive palette. Distances are procedural world units.
 
 ### Starlight
 
-`Shaders/Particles.hlsl` wraps three layers around the camera with side lengths of 8,200, 4,600 and 2,800 units. Each star fades at the edge of its layer. The visibility probability scales with `min(1, max(|dx|, |dy|, |dz|)³ / 0.42)` for unit direction `d` to reduce crowding toward cube corners.
+`Shaders/Particles.hlsl` wraps three layers around the camera with side lengths of 8,200, 4,600 and 2,800 units. An integer key identifies each system in its world tile. Positions, colors and luminosities remain stable as the camera crosses a tile boundary. A system fades at the edge of its layer before the shader reuses the slot. The richness control samples a fixed distribution, so moving across the sky cannot switch a star off. For distance `r` in layer widths and unit direction `d`, the flux multiplier `0.44 × max(|dx|, |dy|, |dz|)² / (0.135 + r²)` softens the near-field peak and compensates for the longer sightlines into cube corners.
 
-An independent random value `u` sets a blackbody color approximation at `2650 + 15500 u^1.8` kelvin. With a second uniform value `t`, the three peak flux laws are `0.18 + 0.85 t⁶`, `0.28 + 2 t⁸` and `0.42 + 9 t¹¹`. A Gaussian `exp(−r² / (2σ²))` forms the sensor core. An inner exponential glow and a wider, blue-leaning scattered-light aureole form the halos around bright beacons; the wide term shifts toward blue because short wavelengths scatter more. Only the existing brightest stars in the third layer carry visible diffraction wings, starting at `t = 0.935`. An independent hash gives each beacon its own wing reach, strength and spectral spread, so equally bright stars do not carry identical stripes.
+About one eighth of the distant star candidates form loose clusters of 64 sites with a truncated Plummer density profile. The same share of the near layer forms binary stars orbiting a common center of mass. Their separation ranges from 12 to 40 world units. The orbital period scales with separation to the power 1.5, with time compressed for visible motion. Both stars have independent spectra and share a single visibility threshold. These systems use the existing particle budgets.
 
-One annular aperture with four straight support vanes shapes those wings. The opposite vane segments give a Fourier amplitude proportional to two `sinc` factors and a cosine. The shader estimates finite spectral bandwidth, pixel integration and detector charge spread in intensity, softening monochromatic fringes. The camera-space unit ray gives off-axis dimming, radial stretch, and a small coma-like spread. Effective red, green and blue bands share that same pupil and use their own diffraction scale and lateral shift; a per-star spectral spread scales both. The wing tint is pushed away from the star's blackbody core color, so cool beacons show amber wings and hot ones blue-white. The wing sampling follows focal length and output resolution. A slight focus drift changes each bright star’s core width and flare, and a faint color-separated lens reflection follows its angle to the camera. Camera turns and flight change the incident ray. A 1/120-second shutter estimates the displacement during the exposure from actual camera translation and rotation. Three weighted samples integrate the moving light pattern with a short limit to keep navigation readable.
+An independent random value `u` sets a blackbody color approximation at `2650 + 15500 u^1.8` kelvin. With a second uniform value `t`, the three intrinsic peak flux laws are `0.18 + 0.85 t⁶`, `0.28 + 2 t⁸` and `0.42 + 9 t¹¹`. A Gaussian forms the sensor core. The shader adds 1/12 pixel² to its variance and rescales its peak to reduce subpixel flicker during motion. An inner exponential glow and a wider, blue-leaning aureole surround bright beacons. Only the brightest stars in the third layer carry visible diffraction wings, starting at `t = 0.935`. An independent hash gives each beacon its own wing reach, strength and spectral spread, so equally bright stars do not carry identical stripes.
+
+One annular aperture with four straight support vanes shapes those wings. The opposite vane segments give a Fourier amplitude proportional to two `sinc` factors and a cosine. The shader estimates finite spectral bandwidth, pixel integration and detector charge spread in intensity, softening monochromatic fringes. The camera-space unit ray gives off-axis dimming, radial stretch, and a small coma-like spread. Effective red, green and blue bands share that same pupil. A per-star spectral spread controls their diffraction scale and lateral shift. The wing tint is pushed away from the star's blackbody core color, so cool beacons show amber wings and hot ones blue-white. The wing sampling follows focal length and output resolution. A slight focus drift changes each bright star’s core width and flare, and a faint color-separated lens reflection follows its angle to the camera. Camera turns and flight change the incident ray. A 1/120-second shutter estimates the displacement during the exposure from actual camera translation and rotation. Three weighted samples integrate each moving diffraction pattern. For smaller stars, the shader stretches the core along the shutter path and lowers its peak to conserve light. The path is capped at 4.5 reference pixels.
 
 Some cool stars already carrying diffraction wings have brief intrinsic outbursts. An added hot continuum brightens them over a few seconds and fades as it cools. Events are staggered and occur more often than in a typical real observation so they can be seen with the camera parked. Pause motion freezes the light curve.
+
+### Black hole encounters
+
+Black holes follow inclined orbits around individual locations in a grid spaced 3,200 world units apart. Each travels 224–384 units from its orbital center over a period of about 47–94 simulated seconds. Their orbital planes and directions vary. The first passes through the opening view. Press **F** to stop auto flight and watch its motion against the stars, or **R** to replay the encounter. Turning around brings the same objects back into view, even with motion paused. They fade only near the outer survey limit. The apparent shadow responds to distance and field of view, with a soft limit at 0.83% of the shorter viewport dimension.
+
+`Shared/Black hole.hlsl` traces rays through a moving, optically thin plasma torus using the Schwarzschild approximation. Disk thickness, radial extent, tilt, precession and feeding rate vary by source. Orbital motion, gravitational redshift and Doppler brightening shape the crescent. A Gaussian beam softens each 64 × 64 source tile. A contrast adjustment keeps the shadow legible at small sizes. The false-color scale ranges from the amber of the [Event Horizon Telescope image of M87](https://www.eso.org/public/news/eso1907/) through ivory to blue.
+
+The surrounding lens bends the live star and gas layers. A radial filter keeps thin arcs stable, and the plunging filaments sample light from the nearby scene. The lens uses screen-space approximations. The colors, distances and accelerated time are chosen for the flight experience.
 
 ### Deep-field meteors
 
@@ -109,21 +129,23 @@ For cloud body `C`, detail `D`, cavity `B`, rim `R` and filament `F`, the densit
 ρ = clamp((C(0.52 + 0.62D) + R(0.26 + 0.58F) + 0.62F)(1 − 0.80B), 0, 1)
 ```
 
-`Shaders/Atlas.hlsl` generates four 512 × 512 cloud masks at startup. Each mask uses warped noise with integer lattice keys and a smooth radial cutoff. For `s = 16 / sites per axis`, the initial radius is `s × (20 + 36u^2.1)`. Cloud density and large veils scale the radius, up to 18% of the rest distance. With final radius `r`, the shader weights each squared mask by `ρ × density setting × 3.70s² × 32/r`. The outermost layer uses 44% of this weight. A smooth dust fraction splits the contribution into emitted RGB light and optical depth.
+`Shaders/Atlas.hlsl` generates four 512 × 512 cloud masks at startup. Each mask uses warped noise with integer lattice keys and a smooth radial cutoff. Narrow ridges follow folds in the gas and dust. Baking those strands into the masks lets them move with the currents at no extra texture cost during flight. For `s = 16 / sites per axis`, the initial radius is `s × (20 + 36u^2.1)`. Cloud density and large veils scale the radius, up to 18% of the rest distance. With final radius `r`, the shader weights each squared mask by `ρ × density setting × 3.70s² × 32/r`. The outermost layer uses 44% of this weight. A smooth dust fraction splits the contribution into emitted RGB light and optical depth.
 
 ### Light through dust
 
-Dense pockets of cold dust absorb light from the stars and luminous gas behind them. Their particles move with the surrounding clouds, so the dark silhouettes shift as you fly past them.
+Dense pockets and folded lanes of cold dust absorb light from the stars and luminous gas behind them. Their particles move with the surrounding clouds, so the dark silhouettes shift as you fly past them.
 
 `Shaders/Post.hlsl` uses a three-wavelength approximation to the [Cardelli, Clayton & Mathis extinction law](https://dust-extinction.readthedocs.io/en/stable/api/dust_extinction.parameter_averages.CCM89.html), following [Astropy's interstellar reddening tutorial](https://learn.astropy.org/tutorials/color-excess.html). With `R_V = 3.1`, the relative extinction at 650, 550 and 440 nm is approximately `(0.82747, 0.99885, 1.32452)`. Blue light fades fastest.
 
 ```text
 τ = 1.60 × accumulated dust × relative extinction
 T = exp(−τ)
-light = stars × T + 0.10 × gas emission × (1 − T) / τ
+s = max(0, 1 − |T − 0.16| / 0.08)
+T_stars = max(T, 0.16) + 0.02 × s²
+light = stars × (f + (1 − f) × T_stars) + 0.10 × gas emission × (0.66 × (1 − T) / τ + 0.34 × T)
 ```
 
-The gas term integrates emission through a uniformly mixed column. Its multiplier tends to 1 at zero dust. This is a real-time approximation: the stars are treated as background sources, and the clouds are procedural. The scene does not represent measured sky positions or a depth-sorted radiative transfer simulation.
+The foreground fraction `f` is the share of starlight arriving from in front of the dust. Each star contributes its luminance with a weight that falls smoothly from 1 at 230 units to 0 at 960 units. Dust sprites accumulate into a single column on screen. Partial coverage preserves at least 16% of background starlight in the most opaque columns. Thinner clouds retain their normal extinction. Most of the gas emission mixes with the dust. A smaller share passes through from behind it, making cloud edges visible against glowing gas.
 
 Five levels of highlight-weighted bloom, exposure, an ACES filmic fit, grading and dithering convert the floating-point scene to the display and 8-bit PNG output.
 

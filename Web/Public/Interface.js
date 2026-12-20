@@ -1,4 +1,5 @@
 import { Chillzone } from "./Shared/Chillzone.js";
+import { Music } from "./Music.js";
 
 // Canvas supplies the same color and coverage mask as Windows Direct2D.
 // The DOM controls remain the input targets and accessibility surface.
@@ -14,11 +15,17 @@ function gradient(ctx, x0, y0, x1, y1, stops) {
   return fill;
 }
 
-function rounded(ctx, x, y, width, height, radius, fill, border) {
+function rounded(ctx, x, y, width, height, radius, fill, border, opacity = 1) {
   if (width <= 0 || height <= 0) return;
   ctx.beginPath();
   ctx.roundRect(x, y, width, height, radius);
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (fill) {
+    const alpha = ctx.globalAlpha;
+    ctx.globalAlpha = alpha * opacity;
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.globalAlpha = alpha;
+  }
   if (border) { ctx.lineWidth = 1; ctx.strokeStyle = border; ctx.stroke(); }
 }
 
@@ -161,23 +168,25 @@ function titleIcon(ctx, action, x, y, color, hidden) {
   }
 }
 
-function panelBackground(ctx, panel) {
+function panelBackground(ctx, panel, opacity) {
   const { x, y, width, height } = box(panel);
   for (let layer = 0; layer < 7; layer++) {
     const spread = 2 + layer * 1.7;
-    const opacity = .06 * (1 - layer / 7) ** 1.65;
-    rounded(ctx, x - spread, y - spread + 4, width + 2 * spread, height + 2 * spread + 2, 16 + spread, `rgba(0,0,0,${opacity})`);
+    const shadow = opacity * .06 * (1 - layer / 7) ** 1.65;
+    rounded(ctx, x - spread, y - spread + 4, width + 2 * spread, height + 2 * spread + 2, 16 + spread, `rgba(0,0,0,${shadow})`);
   }
   const fill = gradient(ctx, x, y, x + 34, y + height, [[0, "#101a31"], [.48, "#0a1225"], [1, "#060a17"]]);
   const border = gradient(ctx, x, y, x + width, y + height, [[0, "#a8e6ff6b"], [.34, "#7aa8ff24"], [.70, "#9a8cff1f"], [1, "#ffffff12"]]);
+  ctx.globalAlpha = opacity;
   rounded(ctx, x, y, width, height, 16, fill);
+  ctx.globalAlpha = 1;
   rounded(ctx, x + .5, y + .5, width - 1, height - 1, 16, null, border);
   if (panel.id === "flight") return;
   const quality = box(panel.querySelector(".quality-group"));
   separator(ctx, x + 18, quality.bottom + 13, width - 36);
 }
 
-function flightGuide(ctx, guide, flight) {
+function flightGuide(ctx, guide, flight, opacity) {
   const { x, y, width } = box(guide);
   separator(ctx, x, y - 8, width);
   const look = box(guide.querySelector(".look-mouse"));
@@ -186,14 +195,14 @@ function flightGuide(ctx, guide, flight) {
   line(ctx, lookInk, 1.2, [look.x + 8.5, look.y + 6], [look.x + 8.5, look.y + 10]);
   for (const card of guide.querySelectorAll(".flight-keys")) {
     const rect = box(card);
-    rounded(ctx, rect.x + .5, rect.y + .5, rect.width - 1, rect.height - 1, 9, "#0b1325", "#a8e6ff24");
+    rounded(ctx, rect.x + .5, rect.y + .5, rect.width - 1, rect.height - 1, 9, "#0b1325", "#a8e6ff24", opacity);
   }
   for (const key of guide.querySelectorAll("kbd")) {
     const rect = box(key);
     const active = flight[key.dataset.flight];
     const accent = key.dataset.flight === "boost" ? "#ffd18a" : cyan;
     rounded(ctx, rect.x + .5, rect.y + .5, rect.width - 1, rect.height - 1, 5,
-      active ? accent + "42" : "#1c2840", accent + (active ? "e6" : "40"));
+      active ? accent + "42" : "#1c2840", accent + (active ? "e6" : "40"), opacity);
     text(ctx, key, active ? ink : accent);
   }
   for (const label of guide.querySelectorAll("[data-particles]")) {
@@ -201,7 +210,7 @@ function flightGuide(ctx, guide, flight) {
   }
 }
 
-function slider(ctx, control) {
+function slider(ctx, control, opacity) {
   const pill = box(control.querySelector("output"));
   const input = control.querySelector("input");
   const { x, y, width, height } = box(input);
@@ -212,7 +221,7 @@ function slider(ctx, control) {
   const left = x + 7, span = width - 14, cy = y + height / 2;
   const fill = span * input.valueAsNumber / Number(input.max);
   const thumb = left + fill;
-  rounded(ctx, pill.x, pill.y, pill.width, pill.height, 6.5, hover ? "#ffffff12" : "#ffffff0d", "#ffffff12");
+  rounded(ctx, pill.x, pill.y, pill.width, pill.height, 6.5, hover ? "#ffffff12" : "#ffffff0d", "#ffffff12", opacity);
   rounded(ctx, left, cy - 2, span, 4, 2, hover ? "#ffffff1d" : "#ffffff18");
   if (fill > .5) {
     const ramp = gradient(ctx, left, cy, left + span, cy, [[0, first], [1, last]]);
@@ -225,7 +234,7 @@ function slider(ctx, control) {
   focus(ctx, input);
 }
 
-function panelButton(ctx, button) {
+function panelButton(ctx, button, opacity) {
   const { x, width, height } = box(button);
   const hover = button.matches(":hover");
   const pressed = button.matches(":active");
@@ -234,15 +243,25 @@ function panelButton(ctx, button) {
     const shades = pressed ? ["#3289ff", "#5082ff", "#7f64ff"] : hover
       ? ["#519fff", "#6f9aff", "#9e77ff"] : ["#3f92ff", "#5d8cff", "#8c6cff"];
     const fill = gradient(ctx, x, y, x + width, y, [[0, shades[0]], [.5, shades[1]], [1, shades[2]]]);
-    rounded(ctx, x, y, width, height, 12, fill, "#ffffff3d");
+    rounded(ctx, x, y, width, height, 12, fill, "#ffffff3d", opacity);
     line(ctx, "#ffffff2e", 1, [x + 14, y + 1.2], [x + width - 14, y + 1.2]);
   } else {
-    rounded(ctx, x, y, width, height, 10, pressed ? "#ffffff1f" : hover ? "#ffffff18" : "#ffffff0a", hover ? "#ffffff30" : "#ffffff16");
+    rounded(ctx, x, y, width, height, 10, pressed ? "#ffffff1f" : hover ? "#ffffff18" : "#ffffff0a", hover ? "#ffffff30" : "#ffffff16", opacity);
   }
   focus(ctx, button);
   const icon = button.querySelector("svg");
   if (icon) vectorIcon(ctx, icon, button.classList.contains("reset") ? soft : "#fff");
 }
+
+const musicIcons = Object.fromEntries(Object.entries({
+  previous: "M-4 -4v8M3 -4l-5 4 5 4",
+  play: "M-3 -4l7 4-7 4z",
+  pause: "M-2 -4v8M2 -4v8",
+  next: "M4 -4v8M-3 -4l5 4-5 4",
+  sound: "M-5 -2h3l3 -3v10l-3 -3h-3zM4 -2l2 2-2 2",
+  muted: "M-5 -2h3l3 -3v10l-3 -3h-3zM4 -2l2 4",
+  repeat: "M-4 -3h8l-2 -2M4 -3l-2 2M4 3h-8l2 2M-4 3l2 -2",
+}).map(([name, path]) => [name, new Path2D(path)]));
 
 export class ParticleInterface {
   constructor(main) {
@@ -253,6 +272,7 @@ export class ParticleInterface {
     this.chrome = main.querySelector(".interface");
     this.universe = main.querySelector("#generator");
     this.zone = main.querySelector("#chillzone");
+    this.music = new Music(main.querySelector("#music"));
     const url = new URL("/chillzone", location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     this.chillzone = new Chillzone(this.zone, url);
@@ -327,8 +347,9 @@ export class ParticleInterface {
     return position;
   }
 
-  draw(width, height, time, dt, reduced, orbits, flight) {
+  draw(width, height, time, dt, reduced, orbits, flight, opacity) {
     this.chillzone.videoPreview = null;
+    this.electronBounds = null;
     this.updateTransition(reduced);
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
@@ -357,42 +378,115 @@ export class ParticleInterface {
       ctx.beginPath();
       ctx.rect(clip.x, clip.y, clip.width, clip.height);
       ctx.clip();
-      for (const panel of this.chrome.querySelectorAll(".panel:not([hidden])")) this.panel(panel, reduced ? Infinity : dt, flight);
+      for (const panel of this.chrome.querySelectorAll(".panel:not([hidden])")) this.panel(panel, reduced ? Infinity : dt, flight, opacity);
       if (visible(this.zone)) {
         const rect = box(this.zone);
         ctx.save();
         ctx.translate(rect.x, rect.y);
-        this.chillzone.render(ctx, rect.width, rect.height, time);
+        this.chillzone.render(ctx, rect.width, rect.height, time, opacity);
         ctx.restore();
       }
-      this.telemetry(this.chrome.querySelector(".telemetry"));
+      this.drawMusic(reduced);
       ctx.restore();
-      this.scrollbar(clip);
+      this.scrollbar(clip, opacity);
     }
     for (const element of this.main.querySelectorAll(".toast:not(#error)")) {
       if (!visible(element)) continue;
       const { x, y, width, height } = box(element);
-      rounded(ctx, x, y, width, height, 14, "#0c1428f5", "#9bd8ff70");
-      for (const button of element.querySelectorAll("button")) panelButton(ctx, button);
+      ctx.globalAlpha = opacity;
+      rounded(ctx, x, y, width, height, 14, "#0c1428");
+      ctx.globalAlpha = 1;
+      rounded(ctx, x, y, width, height, 14, null, "#9bd8ff70");
+      for (const button of element.querySelectorAll("button")) panelButton(ctx, button, opacity);
       for (const node of element.querySelectorAll("[data-particles]")) text(ctx, node);
     }
     if (orbits) ctx.drawImage(orbits, 0, 0, this.main.clientWidth, this.main.clientHeight);
     return this.canvas;
   }
 
-  panel(panel, dt, flight) {
+  frameElectron(reduced) {
+    this.electronFrame = this.music.orbitFrame(reduced);
+  }
+
+  drawMusic(reduced) {
+    const music = this.music, ctx = this.context;
+    const orbit = box(music.orbit);
+    this.electronBounds = orbit;
+    if (!this.electronFrame) this.electronFrame = music.orbitFrame(reduced);
+    const cx = orbit.x + orbit.width / 2;
+    const status = music.updateControls();
+
+    for (const button of music.host.querySelectorAll("button")) {
+      const bounds = box(button), icon = button.dataset.icon;
+      const active = button.matches(":hover,:focus-visible");
+      const x = icon === "repeat" ? bounds.x + 10 : bounds.x + bounds.width / 2;
+      const y = bounds.y + bounds.height / 2;
+      const color = (icon === "repeat" && music.repeat) || icon === "pause" || icon === "play" ? cyan :
+        icon === "muted" ? "#ffaa9b" : soft;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.strokeStyle = "#030916dd";
+      ctx.lineWidth = 3.2;
+      ctx.stroke(musicIcons[icon]);
+      ctx.strokeStyle = active ? ink : color;
+      ctx.lineWidth = active ? 1.65 : 1.35;
+      ctx.stroke(musicIcons[icon]);
+      if (icon === "repeat") {
+        ctx.font = "600 10.5px Segoe UI";
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+        const mode = ["Off", "One", "All"][music.repeat];
+        ctx.strokeText(mode, 8, 0);
+        ctx.fillStyle = active ? ink : color;
+        ctx.fillText(mode, 8, 0);
+      }
+      if (active) {
+        dot(ctx, -3, 9, .8, cyan);
+        dot(ctx, 0, 9, 1, ink);
+        dot(ctx, 3, 9, .8, cyan);
+      }
+      ctx.restore();
+    }
+
+    for (const control of [music.scrubber, music.level]) {
+      const rail = box(control);
+      const y = rail.y + rail.height / 2;
+      const left = rail.x + 4, right = rail.right - 4;
+      line(ctx, "#061120e6", 4, [left, y], [right, y]);
+      line(ctx, "#526b8b", 1.6, [left, y], [right, y]);
+      if (!control.disabled) {
+        const thumb = left + (right - left) * control.valueAsNumber / Number(control.max);
+        line(ctx, cyan, 1.8, [left, y], [thumb, y]);
+        const hot = control.matches(":hover,:focus-visible");
+        dot(ctx, thumb, y, hot ? 4.4 : 3.3, "#142643");
+        dot(ctx, thumb, y, hot ? 3.1 : 2.4, hot ? cyan : ink);
+      }
+    }
+    if (status) {
+      ctx.font = '11px "Cascadia Mono", Consolas, monospace';
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "center";
+      ctx.strokeStyle = "#030916";
+      ctx.lineWidth = 3;
+      ctx.strokeText(status, cx, orbit.bottom - 9);
+      ctx.fillStyle = ink;
+      ctx.fillText(status, cx, orbit.bottom - 9);
+    }
+  }
+
+  panel(panel, dt, flight, opacity) {
     const ctx = this.context;
-    panelBackground(ctx, panel);
+    panelBackground(ctx, panel, opacity);
     for (const control of panel.querySelectorAll(".toggle")) {
       const { x, y, width, height } = box(control.querySelector("i"));
       const active = this.move(control, Number(control.getAttribute("aria-checked") === "true"), dt);
       const eased = active * active * (3 - 2 * active);
-      rounded(ctx, x, y + 2, width, height + 2, 12, "#0003");
-      rounded(ctx, x, y, width, height, 12, control.matches(":hover") ? "#fff2" : "#ffffff1b", "#ffffff1a");
+      rounded(ctx, x, y + 2, width, height + 2, 12, "#0003", null, opacity);
+      rounded(ctx, x, y, width, height, 12, control.matches(":hover") ? "#fff2" : "#ffffff1b", "#ffffff1a", opacity);
       if (eased > .01) {
         ctx.globalAlpha = eased;
         const glow = gradient(ctx, x, y, x + width, y, [[0, "#4b9bffe6"], [1, "#8f72ffe6"]]);
-        rounded(ctx, x, y, width, height, 12, glow, "#bee3ff57");
+        rounded(ctx, x, y, width, height, 12, glow, "#bee3ff57", opacity);
         ctx.globalAlpha = 1;
       }
       const thumb = x + 12 + (width - 24) * eased;
@@ -405,54 +499,35 @@ export class ParticleInterface {
       const buttons = Array.from(row.children);
       const selected = buttons.findIndex((button) => button.getAttribute("aria-pressed") === "true");
       const segment = (width - 6) / buttons.length;
-      rounded(ctx, x, y, width, height, 10.5, "#ffffff0b", "#ffffff13");
+      rounded(ctx, x, y, width, height, 10.5, "#ffffff0b", "#ffffff13", opacity);
       buttons.forEach((button, index) => {
         if (index !== selected && button.matches(":hover")) {
-          rounded(ctx, x + 4 + index * segment, y + 4, segment - 2, height - 8, 7.5, "#ffffff0e");
+          rounded(ctx, x + 4 + index * segment, y + 4, segment - 2, height - 8, 7.5, "#ffffff0e", null, opacity);
         }
         focus(ctx, button);
       });
       const knob = x + 3 + this.move(row, selected, dt) * segment;
-      rounded(ctx, knob - 1, y + 5, segment + 2, height - 4, 9, "#3d6bff29");
+      rounded(ctx, knob - 1, y + 5, segment + 2, height - 4, 9, "#3d6bff29", null, opacity);
       const fill = gradient(ctx, knob, y + 3, knob + 6, y + height - 3, [[0, "#4e94ff7a"], [.55, "#4a6eea61"], [1, "#7659e857"]]);
-      rounded(ctx, knob, y + 3, segment, height - 6, 8, fill, "#a5d6ff7a");
+      rounded(ctx, knob, y + 3, segment, height - 6, 8, fill, "#a5d6ff7a", opacity);
     }
-    for (const control of panel.querySelectorAll(".slider")) slider(ctx, control);
-    for (const button of panel.querySelectorAll(".panel-button")) panelButton(ctx, button);
+    for (const control of panel.querySelectorAll(".slider")) slider(ctx, control, opacity);
+    for (const button of panel.querySelectorAll(".panel-button")) panelButton(ctx, button, opacity);
     const guide = panel.querySelector(".flight-guide");
-    if (guide) flightGuide(ctx, guide, flight);
+    if (guide) flightGuide(ctx, guide, flight, opacity);
     for (const node of panel.querySelectorAll("[data-particles]")) {
       if (!guide?.contains(node)) text(ctx, node);
     }
   }
 
-  telemetry(element) {
-    const ctx = this.context;
-    const { x, y, width, height } = box(element);
-    rounded(ctx, x - 5, y, width + 10, height + 9, 22, "#0000003d");
-    const fill = gradient(ctx, x, y, x, y + height, [[0, "#101a31"], [1, "#070c1a"]]);
-    rounded(ctx, x, y, width, height, height / 2, fill, "#9bd8ff2b");
-    const signal = box(element.querySelector(".signal"));
-    dot(ctx, signal.x + signal.width / 2, signal.y + signal.height / 2, 6.5, "#6fe3b429");
-    dot(ctx, signal.x + signal.width / 2, signal.y + signal.height / 2, 3, "#6fe3b4f2");
-    const labels = element.querySelectorAll("[data-particles]");
-    labels.forEach((label, index) => {
-      if (index > 0) {
-        const labelBox = box(label);
-        line(ctx, "#ffffff1c", 1, [labelBox.x + .5, labelBox.y], [labelBox.x + .5, labelBox.bottom]);
-      }
-      text(ctx, label);
-    });
-  }
-
-  scrollbar(clip) {
+  scrollbar(clip, opacity) {
     const { clientHeight, scrollHeight, scrollTop } = this.chrome;
     if (scrollHeight <= clientHeight + 1) return;
     const ctx = this.context;
     const x = clip.right - 7;
     const thumb = Math.max(25, clip.height * clientHeight / scrollHeight);
     const y = clip.y + (clip.height - thumb) * scrollTop / (scrollHeight - clientHeight);
-    rounded(ctx, x, clip.y, 7, clip.height, 3.5, "#11182a");
+    rounded(ctx, x, clip.y, 7, clip.height, 3.5, "#11182a", null, opacity);
     rounded(ctx, x + 1, y, 5, thumb, 2.5, "#617396", "#bfd3ff80");
   }
 }

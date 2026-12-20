@@ -20,6 +20,7 @@ namespace star
     void Camera::Reset()
     {
         position = kStartPosition;
+        flightTime_ = 0.0;
         yaw = 0.04f;
         pitch = 0.02f;
         velocity = {};
@@ -45,12 +46,15 @@ namespace star
         up = Normalize(Cross(forward, right));
     }
 
-    void Camera::Update(float deltaTime, float worldTime, const Settings& settings, const FlightInput& input)
+    void Camera::Update(float deltaTime, const Settings& settings, const FlightInput& input)
     {
         if (settings.autoFlight && !settings.paused)
         {
-            yaw += (0.055f * std::sin(worldTime * 0.11f) + 0.018f * std::sin(worldTime * 0.37f + 1.4f)) * deltaTime;
-            pitch += (0.028f * std::sin(worldTime * 0.083f + 0.6f)) * deltaTime;
+            // Steering follows flight time, even while the sky is frozen.
+            const double t = flightTime_ + 0.5 * deltaTime;
+            flightTime_ += deltaTime;
+            yaw += float((0.037 * std::sin(t * 0.11) + 0.018 * std::sin(t * 0.37 + 1.4)) * deltaTime);
+            pitch += float(0.021 * std::sin(t * 0.083 + 0.6) * deltaTime);
             pitch = std::clamp(pitch, -kPitchLimit, kPitchLimit);
         }
         UpdateBasis();
@@ -86,12 +90,17 @@ namespace star
         if (input.boost) speed *= kBoostFactor;
         desired = desired * speed;
 
-        const float response = 1.0f - std::exp(-deltaTime * kVelocityResponse);
-        velocity = velocity + (desired - velocity) * response;
-        position.x += velocity.x * deltaTime;
-        position.y += velocity.y * deltaTime;
-        position.z += velocity.z * deltaTime;
-        const Vec3 travel = velocity * exposure;
+        // Integrate the same exponential used for velocity over both the
+        // full frame and the last fraction exposed by the camera shutter.
+        const float response = -std::expm1(-deltaTime * kVelocityResponse);
+        const Vec3 change = (desired - velocity) * response;
+        const Vec3 displacement = desired * deltaTime - change * (1.0f / kVelocityResponse);
+        velocity = velocity + change;
+        position.x += displacement.x;
+        position.y += displacement.y;
+        position.z += displacement.z;
+        const float shutter = std::expm1(exposure * kVelocityResponse) / kVelocityResponse;
+        const Vec3 travel = desired * exposure + (velocity - desired) * shutter;
         shutterTravel = { Dot(travel, right), Dot(travel, up), Dot(travel, forward) };
     }
 }

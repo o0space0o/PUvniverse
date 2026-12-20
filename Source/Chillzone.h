@@ -12,7 +12,7 @@ namespace star
         void Close();
         void Shutdown();
         void ReleaseTarget();
-        bool Draw(ID2D1RenderTarget* target, D2D1_RECT_F bounds, float scale);
+        bool Draw(ID2D1RenderTarget* target, D2D1_RECT_F bounds, float scale, float opacity);
         bool Mouse(UINT message, WPARAM keys, LPARAM coordinates);
         bool Typing() const;
         D2D1_ROUNDED_RECT VideoPreview() const;

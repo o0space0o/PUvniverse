@@ -5,7 +5,12 @@ cbuffer Post : register(b1)
     float4 target;       // xy = output size px, zw = inverse size
     float4 volumeTarget; // xy = volume size px, zw = inverse size
     float4 postParams;   // x = exposure EV, y = bloom strength, z = sharpen, w = vignette
-    float4 extras;       // x = time, y = volume exposure, z = dust absorption, w = reserved
+    float4 extras;       // x = time, y = volume exposure, z = dust absorption, w = visible source count
+    float4 shadows[8];  // projected center (y up), radius, visibility
+    float4 poles[8];    // spin axis and orbital clock
+    float4 axes[8];     // material longitude and phase
+    float4 disks[8];    // temperature, thickness, feeding rate and radial extent
+    float4 holeBlur;     // xy = blur step in uv, z = Gaussian width in steps
 };
 
 cbuffer Bloom : register(b2)
@@ -15,6 +20,7 @@ cbuffer Bloom : register(b2)
 
 Texture2D<float4> SourceA : register(t0);
 Texture2D<float4> SourceB : register(t1);
+Texture2D<float4> HoleBlur : register(t2);
 SamplerState LinearClamp : register(s0);
 
 struct FullscreenVaryings
@@ -45,18 +51,60 @@ float Hash21(float2 p)
 }
 
 // Extinction of background starlight and emission within a mixed gas/dust column.
-float4 CompositePS(FullscreenVaryings i) : SV_Target
+float3 SampleEnvironment(float2 uv)
 {
-    const float3 stars = SourceA.Sample(LinearClamp, i.uv).rgb;
-    const float4 volume = SourceB.Sample(LinearClamp, i.uv);
+    const float4 stars = SourceA.SampleLevel(LinearClamp, uv, 0);
+    const float4 volume = SourceB.SampleLevel(LinearClamp, uv, 0);
     // Cardelli, Clayton & Mathis (1989), R_V = 3.1, at 650, 550 and 440 nm.
     const float3 extinction = float3(0.82747, 0.99885, 1.32452);
     const float3 tau = max(volume.a, 0.0) * extras.z * extinction;
     const float3 transmittance = exp(-tau);
     // Integrate exp(-t) over the column. Use its series near zero to avoid 0/0.
     const float3 mixed = tau < 0.001 ? 1.0 - 0.5 * tau : (1.0 - transmittance) / max(tau, 0.001);
-    const float3 emission = volume.rgb * extras.y * mixed;
-    return float4(stars * transmittance + emission, 1.0);
+    // Most of the gas is mixed with the dust. Backlighting reveals its edges.
+    const float3 emission = volume.rgb * extras.y * lerp(mixed, transmittance, 0.34);
+    const float flux = dot(stars.rgb, float3(0.2126, 0.7152, 0.0722));
+    const float foreground = saturate(stars.a / max(flux, 0.00001));
+    // Retain full extinction contrast in thinner clouds. Smooth the transition
+    // to partial coverage only when overlapping sprites make a column opaque.
+    const float3 shoulder = saturate(1.0 - abs(transmittance - 0.16) / 0.08);
+    const float3 throughCloud = max(transmittance, 0.16) + 0.02 * shoulder * shoulder;
+    return stars.rgb * lerp(throughCloud, 1.0, foreground) + emission;
+}
+
+float2 ReadBeam(float2 uv)
+{
+    return HoleBlur.SampleLevel(LinearClamp, uv, 0).rg;
+}
+
+#include "../Shared/Black hole.hlsl"
+
+float4 CompositePS(FullscreenVaryings i) : SV_Target
+{
+    return float4(LensSky(i.uv), 1.0);
+}
+
+float4 BlackHoleEmissionPS(FullscreenVaryings i) : SV_Target
+{
+    return float4(BlackHoleEmission(i.uv), 0.0, 1.0);
+}
+
+float4 BlackHoleBlurPS(FullscreenVaryings i) : SV_Target
+{
+    const float sigma = max(holeBlur.z, 0.5);
+    float4 sum = 0.0;
+    float total = 0.0;
+    for (int k = -8; k <= 8; ++k)
+    {
+        const float w = exp(-0.5 * float(k * k) / (sigma * sigma));
+        const float2 uv = i.uv * float2(holeBlur.w, 1.0);
+        const float start = floor(uv.x * 8.0) / 8.0;
+        float2 tap = uv + holeBlur.xy * float(k);
+        tap.x = clamp(tap.x, start + 0.001, start + 0.124);
+        sum += SourceA.SampleLevel(LinearClamp, tap, 0) * w;
+        total += w;
+    }
+    return sum / total;
 }
 
 float3 SampleTent(Texture2D<float4> tex, float2 uv, float2 texel)

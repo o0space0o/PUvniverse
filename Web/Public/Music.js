@@ -1,0 +1,412 @@
+const fftSize = 1024;
+const songs = ["Lost and found", "Finding yourself in the void"];
+const modes = ["Off", "One", "All"];
+const cuts = [45, 260, 2400, 12000];
+const tau = Math.PI * 2;
+const windowWeights = Float32Array.from({ length: fftSize }, (_, i) =>
+  .42 - .5 * Math.cos(tau * i / fftSize) + .08 * Math.cos(2 * tau * i / fftSize));
+
+function timeLabel(seconds, precise) {
+  const ticks = Math.floor(seconds * 10);
+  const whole = Math.floor(ticks / 10);
+  return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0") + (precise ? "." + ticks % 10 : "");
+}
+
+export class Music {
+  constructor(host) {
+    this.host = host;
+    this.orbit = host.querySelector(".music-orbit");
+    this.level = host.querySelector(".music-volume");
+    this.muteButton = host.querySelector('[data-music="mute"]');
+    this.scrubber = host.querySelector(".music-seek");
+    this.playButton = host.querySelector('[data-music="play"]');
+    this.repeatButton = host.querySelector('[data-music="repeat"]');
+    this.buffers = [];
+    this.pending = [];
+    this.index = 0;
+    this.repeat = 2;
+    this.volume = .65;
+    this.muted = false;
+    this.offset = 0;
+    this.attempt = 0;
+    this.playing = false;
+    this.scrubbing = false;
+    this.bands = [0, 0, 0];
+    this.peaks = [0, 0, 0];
+    this.targets = [0, 0, 0];
+    this.previousSpectrum = new Float32Array(fftSize / 2);
+    this.real = new Float32Array(fftSize);
+    this.imaginary = new Float32Array(fftSize);
+    this.loudness = this.targetLoudness = 0;
+    this.brightness = this.targetBrightness = 0;
+    this.stereoWidth = this.targetStereoWidth = 0;
+    this.pulseAge = 1;
+    this.pulseStrength = 0;
+    this.resetSpectrum();
+    this.orbitTime = 0;
+    this.orbitFlow = 0;
+    this.orbitBeat = 0;
+    this.soft = { bass: 0, mids: 0, treble: 0, level: 0, brightness: 0, stereo: 0 };
+
+    this.playButton.addEventListener("click", () => {
+      if (this.playing) this.pause();
+      else this.play();
+    });
+    host.querySelector('[data-music="previous"]').addEventListener("click", () => this.select(-1));
+    host.querySelector('[data-music="next"]').addEventListener("click", () => this.select(1));
+    this.repeatButton.addEventListener("click", () => { this.repeat = (this.repeat + 1) % modes.length; });
+    this.level.addEventListener("input", () => {
+      this.volume = this.level.valueAsNumber / 100;
+      this.muted = false;
+      this.setGain();
+    });
+    this.muteButton.addEventListener("click", () => {
+      this.muted = !this.muted;
+      this.setGain();
+    });
+
+    this.scrubber.addEventListener("pointerdown", () => { this.scrubbing = true; });
+    this.scrubber.addEventListener("input", () => {
+      if (!this.scrubbing) this.seek(this.scrubber.valueAsNumber);
+    });
+    const commit = () => {
+      if (!this.scrubbing) return;
+      this.scrubbing = false;
+      this.seek(this.scrubber.valueAsNumber);
+    };
+    this.scrubber.addEventListener("pointerup", commit);
+    this.scrubber.addEventListener("change", commit);
+    this.scrubber.addEventListener("pointercancel", () => {
+      this.scrubbing = false;
+      if (this.playing && !this.voice && this.duration && this.offset >= this.duration) this.advance();
+    });
+    this.scrubber.addEventListener("wheel", event => {
+      if (event.ctrlKey || !event.deltaY || !this.duration) return;
+      event.preventDefault();
+      const direction = -Math.sign(event.deltaY);
+      const step = event.shiftKey ? .25 : 1;
+      if (this.scrubbing) this.scrubber.value = this.scrubber.valueAsNumber + direction * step;
+      else this.seek(this.position + direction * step);
+    }, { passive: false });
+  }
+
+  get title() { return songs[this.index]; }
+  get duration() { return this.buffers[this.index]?.duration ?? 0; }
+  get position() {
+    return this.voice ? Math.min(this.duration, this.context.currentTime - this.started) : this.offset;
+  }
+
+  prepare(index) {
+    if (!this.context) {
+      this.context = new AudioContext();
+      this.gain = this.context.createGain();
+      this.setGain();
+      this.gain.connect(this.context.destination);
+    }
+    if (this.buffers[index]) return Promise.resolve(this.buffers[index]);
+    this.pending[index] ??= (async () => {
+      const url = new URL("./Shared/" + encodeURIComponent(songs[index] + ".mp3"), import.meta.url);
+      const response = await fetch(url);
+      if (!response.ok) throw Error("Could not load music");
+      const audio = await this.context.decodeAudioData(await response.arrayBuffer());
+      this.buffers[index] = audio;
+      return audio;
+    })().finally(() => { delete this.pending[index]; });
+    return this.pending[index];
+  }
+
+  setGain() {
+    if (this.gain) this.gain.gain.value = this.muted ? 0 : this.volume;
+  }
+
+  // A suspended Web Audio context can leave resume() pending until a user
+  // gesture. Decode in advance, but keep the Play button accurate meanwhile.
+  autoplay() {
+    const startup = this.startup = new AbortController();
+    const { signal } = startup;
+    const begin = () => {
+      if (!signal.aborted && this.context.state === "running") this.play();
+    };
+    const resume = () => this.context.resume().then(begin, () => { /* Wait for another gesture. */ });
+    const activate = event => {
+      if (!event.isTrusted || event.repeat || event.altKey || event.metaKey || event.ctrlKey) return;
+      if (event.type === "keydown" && ["Escape", "Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
+      // Let the transport handle its own click. A gesture that leaves the
+      // context suspended must keep the next chance to start playback.
+      if (event.target.closest?.('[data-music="play"], [data-action="close"]')) return;
+      if (event.type === "pointerdown" && (event.button !== 0 || event.pointerType !== "mouse")) return;
+      resume();
+    };
+    try {
+      this.prepare(this.index).catch(() => {
+        if (signal.aborted) return;
+        startup.abort();
+        this.error = "Could not load music";
+      });
+      if (this.context.state === "running") return begin();
+      this.context.addEventListener("statechange", begin, { signal });
+      for (const name of ["pointerdown", "click", "keydown"])
+        window.addEventListener(name, activate, { capture: true, signal });
+      resume();
+    } catch {
+      startup.abort();
+      this.error = "Audio output unavailable";
+    }
+  }
+
+  async play() {
+    this.startup?.abort();
+    const attempt = ++this.attempt;
+    this.playing = true;
+    this.error = "";
+    this.loading = true;
+    try {
+      const ready = this.prepare(this.index);
+      const resume = this.context.resume();
+      const [audio] = await Promise.all([ready, resume]);
+      if (attempt !== this.attempt) return;
+      if (this.offset >= audio.duration) this.offset = 0;
+      this.startVoice(audio);
+    } catch {
+      if (attempt === this.attempt) {
+        this.playing = false;
+        this.error = this.duration ? "Audio output unavailable" : "Could not load music";
+      }
+    } finally {
+      if (attempt === this.attempt) this.loading = false;
+    }
+  }
+
+  startVoice(audio) {
+    this.stopVoice();
+    const voice = this.context.createBufferSource();
+    voice.buffer = audio;
+    voice.connect(this.gain);
+    this.started = this.context.currentTime - this.offset;
+    voice.start(0, this.offset);
+    this.voice = voice;
+    voice.onended = () => {
+      if (this.voice !== voice) return;
+      this.stopVoice();
+      this.offset = audio.duration;
+      if (!this.scrubbing) this.advance();
+    };
+  }
+
+  stopVoice() {
+    if (this.voice) {
+      this.voice.onended = null;
+      this.voice.stop();
+      this.voice.disconnect();
+      this.voice = null;
+    }
+    this.resetSpectrum();
+  }
+
+  pause() {
+    this.startup?.abort();
+    this.offset = this.position;
+    this.attempt++;
+    this.playing = this.loading = false;
+    this.stopVoice();
+  }
+
+  select(direction, resume = this.playing) {
+    this.pause();
+    this.index = (this.index + direction + songs.length) % songs.length;
+    this.offset = 0;
+    this.scrubbing = false;
+    this.error = "";
+    if (resume) this.play();
+    else {
+      const index = this.index;
+      const attempt = this.attempt;
+      Promise.resolve().then(() => this.prepare(index)).catch(() => {
+        if (attempt === this.attempt && index === this.index) this.error = "Could not load music";
+      });
+    }
+  }
+
+  seek(seconds) {
+    const duration = this.duration;
+    if (!duration || !Number.isFinite(seconds)) return;
+    this.offset = Math.max(0, Math.min(duration, seconds));
+    if (!this.playing || this.loading) return;
+    if (this.offset >= duration) {
+      this.stopVoice();
+      this.advance();
+    } else this.startVoice(this.buffers[this.index]);
+  }
+
+  advance() {
+    if (this.repeat === 1) {
+      this.offset = 0;
+      this.startVoice(this.buffers[this.index]);
+    } else if (this.index + 1 < songs.length || this.repeat === 2) this.select(1, true);
+    else this.playing = false;
+  }
+
+  updateControls() {
+    const duration = this.duration;
+    const seconds = this.scrubbing ? this.scrubber.valueAsNumber : this.position;
+    this.scrubber.disabled = !duration;
+    this.scrubber.max = duration ? Math.ceil(duration * 10) / 10 : 1;
+    if (!this.scrubbing) this.scrubber.value = seconds;
+    const precise = this.scrubbing || this.scrubber.matches(":hover,:focus-visible");
+    const elapsed = duration ? timeLabel(Math.min(duration, seconds), precise) + " / " + timeLabel(duration, false) : "";
+    if (duration && this.scrubber.ariaValueText !== elapsed) this.scrubber.ariaValueText = elapsed;
+    const name = this.playing ? "Pause music" : "Play music";
+    if (this.playButton.ariaLabel !== name) this.playButton.ariaLabel = name;
+    this.playButton.title = name + " · " + this.title;
+    this.playButton.dataset.icon = this.playing ? "pause" : "play";
+    this.repeatButton.ariaLabel = "Repeat " + modes[this.repeat].toLowerCase();
+    this.repeatButton.title = "Repeat · " + modes[this.repeat];
+    this.muteButton.ariaLabel = this.muted ? "Unmute music" : "Mute music";
+    this.muteButton.dataset.icon = this.muted ? "muted" : "sound";
+    this.level.ariaValueText = this.level.value + "%";
+    return this.error || (this.loading ? "Loading…" : precise ? elapsed : "");
+  }
+
+  resetSpectrum() {
+    this.averageFlux = 0;
+    this.hasSpectrum = false;
+    this.untilAnalysis = 0;
+  }
+
+  measure() {
+    // The same centered PCM window used by the desktop renderer. The
+    // visualizer follows the track even when the output volume is zero.
+    const audio = this.buffers[this.index];
+    const left = audio.getChannelData(0);
+    const right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : left;
+    const start = Math.max(0, Math.floor(this.position * audio.sampleRate) - fftSize / 2);
+    this.imaginary.fill(0);
+    this.peaks.fill(0);
+    let reversed = 0, energy = 0, sideEnergy = 0;
+    for (let i = 0; i < fftSize; i++) {
+      const source = start + i;
+      const l = left[source] ?? 0, r = right[source] ?? 0;
+      const sample = .5 * (l + r), side = .5 * (l - r);
+      energy += sample * sample;
+      sideEnergy += side * side;
+      this.real[reversed] = sample * windowWeights[i];
+      let bit = fftSize / 2;
+      while (bit && (reversed & bit)) { reversed ^= bit; bit >>= 1; }
+      reversed ^= bit;
+    }
+    for (let span = 2; span <= fftSize; span *= 2) {
+      const half = span / 2;
+      for (let i = 0; i < half; i++) {
+        const c = Math.cos(-tau * i / span), s = Math.sin(-tau * i / span);
+        for (let j = i; j < fftSize; j += span) {
+          const k = j + half;
+          const ar = this.real[j], ai = this.imaginary[j];
+          const br = c * this.real[k] - s * this.imaginary[k];
+          const bi = s * this.real[k] + c * this.imaginary[k];
+          this.real[j] = ar + br;
+          this.imaginary[j] = ai + bi;
+          this.real[k] = ar - br;
+          this.imaginary[k] = ai - bi;
+        }
+      }
+    }
+
+    const hertzPerBin = audio.sampleRate / fftSize;
+    let flux = 0, magnitudeSum = 0, weightedFrequency = 0;
+    for (let bin = 1; bin < fftSize / 2; bin++) {
+      const frequency = bin * hertzPerBin;
+      if (frequency < cuts[0]) continue;
+      if (frequency >= cuts[3]) break;
+      const band = frequency < cuts[1] ? 0 : frequency < cuts[2] ? 1 : 2;
+      const magnitude = Math.hypot(this.real[bin], this.imaginary[bin]) / fftSize;
+      this.peaks[band] = Math.max(this.peaks[band], magnitude);
+      magnitudeSum += magnitude;
+      weightedFrequency += frequency * magnitude;
+
+      const compressed = Math.sqrt(magnitude);
+      if (this.hasSpectrum && frequency < 8000)
+        flux += Math.max(0, compressed - this.previousSpectrum[bin]) * (frequency < 750 ? 2 : 1);
+      this.previousSpectrum[bin] = compressed;
+    }
+    for (let band = 0; band < this.targets.length; band++) {
+      const strength = (20 * Math.log10(Math.max(this.peaks[band], .00001)) + 75) / 57;
+      this.targets[band] = Math.max(0, Math.min(1, strength));
+    }
+    this.targetLoudness = Math.min(1, 4.2 * Math.sqrt(energy / fftSize));
+    this.targetStereoWidth = Math.sqrt(sideEnergy / Math.max(energy + sideEnergy, .00001));
+    const centerHz = weightedFrequency / Math.max(magnitudeSum, .00001);
+    this.targetBrightness = Math.max(0, Math.min(1, Math.log2(Math.max(1, centerHz) / 140) / 5.5));
+
+    // Positive spectral flux creates a short pulse on a new attack.
+    flux *= hertzPerBin / 8000;
+    const threshold = .00065 + 1.55 * this.averageFlux;
+    if (this.hasSpectrum && this.pulseAge > .17 && this.targetLoudness > .06 && flux > threshold) {
+      this.pulseAge = 0;
+      this.pulseStrength = Math.min(1, .34 + (flux / threshold - 1) * .75);
+    }
+    if (this.hasSpectrum) this.averageFlux += .08 * (flux - this.averageFlux);
+    this.hasSpectrum = true;
+  }
+
+  analyze(dt, reduced) {
+    this.pulseAge = Math.min(this.pulseAge + dt, 1);
+    this.untilAnalysis -= dt;
+    if (!this.voice || this.context.state !== "running" || reduced) {
+      this.targets.fill(0);
+      this.targetLoudness = this.targetBrightness = this.targetStereoWidth = 0;
+      this.resetSpectrum();
+    } else if (this.untilAnalysis <= 0) {
+      this.untilAnalysis = Math.max(0, this.untilAnalysis + 1 / 30);
+      this.measure();
+    }
+    const smooth = (previous, target) => previous + (target - previous) *
+      (1 - Math.exp(-dt * (target > previous ? 22 : 7)));
+    for (let band = 0; band < this.bands.length; band++)
+      this.bands[band] = smooth(this.bands[band], this.targets[band]);
+    this.loudness = smooth(this.loudness, this.targetLoudness);
+    const toneBlend = 1 - Math.exp(-dt * 5);
+    this.brightness += (this.targetBrightness - this.brightness) * toneBlend;
+    this.stereoWidth += (this.targetStereoWidth - this.stereoWidth) * toneBlend;
+  }
+
+  // Advances the procedural electron clock every rendered frame (not only when
+  // the interface canvas is repainted). Form parameters use slow envelopes
+  // (attack about 0.35 s, release about 0.65 s) so transients swell the cloud
+  // instead of snapping it, and the beat decays continuously across onsets.
+  orbitFrame(reduced) {
+    const now = performance.now();
+    const dt = Math.min(.1, (now - (this.lastDraw ?? now)) / 1000);
+    this.lastDraw = now;
+    this.analyze(dt, reduced);
+    const soft = this.soft;
+    const glide = (key, target, attack, release) => {
+      if (reduced) { soft[key] = 0; return 0; }
+      soft[key] += (target - soft[key]) * (1 - Math.exp(-dt / (target > soft[key] ? attack : release)));
+      return soft[key];
+    };
+    const sBass = glide("bass", reduced ? 0 : this.bands[0], .35, .65);
+    const sMids = glide("mids", reduced ? 0 : this.bands[1], .35, .65);
+    const sTreble = glide("treble", reduced ? 0 : this.bands[2], .30, .60);
+    const sLevel = glide("level", reduced ? 0 : this.loudness, .35, .65);
+    const sBright = glide("brightness", reduced ? 0 : this.brightness, .45, .80);
+    const sWidth = glide("stereo", reduced ? 0 : this.stereoWidth, .50, .80);
+    const age = Math.min(1, this.pulseAge / .56);
+    const onset = reduced ? 0 : this.pulseStrength;
+    const rise = Math.max(0, Math.min(1, age / .22));
+    const fall = Math.max(0, Math.min(1, (age - .24) / .76));
+    const envelope = onset * (rise * rise * (3 - 2 * rise)) * (1 - fall * fall * (3 - 2 * fall));
+    this.orbitBeat = reduced ? 0 : Math.max(this.orbitBeat * Math.exp(-dt / .32), envelope);
+    const spread = sWidth * Math.sqrt(sLevel);
+    const drive = Math.sqrt(sLevel * (.46 * sBass + .33 * sMids + .21 * sTreble));
+    const swell = Math.sqrt(sBass * sLevel);
+    if (!reduced) {
+      this.orbitTime += dt;
+      this.orbitFlow += dt * (.60 + 2.85 * drive + 1.65 * this.orbitBeat);
+    }
+    return {
+      drive: [this.orbitFlow, this.orbitBeat, drive, swell],
+      tone: [sBass, sMids, sTreble, sBright],
+      state: [spread, this.orbitTime, onset, age],
+    };
+  }
+}

@@ -1,12 +1,13 @@
 import * as shader from "./Scene%20shaders.js";
 import { travelVertex, travelFragment } from "./Menu%20travel.js";
-import { initialPosition, profiles } from "./Universe.js";
+import { initialPosition, profiles, projectHoles, holeSlots } from "./Universe.js";
 import expansion from "./Shared/Expansion.js";
 
 const periods = [8200, 4600, 2800];
 const meteorSlots = 48;
 const slopes = [[-0.48, 0.29], [0.51, 0.18], [0.30, -0.42], [-0.27, -0.25], [0.14, 0.32], [-0.04, 0.04], [0.02, -0.08]];
 const zero = new Float32Array(4);
+const holeTile = 64;
 const remainder = (value, period) => value - period * Math.round(value / period);
 
 function compile(gl, kind, source, name) {
@@ -93,10 +94,16 @@ export class Renderer {
         ["geometry", "weights", "light"]),
       atlas: program(gl, "Cloud atlas", shader.fullscreenVertex, shader.atlasFragment),
       composite: program(gl, "Scene composite", shader.fullscreenVertex, shader.compositeFragment),
+      holeEmission: program(gl, "Black hole emission", shader.fullscreenVertex, shader.holeEmissionFragment),
+      holeBlur: program(gl, "Black hole beam", shader.fullscreenVertex, shader.holeBlurFragment),
       down: program(gl, "Bloom downsample", shader.fullscreenVertex, shader.downFragment),
       up: program(gl, "Bloom upsample", shader.fullscreenVertex, shader.upFragment),
       final: program(gl, "Scene grading", shader.fullscreenVertex, shader.finalFragment),
     };
+    this.starPalette = new Float32Array(16);
+    this.starOffsets = new Float32Array(12);
+    this.holes = { shadows: new Float32Array(holeSlots * 4), poles: new Float32Array(holeSlots * 4),
+      axes: new Float32Array(holeSlots * 4), disks: new Float32Array(holeSlots * 4) };
     this.empty = gl.createVertexArray();
     this.atlas = target(gl, 512, 512, false);
     this.interfaceMask = gl.createTexture();
@@ -145,6 +152,8 @@ export class Renderer {
     const stars = target(gl, width, height);
     const gas = target(gl, Math.max(64, Math.round(width * scale)), Math.max(64, Math.round(height * scale)));
     const scene = target(gl, width, height);
+    const holeA = target(gl, holeSlots * holeTile, holeTile);
+    const holeB = target(gl, holeSlots * holeTile, holeTile);
     const down = [];
     const up = [];
     for (let i = 0; i < 5; i++) {
@@ -153,12 +162,12 @@ export class Renderer {
       down.push(target(gl, w, h));
       if (i < 4) up.push(target(gl, w, h));
     }
-    return { width, height, scale, stars, gas, scene, down, up };
+    return { width, height, scale, stars, gas, scene, holeA, holeB, down, up };
   }
 
   releaseTargets(targets) {
     if (!targets) return;
-    for (const layer of [targets.stars, targets.gas, targets.scene, ...targets.down, ...targets.up]) {
+    for (const layer of [targets.stars, targets.gas, targets.scene, targets.holeA, targets.holeB, ...targets.down, ...targets.up]) {
       this.gl.deleteTexture(layer.texture);
       this.gl.deleteFramebuffer(layer.buffer);
     }
@@ -183,12 +192,13 @@ export class Renderer {
     gl.bindVertexArray(this.empty);
     gl.bindFramebuffer(gl.FRAMEBUFFER, destination?.buffer ?? null);
     gl.viewport(0, 0, destination?.width ?? gl.drawingBufferWidth, destination?.height ?? gl.drawingBufferHeight);
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 3; i++) {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, inputs[i]?.texture ?? null);
     }
     gl.uniform1i(pass.uniform.SourceA ?? null, 0);
     gl.uniform1i(pass.uniform.SourceB ?? null, 1);
+    gl.uniform1i(pass.uniform.HoleBlur ?? null, 2);
     gl.uniform1i(pass.uniform.SpriteAtlas ?? null, 0);
   }
 
@@ -208,10 +218,26 @@ export class Renderer {
     send("viewport", width, height, 1 / width, 1 / height);
     send("quality", settings.density, settings.stars, Math.max(0.8, height / 1080), 0);
     send("tuning", 3.70 * scale * scale, scale, 700, 1.65);
-    gl.uniform4iv(u.counts ?? null, [profile.side ** 3, profile.side, 3, 1337]);
+    gl.uniform4iv(u.counts ?? null, [profile.side ** 3, profile.side, 3, universe.particleSeed]);
     gl.uniform4iv(u.counts2 ?? null, [27, ...profile.stars]);
-    if (u.starOffset) gl.uniform4fv(u.starOffset, periods.flatMap((period) => [...camera.position.map((n) => remainder(n, period)), period]));
-    if (u.palette) gl.uniform4fv(u.palette, universe.palette);
+    if (u.starOffset) {
+      // The star pass reads the 24-bit tile keys from the spare palette channels.
+      const palette = this.starPalette;
+      palette.set(universe.palette);
+      const [x, y, z] = camera.position;
+      for (let layer = 0; layer < periods.length; layer++) {
+        const period = periods[layer];
+        const tx = Math.round(x / period), ty = Math.round(y / period), tz = Math.round(z / period);
+        const key = Math.imul(tx, 73856093) + Math.imul(ty, 19349663) + Math.imul(tz, 83492791);
+        palette[layer * 4 + 3] = key & 0x00ffffff;
+        this.starOffsets[layer * 4] = x - tx * period;
+        this.starOffsets[layer * 4 + 1] = y - ty * period;
+        this.starOffsets[layer * 4 + 2] = z - tz * period;
+        this.starOffsets[layer * 4 + 3] = period;
+      }
+      gl.uniform4fv(u.starOffset, this.starOffsets);
+      gl.uniform4fv(u.palette, palette);
+    } else if (u.palette) gl.uniform4fv(u.palette, universe.palette);
     if (u.frameRows) gl.uniform4fv(u.frameRows, rows);
   }
 
@@ -222,7 +248,7 @@ export class Renderer {
     const advanced = Math.hypot(...position.map((n, i) => n - this.anchor[i])) >= 1400;
     const initialize = this.side !== profile.side;
     if (advanced) this.anchor = position.map((n) => 700 * Math.round(n / 700));
-    const offset = this.anchor.map((n) => remainder(n / 700, 8192));
+    const offset = this.anchor.map((n, i) => universe.cloudOrigin[i] + remainder(n / 700, 8192));
     if (advanced || initialize) {
       const pass = this.programs.seed;
       gl.useProgram(pass.object);
@@ -251,7 +277,7 @@ export class Renderer {
     const targets = this.targets;
     const { width, height } = targets;
     const { offset, rows } = this.prepareClouds(camera, universe, time, settings, profile, width, height);
-    const { stars, gas, composite, down, up } = this.programs;
+    const { stars, gas, holeEmission, holeBlur, composite, down, up } = this.programs;
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
     this.pass(stars, targets.stars);
@@ -264,8 +290,34 @@ export class Renderer {
     gl.bindVertexArray(this.cloudBuffers[this.current].draw);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 27 * profile.side ** 3);
     gl.disable(gl.BLEND);
-    this.pass(composite, targets.scene, [targets.stars, targets.gas]);
-    gl.uniform4f(composite.uniform.extras, time, 0.10, 1.60, 1);
+    const { holeA, holeB } = targets;
+    const count = projectHoles(camera, 1 / Math.tan(settings.fov * Math.PI / 360), width / height, time, this.holes, universe.regionSeed);
+    if (count) {
+      // Only occupied tiles are traced and filtered. The beam moves with the
+      // source, independently of pixel alignment on the final framebuffer.
+      this.pass(holeEmission, holeA);
+      gl.viewport(0, 0, count * holeTile, holeTile);
+      gl.uniform4f(holeEmission.uniform.extras, time, .10, 1.60, count);
+      gl.uniform4fv(holeEmission.uniform.poles, this.holes.poles);
+      gl.uniform4fv(holeEmission.uniform.axes, this.holes.axes);
+      gl.uniform4fv(holeEmission.uniform.disks, this.holes.disks);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      const step = .36 / 8 / 3;
+      for (let i = 0; i < 2; i++) {
+        this.pass(holeBlur, i ? holeA : holeB, [i ? holeB : holeA]);
+        gl.viewport(0, 0, count * holeTile, holeTile);
+        gl.uniform4f(holeBlur.uniform.holeBlur, i ? 0 : step / holeSlots, i ? step : 0, 2.35, count / holeSlots);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+    }
+    this.pass(composite, targets.scene, [targets.stars, targets.gas, holeA]);
+    gl.uniform4f(composite.uniform.extras, time, .10, 1.60, count);
+    gl.uniform4f(composite.uniform.target, width, height, 1 / width, 1 / height);
+    gl.uniform4fv(composite.uniform.shadows, this.holes.shadows);
+    gl.uniform4fv(composite.uniform.poles, this.holes.poles);
+    gl.uniform4fv(composite.uniform.axes, this.holes.axes);
+    gl.uniform4fv(composite.uniform.disks, this.holes.disks);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     for (let i = 0; i < 5; i++) {
       const source = i === 0 ? targets.scene : targets.down[i - 1];
@@ -332,7 +384,7 @@ export class Renderer {
     this.burst = this.grains = null;
   }
 
-  present(time, settings, destination = null, scale = 0, inkTime = 0, travel = null, video = null) {
+  present(time, settings, destination = null, scale = 0, inkTime = 0, travel = null, video = null, electron = null, electronFrame = null) {
     const gl = this.gl;
     const { final } = this.programs;
     const { width, height, scene, up } = this.targets;
@@ -348,6 +400,11 @@ export class Renderer {
       gl.uniform4fv(final.uniform.videoBounds, video.bounds);
       gl.uniform2fv(final.uniform.videoRadii, video.radii);
     } else gl.uniform4f(final.uniform.videoBounds, 0, 0, 0, 0);
+    if (electron) gl.uniform4f(final.uniform.electronBounds, electron.left * scale, electron.top * scale,
+      electron.right * scale, electron.bottom * scale);
+    else gl.uniform4fv(final.uniform.electronBounds, zero);
+    for (const [index, key] of ["drive", "tone", "state"].entries())
+      gl.uniform4fv(final.uniform[["electronDrive", "electronTone", "electronState"][index]], electronFrame?.[key] ?? zero);
     if (travel) {
       gl.uniform4f(final.uniform.menuBounds, scale * travel.x, scale * travel.y,
         scale * (travel.x + travel.width), scale * (travel.y + travel.height));

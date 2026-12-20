@@ -63,6 +63,8 @@ $shaders = @(
     @{ name = 'GasPS';          profile = 'ps_5_0'; entry = 'GasPS';         src = 'Shaders\Particles.hlsl' },
     @{ name = 'FullscreenVS';   profile = 'vs_5_0'; entry = 'FullscreenVS';  src = 'Shaders\Post.hlsl' },
     @{ name = 'CompositePS';    profile = 'ps_5_0'; entry = 'CompositePS';   src = 'Shaders\Post.hlsl' },
+    @{ name = 'HoleEmissionPS'; profile = 'ps_5_0'; entry = 'BlackHoleEmissionPS'; src = 'Shaders\Post.hlsl' },
+    @{ name = 'HoleBlurPS';     profile = 'ps_5_0'; entry = 'BlackHoleBlurPS';     src = 'Shaders\Post.hlsl' },
     @{ name = 'BloomDownPS';    profile = 'ps_5_0'; entry = 'BloomDownPS';   src = 'Shaders\Post.hlsl' },
     @{ name = 'BloomUpPS';      profile = 'ps_5_0'; entry = 'BloomUpPS';     src = 'Shaders\Post.hlsl' },
     @{ name = 'FinalPS';        profile = 'ps_5_0'; entry = 'FinalPS';       src = 'Shaders\Post.hlsl' },
@@ -116,6 +118,7 @@ try {
         '/link', ('"' + $resourceObject + '"'), '/MANIFEST:NO', "/MACHINE:$Architecture",
         'd3d11.lib', 'dxgi.lib', 'd2d1.lib', 'dwrite.lib', 'windowscodecs.lib', 'dwmapi.lib',
         'user32.lib', 'gdi32.lib', 'shell32.lib', 'ole32.lib', 'uuid.lib', 'dcomp.lib', 'shlwapi.lib', 'version.lib', 'advapi32.lib',
+        'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'xaudio2.lib',
         ('"{0}\{1}\WebView2LoaderStatic.lib"' -f $native, $Architecture)
     )
     & cl.exe @linkArgs

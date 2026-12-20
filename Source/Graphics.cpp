@@ -14,6 +14,9 @@ namespace star
 {
     namespace
     {
+        // Both uploads must span the full buffer, including the three audio vectors.
+        using InterfaceConstants = float[36];
+
         std::wstring FormatError(const wchar_t* step, HRESULT hr)
         {
             wchar_t buffer[160];
@@ -135,6 +138,8 @@ namespace star
         if (!LoadShader(IDR_SHADER_GAS_PS, L"GasPS", gasPS_, error)) return false;
         if (!LoadShader(IDR_SHADER_FULLSCREEN_VS, L"FullscreenVS", fullscreenVS_, error)) return false;
         if (!LoadShader(IDR_SHADER_COMPOSITE_PS, L"CompositePS", compositePS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_HOLE_EMISSION_PS, L"HoleEmissionPS", holeEmissionPS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_HOLE_BLUR_PS, L"HoleBlurPS", holeBlurPS_, error)) return false;
         if (!LoadShader(IDR_SHADER_BLOOM_DOWN_PS, L"BloomDownPS", bloomDownPS_, error)) return false;
         if (!LoadShader(IDR_SHADER_BLOOM_UP_PS, L"BloomUpPS", bloomUpPS_, error)) return false;
         if (!LoadShader(IDR_SHADER_FINAL_PS, L"FinalPS", finalPS_, error)) return false;
@@ -149,7 +154,7 @@ namespace star
         if (!LoadShader(IDR_SHADER_EXPANSION_GRAIN, L"ExpansionGrainPS", expansionGrainPS_, error)) return false;
 
         D3D11_BUFFER_DESC interfaceDesc{};
-        interfaceDesc.ByteWidth = 20 * sizeof(float);
+        interfaceDesc.ByteWidth = sizeof(InterfaceConstants);
         interfaceDesc.Usage = D3D11_USAGE_DEFAULT;
         interfaceDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         hr = device_->CreateBuffer(&interfaceDesc, nullptr, &interfaceConstants_);
@@ -261,16 +266,19 @@ namespace star
         swapChain_->Present(vsync ? 1 : 0, 0);
     }
 
-    void Graphics::DrawParticleInterface(float dpi, float time, const MenuTravel& menu)
+    void Graphics::DrawParticleInterface(float dpi, float time, const MenuTravel& menu, const D2D1_RECT_F& electron,
+        const std::array<float, 12>& electronFrame)
     {
-        const float constants[20] = {
+        InterfaceConstants constants = {
             static_cast<float>(width_), static_cast<float>(height_), dpi, time,
             std::round(menu.bounds.left * dpi), std::round(menu.bounds.top * dpi),
             std::round(menu.bounds.right * dpi), std::round(menu.bounds.bottom * dpi),
             menu.icon.x, menu.icon.y, menu.progress, menu.chillzone ? 1.0f : 0.0f,
             menu.video.rect.left, menu.video.rect.top, menu.video.rect.right, menu.video.rect.bottom,
-            menu.video.radiusX, menu.video.radiusY, 0.0f, 0.0f
+            menu.video.radiusX, menu.video.radiusY, 0.0f, 0.0f,
+            electron.left * dpi, electron.top * dpi, electron.right * dpi, electron.bottom * dpi
         };
+        for (size_t i = 0; i < electronFrame.size(); ++i) constants[24 + i] = electronFrame[i];
         context_->UpdateSubresource(interfaceConstants_.Get(), 0, nullptr, constants, 0, 0);
 
         ID3D11RenderTargetView* target = backBufferRtv_.Get();
@@ -316,7 +324,7 @@ namespace star
     {
         CaptureFrame(); // Reuse the backdrop texture after the interface is composed.
         const float spacing = std::max(2.0f, std::ceil(std::sqrt(width_ * float(height_) / 380000.0f)));
-        const float constants[20] = { float(width_), float(height_), progress, spacing };
+        const InterfaceConstants constants = { float(width_), float(height_), progress, spacing };
         context_->UpdateSubresource(interfaceConstants_.Get(), 0, nullptr, constants, 0, 0);
         ID3D11RenderTargetView* target = backBufferRtv_.Get();
         ID3D11ShaderResourceView* space = sceneCopyView_.Get();
@@ -377,6 +385,8 @@ namespace star
         bloomUpPS_.Reset();
         bloomDownPS_.Reset();
         compositePS_.Reset();
+        holeEmissionPS_.Reset();
+        holeBlurPS_.Reset();
         fullscreenVS_.Reset();
         gasPS_.Reset();
         gasVS_.Reset();

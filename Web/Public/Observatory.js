@@ -13,13 +13,14 @@ const chrome = byId("interface");
 const toast = byId("toast");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const openingDuration = 14000;
-const settings = { quality: 1, palette: 0, speed: 10, fov: 80, motion: 1,
-  density: 1, stars: 1, exposure: 0, bloom: 0.55, autoFlight: false, paused: motion.matches, hidden: false };
+const settings = { quality: 1, palette: 3, speed: 10, fov: 80, motion: 1,
+  overlayOpacity: .5, density: 1, stars: 1, exposure: 0, bloom: 0.55, autoFlight: true, paused: motion.matches, hidden: false };
 const sliderGroups = [
   ["flight-sliders", [
     ["speed", "Flight speed", 4, 160, (value) => `${value.toFixed(0)} u/s`],
     ["fov", "Field of view", 40, 120, (value) => `${value.toFixed(0)}°`],
     ["motion", "Motion speed", 0, 2.5, (value) => `${value.toFixed(2)}×`, true],
+    ["overlayOpacity", "Overlay opacity", .2, .8, (value) => `${Math.round(value * 100)}%`],
   ]],
   ["generator-sliders", [
     ["density", "Volumetric density", 0.45, 1.55, (value) => `${value.toFixed(2)}×`],
@@ -51,7 +52,6 @@ for (const [id, key, labels] of segments) {
       if (settings[key] === index) return;
       settings[key] = index;
       for (const [slot, sibling] of Array.from(row.children).entries()) sibling.setAttribute("aria-pressed", String(slot === index));
-      updateTelemetry();
       invalidate();
     });
     row.append(button);
@@ -86,7 +86,6 @@ for (const [id, controls] of sliderGroups) {
       settings[key] = key === "speed" ? min * (max / min) ** ratio : min + (max - min) * ratio;
       setLabel(value, format(settings[key]));
       input.setAttribute("aria-valuetext", format(settings[key]));
-      updateTelemetry();
       invalidate();
     });
     input.addEventListener("wheel", (event) => {
@@ -101,7 +100,7 @@ for (const [id, controls] of sliderGroups) {
 }
 
 const camera = new Camera();
-const universe = new Universe();
+const universe = new Universe(settings.palette);
 let pointerY = -100;
 const keys = new Set();
 const movement = new Set(["w", "a", "s", "d", "e", "q", " ", "control", "shift", "arrowup", "arrowleft", "arrowdown", "arrowright"]);
@@ -114,10 +113,8 @@ let renderingStill = false;
 let dirty = true;
 let frame;
 let last;
-let statisticsAt = 0;
 let inkingAt = 0;
 let toastTimer;
-let smoothedMs = 16.7;
 let opening = !motion.matches;
 let openingTime = 0;
 let openingFrame;
@@ -127,15 +124,6 @@ function setLabel(node, value) {
   node.textContent = value;
 }
 
-function updateTelemetry() {
-  const profile = profiles[settings.quality];
-  const gas = 27 * profile.side ** 3;
-  const stars = profile.stars.reduce((sum, count) => sum + count, 0) * settings.stars / 1.65;
-  const count = `${Math.round((gas + stars) / 1000)}K particles`;
-  setLabel(byId("particle-total"), count);
-  setLabel(byId("grid"), `${profile.name} · ${profile.scale.toFixed(2)}× grid`);
-}
-
 function invalidate() {
   dirty = true;
   if (renderer && frame === undefined && !document.hidden) frame = requestAnimationFrame(draw);
@@ -143,6 +131,7 @@ function invalidate() {
 
 function syncVisibility() {
   chrome.hidden = settings.hidden || closed;
+  particleInterface.music.host.hidden = chrome.hidden;
   titlebar.hidden = closed || (settings.hidden && Boolean(document.fullscreenElement) && (pointerY < 0 || pointerY >= 92));
   const hide = document.querySelector('[data-action="hide"]');
   const label = settings.hidden ? "Show interface" : "Hide interface";
@@ -174,7 +163,10 @@ function setSwitch(key, enabled) {
 }
 
 function setClosed(value) {
-  if (value) particleInterface.select("universe", true);
+  if (value) {
+    particleInterface.select("universe", true);
+    particleInterface.music.pause();
+  }
   closed = value;
   keys.clear();
   byId("closed").hidden = !value;
@@ -263,7 +255,7 @@ function draw(now) {
   }
   const progress = opening ? openingTime / openingDuration : 1;
   const measured = last === undefined ? 16.7 : now - last;
-  const dt = Math.min(0.06, measured / 1000);
+  const dt = Math.min(0.10, measured / 1000);
   last = now;
   if (!motion.matches) inkTime += dt;
   const move = (...bindings) => Number(bindings.some((key) => keys.has(key)));
@@ -275,18 +267,14 @@ function draw(now) {
     if (!settings.paused) time += dt * settings.motion;
     const wasMoving = camera.velocity.some((speed) => Math.abs(speed) > 0.0001);
     const hadShutterMotion = camera.shutterRotation.some((angle) => angle !== 0);
-    camera.update(dt, time, settings, forward, strafe, lift, boost);
+    camera.update(dt, settings, forward, strafe, lift, boost);
     const blending = universe.update(camera.position, settings.palette, dt);
     if (dirty || blending || hadShutterMotion || (!settings.paused && (settings.motion > 0 || settings.autoFlight || keys.size || wasMoving))) {
       renderer.draw(camera, universe, time, settings);
     }
-  }
-  if (now >= statisticsAt && !closed && !renderingStill) {
-    smoothedMs += (measured - smoothedMs) * 0.4;
-    setLabel(byId("fps"), `${Math.round(1000 / Math.max(1, smoothedMs))} fps`);
-    setLabel(byId("milliseconds"), `${smoothedMs.toFixed(1)} ms`);
-    setLabel(byId("resolution"), `${canvas.width} × ${canvas.height} · WebGL 2`);
-    statisticsAt = now + 330;
+    // The electron clock advances on every rendered frame, independently of the
+    // throttled interface canvas repaint, so its motion stays perfectly smooth.
+    particleInterface.frameElectron(motion.matches);
   }
   if (!renderingStill && renderer.targets) {
     if (now >= inkingAt || dirty || particleInterface.transition) {
@@ -301,13 +289,14 @@ function draw(now) {
         rise: moving && lift > 0, descend: moving && lift < 0,
         boost: moving && boost,
       };
-      const mask = particleInterface.draw(width, height, inkTime, dt, motion.matches, orbits, flight);
+      const mask = particleInterface.draw(width, height, inkTime, dt, motion.matches, orbits, flight, settings.overlayOpacity);
       renderer.uploadInterface(mask);
       inkingAt = now + 32;
     }
     // The star target is free after grading. Use it for the complete live page during expansion.
     renderer.present(time, settings, opening ? renderer.targets.stars : null,
-      canvas.width / main.clientWidth, inkTime, particleInterface.travel, particleInterface.chillzone.videoPreview);
+      canvas.width / main.clientWidth, inkTime, particleInterface.travel, particleInterface.chillzone.videoPreview,
+      particleInterface.electronBounds, particleInterface.electronFrame);
     if (opening) {
       renderer.drawOpening(progress);
       openingFrame = openingFrame === undefined ? performance.now() : now;
@@ -424,7 +413,7 @@ function start() {
     if (opening) renderer.prepareOpening();
     main.inert = opening;
     byId("error").hidden = true;
-    updateTelemetry();
+    setSwitch("autoFlight", settings.autoFlight);
     setSwitch("paused", settings.paused);
     controlOrbits.resize(main.clientWidth, main.clientHeight);
     invalidate();
@@ -441,3 +430,4 @@ if (document.readyState !== "complete") {
 }
 await document.fonts.ready;
 start();
+if (renderer) particleInterface.music.autoplay();

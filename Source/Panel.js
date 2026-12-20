@@ -10,6 +10,7 @@ let size;
 let drawing = false;
 let frame;
 let previous = 0;
+let opacity = .5;
 
 // The composition controller handles real text input and the device picker.
 // Only the color mask goes to Direct2D, where the engine applies its particle shader.
@@ -20,7 +21,7 @@ function paint(now) {
   const { width, height, scale, version } = size;
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.clearRect(0, 0, width / scale, height / scale);
-  panel.render(ctx, width / scale, height / scale, motion.matches ? 0 : now / 1000);
+  panel.render(ctx, width / scale, height / scale, motion.matches ? 0 : now / 1000, opacity);
   pixels.set(ctx.getImageData(0, 0, width, height).data);
   drawing = true;
   const { bounds = [0, 0, 0, 0], radii = [0, 0] } = panel.videoPreview ?? {};
@@ -40,6 +41,10 @@ bridge.addEventListener("sharedbufferreceived", event => {
 });
 
 bridge.addEventListener("message", event => {
+  if (typeof event.data === "string" && event.data.startsWith("opacity ")) {
+    const value = Number(event.data.slice(8)) / 100;
+    if (Number.isFinite(value)) opacity = Math.max(.2, Math.min(.8, value));
+  }
   if (event.data === "ack") drawing = false;
   if (event.data === "close") {
     cancelAnimationFrame(frame);

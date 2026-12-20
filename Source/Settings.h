@@ -43,6 +43,8 @@ namespace star
     inline constexpr float kFovMax = 120.0f;
     inline constexpr float kMotionMin = 0.0f;
     inline constexpr float kMotionMax = 2.5f;
+    inline constexpr float kOverlayOpacityMin = 0.20f;
+    inline constexpr float kOverlayOpacityMax = 0.80f;
     inline constexpr float kDensityMin = 0.45f;
     inline constexpr float kDensityMax = 1.55f;
     inline constexpr float kStarMin = 0.35f;
@@ -65,17 +67,18 @@ namespace star
     struct Settings
     {
         Quality quality = Quality::ultra;
-        Palette palette = Palette::nursery;
+        Palette palette = Palette::adaptive;
 
         float flightSpeed = 10.0f;
         float fieldOfView = 80.0f;
         float motionSpeed = 1.0f;
+        float overlayOpacity = 0.50f;
         float density = 1.0f;
         float starRichness = 1.0f;
         float exposure = 0.0f;
         float bloom = 0.55f;
 
-        bool autoFlight = false;
+        bool autoFlight = true;
         bool paused = false;
         bool hideInterface = false;
     };

@@ -70,6 +70,7 @@ namespace star
         HWND window = nullptr;
         bool active = false;
         bool ready = false;
+        int opacityPercent = -1;
         bool failed = false;
         bool typing = false;
         bool pressed = false;
@@ -169,7 +170,11 @@ namespace star
 
         void Message(const std::wstring& message)
         {
-            if (message == L"ready") ready = true;
+            if (message == L"ready")
+            {
+                ready = true;
+                opacityPercent = -1;
+            }
             if (!active) return;
             if (message == L"typing") typing = true;
             if (message == L"idle") typing = false;
@@ -262,10 +267,14 @@ namespace star
     bool Chillzone::Failed() const { return state_ && state_->failed; }
     D2D1_ROUNDED_RECT Chillzone::VideoPreview() const { return state_ ? state_->video : D2D1_ROUNDED_RECT{}; }
 
-    bool Chillzone::Draw(ID2D1RenderTarget* rt, D2D1_RECT_F bounds, float scale)
+    bool Chillzone::Draw(ID2D1RenderTarget* rt, D2D1_RECT_F bounds, float scale, float opacity)
     {
         if (!state_ || !state_->active || !state_->ready || state_->failed) return false;
         auto& state = *state_;
+        const int percent = static_cast<int>(std::lround(100.0f * opacity));
+        if (percent != state.opacityPercent &&
+            SUCCEEDED(state.view->PostWebMessageAsString((L"opacity " + std::to_wstring(percent)).c_str())))
+            state.opacityPercent = percent;
         const auto px = [scale](float value) { return static_cast<LONG>(std::lround(value * scale)); };
         const RECT rect{ px(bounds.left), px(bounds.top), px(bounds.right), px(bounds.bottom) };
         if (!state.buffer || !EqualRect(&rect, &state.rect) || state.scale != scale)

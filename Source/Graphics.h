@@ -6,6 +6,7 @@
 #include <dxgi1_3.h>
 #include <wrl/client.h>
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -27,7 +28,8 @@ namespace star
         void Shutdown();
         bool Resize(uint32_t width, uint32_t height);
         void Present(bool vsync);
-        void DrawParticleInterface(float dpi, float time, const MenuTravel& menu);
+        void DrawParticleInterface(float dpi, float time, const MenuTravel& menu, const D2D1_RECT_F& electron,
+            const std::array<float, 12>& electronFrame);
         void CaptureFrame();
         void DrawExpansion(float progress);
 
@@ -44,6 +46,8 @@ namespace star
         ID3D11PixelShader* GasPS() const { return gasPS_.Get(); }
         ID3D11VertexShader* FullscreenVS() const { return fullscreenVS_.Get(); }
         ID3D11PixelShader* CompositePS() const { return compositePS_.Get(); }
+        ID3D11PixelShader* HoleEmissionPS() const { return holeEmissionPS_.Get(); }
+        ID3D11PixelShader* HoleBlurPS() const { return holeBlurPS_.Get(); }
         ID3D11PixelShader* BloomDownPS() const { return bloomDownPS_.Get(); }
         ID3D11PixelShader* BloomUpPS() const { return bloomUpPS_.Get(); }
         ID3D11PixelShader* FinalPS() const { return finalPS_.Get(); }
@@ -75,6 +79,8 @@ namespace star
         Microsoft::WRL::ComPtr<ID3D11PixelShader> gasPS_;
         Microsoft::WRL::ComPtr<ID3D11VertexShader> fullscreenVS_;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> compositePS_;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> holeEmissionPS_;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> holeBlurPS_;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> bloomDownPS_;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> bloomUpPS_;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> finalPS_;

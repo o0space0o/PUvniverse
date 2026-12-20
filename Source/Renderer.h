@@ -18,12 +18,11 @@ namespace star
         void Shutdown();
         void ResetClouds();
 
-        void RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, float realTime);
+        void RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime);
 
-        bool RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, float realTime,
+        bool RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime,
             uint32_t width, uint32_t height, std::wstring& savedPath, std::wstring& error);
 
-        static uint64_t IssuedParticleCount(const Settings& settings);
 
     private:
         struct alignas(16) FrameConstants
@@ -51,6 +50,8 @@ namespace star
             float volumeTarget[4];
             float postParams[4];
             float extras[4];
+            HoleField holes;
+            float holeBlur[4];
         };
 
         struct alignas(16) BloomConstants
@@ -76,6 +77,8 @@ namespace star
             Target2D stars;
             Target2D volume;
             Target2D scene;
+            Target2D holeA;
+            Target2D holeB;
             std::array<Target2D, 5> bloomDown;
             std::array<Target2D, 4> bloomUp;
         };
@@ -90,7 +93,7 @@ namespace star
         bool EnsureWindowTargets(Graphics& graphics, const Settings& settings, std::wstring& error);
 
         void BuildFrameConstants(const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, float pixelScale, uint32_t viewportWidth, uint32_t viewportHeight, FrameConstants& constants) const;
-        void RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, float realTime,
+        void RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime,
             SceneTargets& targets, uint32_t outputWidth, uint32_t outputHeight, ID3D11RenderTargetView* finalRtv);
         void UpdateConstantBuffer(ID3D11Buffer* buffer, const void* data, size_t size);
 

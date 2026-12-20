@@ -155,7 +155,11 @@ namespace star
 
         camera_.Reset();
         universe_.Reset(settings_.palette, camera_.position);
-        if (!ui_.ParticleMotionEnabled()) openingProgress_ = 1.0f;
+        if (!ui_.ParticleMotionEnabled())
+        {
+            openingProgress_ = 1.0f;
+            settings_.paused = true;
+        }
 
         QueryPerformanceFrequency(reinterpret_cast<LARGE_INTEGER*>(&counterFrequency_));
         QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&lastCounter_));
@@ -195,7 +199,12 @@ namespace star
 
             if (IsIconic(window_))
             {
-                WaitMessage();
+                if (ui_.MusicPlaying())
+                {
+                    MsgWaitForMultipleObjectsEx(0, nullptr, 80, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                    ui_.UpdateBackgroundMusic();
+                }
+                else WaitMessage();
                 QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&lastCounter_));
                 continue;
             }
@@ -206,9 +215,6 @@ namespace star
             lastCounter_ = now;
             const float deltaTime = std::clamp(elapsed, 1.0f / 1000.0f, 0.1f);
 
-            const float blend = 1.0f - std::exp(-deltaTime * 3.5f);
-            smoothedFrameMs_ += (elapsed * 1000.0f - smoothedFrameMs_) * blend;
-            smoothedFps_ = 1000.0f / std::max(smoothedFrameMs_, 0.001f);
             uiDelta_ = deltaTime;
 
             if (openingProgress_ < 1.0f && openingStarted_)
@@ -241,7 +247,7 @@ namespace star
             flightInput_.boost = held(VK_SHIFT);
         }
 
-        camera_.Update(deltaTime, universeTime_, settings_, flightInput_);
+        camera_.Update(deltaTime, settings_, flightInput_);
         universe_.Update(deltaTime, settings_.palette, camera_.position);
     }
 
@@ -249,15 +255,13 @@ namespace star
     {
         if (!systemsReady_ || graphics_.Width() == 0 || graphics_.Height() == 0) return;
 
-        renderer_.RenderFrame(graphics_, settings_, camera_, universe_, universeTime_, universeTime_);
+        renderer_.RenderFrame(graphics_, settings_, camera_, universe_, static_cast<float>(universeTime_));
 
         graphics_.CaptureFrame();
         UiFrame frame;
         frame.pixelWidth = graphics_.Width();
         frame.pixelHeight = graphics_.Height();
         frame.dpiScale = dpiScale_;
-        frame.fps = smoothedFps_;
-        frame.frameMs = smoothedFrameMs_;
         frame.fullscreen = fullscreen_;
         frame.maximized = IsZoomed(window_) != FALSE;
         frame.flightInput = flightInput_;
@@ -303,7 +307,7 @@ namespace star
     {
         std::wstring savedPath;
         std::wstring error;
-        if (renderer_.RenderStill(graphics_, settings_, camera_, universe_, universeTime_, universeTime_,
+        if (renderer_.RenderStill(graphics_, settings_, camera_, universe_, static_cast<float>(universeTime_),
             kStillWidth, kStillHeight, savedPath, error))
         {
             const size_t separator = savedPath.find_last_of(L"\\/");
@@ -319,6 +323,7 @@ namespace star
     void Application::ResetView()
     {
         camera_.Reset();
+        universeTime_ = 0.0f;
         renderer_.ResetClouds();
         universe_.Reset(settings_.palette, camera_.position);
         ui_.ShowToast(L"View reset", true);
