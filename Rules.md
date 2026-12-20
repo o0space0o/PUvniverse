@@ -25,7 +25,7 @@ Follow strict those rules one by one:
 ## Browser observatory
 
 * Match the Windows universe, Flight deck, universe controls, and telemetry in the browser. Keep the Windows build independent of the web assets and deployment.
-* Keep the particle lettering readable and the control hit targets steady. Use brief travel and orbital effects for control interactions only when Experimental orbits is enabled. Start that setting off.
+* Keep the particle lettering readable and the control hit targets steady. Use brief particle travel and orbital effects when a slider value changes. Respect reduced-motion settings.
 * Use the same hover and pressed states for Close, Maximize, and Minimize.
 * Use a transparent title bar and preserve readable title and action particles over bright and dark scenes.
 * Use opaque particle backing for both menus so scene highlights stay outside them. Leave the right menu unlabeled and use PUvniverse as the title bar’s only branding.

@@ -39,10 +39,30 @@
           <button type="button" role="switch" aria-checked="false" class="toggle" data-action="paused"><span data-particles>Pause motion</span><i aria-hidden="true"></i></button>
         </div>
         <div id="flight-sliders" class="sliders"></div>
-        <div class="hints">
-          <span data-particles>Drag in space to look around</span>
-          <span data-particles>W A S D fly · E / Q up / down · Shift boost</span>
-          <span data-particles>F auto flight · Tab hides interface</span>
+        <div class="flight-guide" role="group" aria-label="Flight shortcuts">
+          <div class="look-guide">
+            <span class="look-mouse" aria-hidden="true"></span>
+            <span data-particles>Drag in space to look</span>
+          </div>
+          <div class="flight-guide-grid">
+            <div class="flight-keys">
+              <span class="flight-keys-label" data-particles>Fly</span>
+              <div class="direction-keys" role="group" aria-label="W forward, A left, S backward, D right">
+                <kbd class="forward-key" data-flight="forward">W</kbd>
+                <kbd data-flight="left">A</kbd><kbd data-flight="back">S</kbd><kbd data-flight="right">D</kbd>
+              </div>
+              <span class="alternate-keys" data-particles>Or arrow keys</span>
+            </div>
+            <div class="flight-keys flight-key-actions">
+              <div><kbd data-flight="rise">E</kbd><span data-particles>Rise</span></div>
+              <div><kbd data-flight="descend">Q</kbd><span data-particles>Descend</span></div>
+              <div class="boost-guide"><kbd data-flight="boost">Shift</kbd><span data-particles>Boost</span></div>
+            </div>
+          </div>
+          <div class="flight-guide-footer">
+            <div><kbd>F</kbd><span data-particles>Auto flight</span></div>
+            <div><kbd>Tab</kbd><span data-particles>Hide interface</span></div>
+          </div>
         </div>
         <button type="button" class="panel-button reset" data-action="reset">
           <svg class="button-icon" viewBox="0 0 20 18" aria-hidden="true"><path d="M15.37 5.71a6.3 6.3 0 1 1-9.24-1.68m5.44.88 3.8.8 1.2-3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -51,13 +71,6 @@
       </section>
 
       <section id="generator" class="panel generator" aria-label="Universe settings">
-        <div class="panel-heading">
-          <svg class="panel-icon" viewBox="0 0 30 30" aria-hidden="true">
-            <path fill="#ffe8c2" d="M14.5 7.8c.56 6.56.84 6.84 2 7.4-1.16.56-1.44.84-2 7.4-.56-6.56-.84-6.84-2-7.4 1.16-.56 1.44-.84 2-7.4Z"/>
-            <circle cx="20.8" cy="9.7" r="1.4" fill="currentColor"/><circle cx="20.2" cy="19.8" r="1.1" fill="currentColor"/>
-          </svg>
-          <button type="button" role="switch" aria-checked="false" class="toggle" data-action="experimentalOrbits"><span data-particles>Experimental orbits</span><i aria-hidden="true"></i></button>
-        </div>
         <fieldset class="palette-group">
           <legend><span data-particles>Palette</span></legend>
           <div class="segment-row" id="palettes"></div>
@@ -66,7 +79,6 @@
           <legend><span data-particles>Particle quality</span></legend>
           <div class="segment-row" id="qualities"></div>
         </fieldset>
-        <p id="particle-caption" class="muted" data-particles></p>
         <div id="generator-sliders" class="sliders"></div>
         <button type="button" class="panel-button capture" data-action="still">
           <svg class="button-icon" viewBox="0 0 20 18" aria-hidden="true">

@@ -6,7 +6,7 @@ Drag to look around. Use **W**, **A**, **S**, **D** or the arrow keys to travel,
 
 The window controls operate within the page. Minimize hides the panels, maximize toggles browser full screen, and close suspends flight until you resume. On narrow displays the menus stack and scroll.
 
-Enable **Experimental orbits** in the right-hand menu to see particle animations when you change a slider, switch, or button. The option starts off on every launch.
+Slider adjustments send a brief pulse of orbiting particles along the track. The pulse follows the browser’s reduced-motion preference.
 
 The [Windows builds](../README.md) and this browser edition are free. The optional Microsoft Store donation purchase is pending. [Email support](mailto:o0webspace0o@gmail.com).
 

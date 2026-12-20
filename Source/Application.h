@@ -75,6 +75,7 @@ namespace star
         Camera camera_;
         Universe universe_;
         Settings settings_;
+        FlightInput flightInput_;
 
         float universeTime_ = 0.0f;
         float smoothedFps_ = 60.0f;

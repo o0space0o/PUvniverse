@@ -20,15 +20,10 @@ export class ControlOrbits {
     this.canvas.width = Math.round(width * ratio);
     this.canvas.height = Math.round(height * ratio);
     this.context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    this.clear();
     this.width = width;
     this.height = height;
     this.wasVisible = false;
-  }
-
-  start(from, to = from, isWarm = false) {
-    this.pulse = {
-      from: pointAt(from), to: pointAt(to), colors: isWarm ? warm : cool, started: performance.now(),
-    };
   }
 
   slider(input, start, finish, isWarm) {
@@ -49,9 +44,9 @@ export class ControlOrbits {
     this.pulse = undefined;
   }
 
-  draw(now, enabled, reduced) {
+  draw(now, enabled) {
     const pulse = this.pulse;
-    const active = enabled && !reduced && pulse && now - pulse.started < duration;
+    const active = enabled && pulse && now - pulse.started < duration;
     if (!active && !this.wasVisible) return;
     const context = this.context;
     context.globalAlpha = 1;
@@ -90,5 +85,4 @@ export class ControlOrbits {
       spark(spin, 2.45, 1);
     }
   }
-
 }

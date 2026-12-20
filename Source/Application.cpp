@@ -231,17 +231,17 @@ namespace star
             universeTime_ += deltaTime * settings_.motionSpeed;
         }
 
-        FlightInput input{};
+        flightInput_ = {};
         if (active && openingProgress_ >= 1.0f && GetForegroundWindow() == window_ && !ui_.Typing())
         {
             auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
-            input.forward = static_cast<float>(held('W') || held(VK_UP)) - static_cast<float>(held('S') || held(VK_DOWN));
-            input.strafe = static_cast<float>(held('D') || held(VK_RIGHT)) - static_cast<float>(held('A') || held(VK_LEFT));
-            input.lift = static_cast<float>(held('E') || held(VK_SPACE)) - static_cast<float>(held('Q') || held(VK_CONTROL));
-            input.boost = held(VK_SHIFT);
+            flightInput_.forward = static_cast<float>(held('W') || held(VK_UP)) - static_cast<float>(held('S') || held(VK_DOWN));
+            flightInput_.strafe = static_cast<float>(held('D') || held(VK_RIGHT)) - static_cast<float>(held('A') || held(VK_LEFT));
+            flightInput_.lift = static_cast<float>(held('E') || held(VK_SPACE)) - static_cast<float>(held('Q') || held(VK_CONTROL));
+            flightInput_.boost = held(VK_SHIFT);
         }
 
-        camera_.Update(deltaTime, universeTime_, settings_, input);
+        camera_.Update(deltaTime, universeTime_, settings_, flightInput_);
         universe_.Update(deltaTime, settings_.palette, camera_.position);
     }
 
@@ -260,6 +260,8 @@ namespace star
         frame.frameMs = smoothedFrameMs_;
         frame.fullscreen = fullscreen_;
         frame.maximized = IsZoomed(window_) != FALSE;
+        frame.flightInput = flightInput_;
+        frame.looking = lookDragging_;
         ui_.Draw(graphics_, settings_, frame, uiDelta_);
 
         if (openingProgress_ < 1.f) graphics_.DrawExpansion(openingProgress_);
@@ -458,7 +460,6 @@ namespace star
 
     void Application::OnKeyDown(WPARAM key)
     {
-        ui_.AnimateShortcut(key, settings_);
         switch (key)
         {
         case VK_TAB:

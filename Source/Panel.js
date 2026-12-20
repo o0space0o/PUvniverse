@@ -56,7 +56,14 @@ document.addEventListener("keydown", event => {
     bridge.postMessage("key " + key);
   }
 });
-panel.entry.addEventListener("focus", () => bridge.postMessage("typing"));
-panel.entry.addEventListener("blur", () => bridge.postMessage("idle"));
-window.addEventListener("blur", () => panel.entry.blur());
+const usesPanelKeys = element => element === panel.entry || (element instanceof Node && panel.liveControls.contains(element));
+panel.controls.addEventListener("focusin", event => {
+  if (usesPanelKeys(event.target) && !usesPanelKeys(event.relatedTarget)) bridge.postMessage("typing");
+});
+panel.controls.addEventListener("focusout", event => {
+  if (usesPanelKeys(event.target) && !usesPanelKeys(event.relatedTarget)) bridge.postMessage("idle");
+});
+window.addEventListener("blur", () => {
+  if (usesPanelKeys(document.activeElement)) document.activeElement.blur();
+});
 bridge.postMessage("ready");

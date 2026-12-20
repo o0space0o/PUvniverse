@@ -39,8 +39,8 @@ namespace star
 
     inline constexpr float kSpeedMin = 4.0f;
     inline constexpr float kSpeedMax = 160.0f;
-    inline constexpr float kFovMin = 38.0f;
-    inline constexpr float kFovMax = 104.0f;
+    inline constexpr float kFovMin = 40.0f;
+    inline constexpr float kFovMax = 120.0f;
     inline constexpr float kMotionMin = 0.0f;
     inline constexpr float kMotionMax = 2.5f;
     inline constexpr float kDensityMin = 0.45f;
@@ -67,8 +67,8 @@ namespace star
         Quality quality = Quality::ultra;
         Palette palette = Palette::nursery;
 
-        float flightSpeed = 26.0f;
-        float fieldOfView = 68.0f;
+        float flightSpeed = 10.0f;
+        float fieldOfView = 80.0f;
         float motionSpeed = 1.0f;
         float density = 1.0f;
         float starRichness = 1.0f;
@@ -78,7 +78,6 @@ namespace star
         bool autoFlight = false;
         bool paused = false;
         bool hideInterface = false;
-        bool experimentalOrbits = false;
     };
 
     inline float SpeedToNormalized(float speed)

@@ -2,7 +2,7 @@
 
 #include "Graphics.h"
 #include "Chillzone.h"
-#include "Settings.h"
+#include "Camera.h"
 
 #include <d2d1.h>
 #include <dwrite.h>
@@ -36,6 +36,8 @@ namespace star
         float frameMs = 16.7f;
         bool fullscreen = false;
         bool maximized = false;
+        FlightInput flightInput;
+        bool looking = false;
     };
 
     class Interface
@@ -56,7 +58,6 @@ namespace star
         bool OnMouseDown(float dipX, float dipY, Settings& settings);
         bool OnMouseUp(float dipX, float dipY, Settings& settings);
         bool OnMouseWheel(float dipX, float dipY, int wheelDelta, Settings& settings);
-        void AnimateShortcut(WPARAM key, const Settings& settings);
 
         bool IsOverChrome(float dipX, float dipY) const;
         bool IsTitleBarButtonAt(float dipX, float dipY) const;
@@ -96,7 +97,6 @@ namespace star
         static constexpr int kIdAutoFlight = 10;
         static constexpr int kIdPause = 11;
         static constexpr int kIdResetView = 12;
-        static constexpr int kIdExperimentalOrbits = 13;
         static constexpr int kIdPalette = 20;
         static constexpr int kIdQuality = 21;
         static constexpr int kIdSpeed = 30;
@@ -115,14 +115,14 @@ namespace star
         void ClearTargetCacheIfNeeded(ID2D1RenderTarget* target);
         void BeginFrame(const UiFrame& frame, const Settings& settings);
         void DrawTitleBar(ID2D1RenderTarget* rt, const Settings& settings, float deltaTime);
-        void DrawFlightPanel(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, float deltaTime);
+        void DrawFlightPanel(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, const UiFrame& frame, float deltaTime);
+        void DrawFlightGuide(ID2D1RenderTarget* rt, float x, float y, float width, const UiFrame& frame);
         void DrawUniversePanel(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, float deltaTime);
         void DrawTelemetry(ID2D1RenderTarget* rt, const Settings& settings, const UiFrame& frame);
         void DrawToast(ID2D1RenderTarget* rt, float deltaTime);
         void DrawTooltip(Graphics& graphics, ID2D1RenderTarget* rt);
         void DrawControlOrbit(ID2D1RenderTarget* rt, float deltaTime);
-        void StartControlOrbit(const Settings& settings, D2D1_POINT_2F from, D2D1_POINT_2F to, bool warm = false);
-        void StartControlOrbit(const Settings& settings, const Widget& widget);
+        void StartControlOrbit(D2D1_POINT_2F from, D2D1_POINT_2F to, bool warm);
 
         // Widgets
         void AddWidget(int id, WidgetType type, const D2D1_RECT_F& rect);
@@ -157,7 +157,6 @@ namespace star
         // Vector artwork
         void DrawBrandMark(ID2D1RenderTarget* rt, float x, float y, float size);
         void DrawSparkle(ID2D1RenderTarget* rt, float cx, float cy, float outer, float inner, const D2D1_COLOR_F& color, float rotation = 0.0f);
-        void DrawUniverseIcon(ID2D1RenderTarget* rt, float x, float y, float size);
         void DrawWindowIcon(ID2D1RenderTarget* rt, int id, const D2D1_RECT_F& rect, const D2D1_COLOR_F& color);
         void DrawActionIcon(ID2D1RenderTarget* rt, int icon, float cx, float cy, const D2D1_COLOR_F& color);
         void DrawEyeIcon(ID2D1RenderTarget* rt, float cx, float cy, bool open, const D2D1_COLOR_F& color);
@@ -178,7 +177,7 @@ namespace star
         Microsoft::WRL::ComPtr<IDWriteTextFormat> labelFormat_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> valueFormat_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> smallFormat_;
-        Microsoft::WRL::ComPtr<IDWriteTextFormat> hintFormat_;
+        Microsoft::WRL::ComPtr<IDWriteTextFormat> keyFormat_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> segmentFormat_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> buttonFormat_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> ghostFormat_;

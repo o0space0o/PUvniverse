@@ -13,13 +13,12 @@ const chrome = byId("interface");
 const toast = byId("toast");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const openingDuration = 14000;
-const settings = { quality: 1, palette: 0, speed: 26, fov: 68, motion: 1,
-  density: 1, stars: 1, exposure: 0, bloom: 0.55, autoFlight: false, paused: motion.matches, hidden: false,
-  experimentalOrbits: false };
+const settings = { quality: 1, palette: 0, speed: 10, fov: 80, motion: 1,
+  density: 1, stars: 1, exposure: 0, bloom: 0.55, autoFlight: false, paused: motion.matches, hidden: false };
 const sliderGroups = [
   ["flight-sliders", [
     ["speed", "Flight speed", 4, 160, (value) => `${value.toFixed(0)} u/s`],
-    ["fov", "Field of view", 38, 104, (value) => `${value.toFixed(0)}°`],
+    ["fov", "Field of view", 40, 120, (value) => `${value.toFixed(0)}°`],
     ["motion", "Motion speed", 0, 2.5, (value) => `${value.toFixed(2)}×`, true],
   ]],
   ["generator-sliders", [
@@ -50,7 +49,6 @@ for (const [id, key, labels] of segments) {
     button.append(dotLabel(label));
     button.addEventListener("click", () => {
       if (settings[key] === index) return;
-      if (settings.experimentalOrbits && !motion.matches) controlOrbits.start(row.children[settings[key]], button);
       settings[key] = index;
       for (const [slot, sibling] of Array.from(row.children).entries()) sibling.setAttribute("aria-pressed", String(slot === index));
       updateTelemetry();
@@ -81,7 +79,7 @@ for (const [id, controls] of sliderGroups) {
     input.setAttribute("aria-valuetext", format(settings[key]));
     input.addEventListener("input", () => {
       const ratio = Number(input.value) / 1000;
-      if (settings.experimentalOrbits && !motion.matches && Math.abs(previous - ratio) >= 0.0001) {
+      if (!motion.matches && Math.abs(previous - ratio) >= 0.0001) {
         controlOrbits.slider(input, previous, ratio, warm);
       }
       previous = ratio;
@@ -134,7 +132,6 @@ function updateTelemetry() {
   const gas = 27 * profile.side ** 3;
   const stars = profile.stars.reduce((sum, count) => sum + count, 0) * settings.stars / 1.65;
   const count = `${Math.round((gas + stars) / 1000)}K particles`;
-  setLabel(byId("particle-caption"), `${count} · ${profile.scale.toFixed(2)}× volume grid`);
   setLabel(byId("particle-total"), count);
   setLabel(byId("grid"), `${profile.name} · ${profile.scale.toFixed(2)}× grid`);
 }
@@ -162,6 +159,7 @@ function show(message) {
 }
 
 function setHidden(hidden) {
+  if (hidden) controlOrbits.clear();
   if (hidden) particleInterface.select("universe", true);
   settings.hidden = hidden;
   syncVisibility();
@@ -172,7 +170,6 @@ function setHidden(hidden) {
 function setSwitch(key, enabled) {
   settings[key] = enabled;
   document.querySelector(`[data-action="${key}"]`).setAttribute("aria-checked", String(enabled));
-  if (key === "experimentalOrbits" && !enabled) controlOrbits.clear();
   invalidate();
 }
 
@@ -226,6 +223,7 @@ function reset() {
 }
 
 function selectMenu(name) {
+  controlOrbits.clear();
   if (settings.hidden) setHidden(false);
   particleInterface.select(name, motion.matches);
   invalidate();
@@ -238,15 +236,8 @@ const actions = {
   fullscreen, close: () => setClosed(true), resume: () => setClosed(false),
   autoFlight: () => setSwitch("autoFlight", !settings.autoFlight),
   paused: () => setSwitch("paused", !settings.paused), reset,
-  experimentalOrbits: () => setSwitch("experimentalOrbits", !settings.experimentalOrbits),
 };
-function runAction(action, button = document.querySelector(`[data-action="${action}"]`)) {
-  if (settings.experimentalOrbits && !motion.matches && action !== "experimentalOrbits" && button?.offsetWidth) {
-    controlOrbits.start(button);
-  }
-  actions[action]();
-}
-for (const button of document.querySelectorAll("[data-action]")) button.addEventListener("click", () => runAction(button.dataset.action, button));
+for (const button of document.querySelectorAll("[data-action]")) button.addEventListener("click", actions[button.dataset.action]);
 
 function finishOpening() {
   if (!opening) return;
@@ -276,12 +267,15 @@ function draw(now) {
   last = now;
   if (!motion.matches) inkTime += dt;
   const move = (...bindings) => Number(bindings.some((key) => keys.has(key)));
+  const forward = move("w", "arrowup") - move("s", "arrowdown");
+  const strafe = move("d", "arrowright") - move("a", "arrowleft");
+  const lift = move("e", " ") - move("q", "control");
+  const boost = keys.has("shift");
   if (!closed && !renderingStill) {
     if (!settings.paused) time += dt * settings.motion;
     const wasMoving = camera.velocity.some((speed) => Math.abs(speed) > 0.0001);
     const hadShutterMotion = camera.shutterRotation.some((angle) => angle !== 0);
-    camera.update(dt, time, settings, move("w", "arrowup") - move("s", "arrowdown"),
-      move("d", "arrowright") - move("a", "arrowleft"), move("e", " ") - move("q", "control"), keys.has("shift"));
+    camera.update(dt, time, settings, forward, strafe, lift, boost);
     const blending = universe.update(camera.position, settings.palette, dt);
     if (dirty || blending || hadShutterMotion || (!settings.paused && (settings.motion > 0 || settings.autoFlight || keys.size || wasMoving))) {
       renderer.draw(camera, universe, time, settings);
@@ -296,10 +290,18 @@ function draw(now) {
   }
   if (!renderingStill && renderer.targets) {
     if (now >= inkingAt || dirty || particleInterface.transition) {
-      controlOrbits.draw(now, settings.experimentalOrbits && !closed, motion.matches);
+      controlOrbits.draw(now, !settings.hidden && !closed && !motion.matches);
       const { width, height } = canvas;
       const orbits = controlOrbits.wasVisible ? controlOrbits.canvas : null;
-      const mask = particleInterface.draw(width, height, inkTime, dt, motion.matches, orbits);
+      const moving = !opening && !settings.paused;
+      const flight = {
+        looking: Boolean(drag),
+        forward: moving && forward > 0, back: moving && forward < 0,
+        left: moving && strafe < 0, right: moving && strafe > 0,
+        rise: moving && lift > 0, descend: moving && lift < 0,
+        boost: moving && boost,
+      };
+      const mask = particleInterface.draw(width, height, inkTime, dt, motion.matches, orbits, flight);
       renderer.uploadInterface(mask);
       inkingAt = now + 32;
     }
@@ -365,13 +367,13 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     keys.add(key);
   } else if (!event.repeat) {
-    if (key === "f") runAction("autoFlight");
-    else if (key === "p") runAction("paused");
-    else if (key === "r") runAction("reset");
+    if (key === "f") actions.autoFlight();
+    else if (key === "p") actions.paused();
+    else if (key === "r") actions.reset();
     else if (key === "f11" || key === "f12") {
       event.preventDefault();
-      if (key === "f11") runAction("fullscreen");
-      else runAction("still", document.querySelector(".capture"));
+      if (key === "f11") actions.fullscreen();
+      else actions.still();
     }
   }
 });

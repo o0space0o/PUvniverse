@@ -52,8 +52,9 @@ function text(ctx, node, color) {
   ctx.textBaseline = "middle";
   const left = bounds.x + parseFloat(style.paddingLeft);
   const right = bounds.right - parseFloat(style.paddingRight);
-  ctx.textAlign = style.textAlign === "right" ? "right" : "left";
-  ctx.fillText(node.textContent, ctx.textAlign === "right" ? right : left, bounds.y + bounds.height * .5, right - left + 2);
+  ctx.textAlign = style.textAlign === "center" || style.textAlign === "right" ? style.textAlign : "left";
+  const x = ctx.textAlign === "center" ? (left + right) * .5 : ctx.textAlign === "right" ? right : left;
+  ctx.fillText(node.textContent, x, bounds.y + bounds.height * .5, right - left + 2);
 }
 
 export function drawMark(ctx, { x, y, width }, time, accent = "#9cdcff") {
@@ -172,15 +173,32 @@ function panelBackground(ctx, panel) {
   rounded(ctx, x, y, width, height, 16, fill);
   rounded(ctx, x + .5, y + .5, width - 1, height - 1, 16, null, border);
   if (panel.id === "flight") return;
-  const heading = box(panel.querySelector(".panel-heading"));
-  const section = box(panel.querySelector("#particle-caption"));
-  separator(ctx, x + 18, heading.bottom + 10, width - 36);
-  separator(ctx, x + 18, section.bottom, width - 36);
-  const icon = panel.querySelector(".panel-icon");
-  const mark = box(icon);
-  const tint = gradient(ctx, mark.x, mark.y, mark.right, mark.bottom, [[0, "#9c7bff52"], [1, "#ff7a9c1a"]]);
-  rounded(ctx, mark.x, mark.y, mark.width, mark.height, 8, tint, "#d8a7ff4d");
-  vectorIcon(ctx, icon, "#d8b5fff2");
+  const quality = box(panel.querySelector(".quality-group"));
+  separator(ctx, x + 18, quality.bottom + 13, width - 36);
+}
+
+function flightGuide(ctx, guide, flight) {
+  const { x, y, width } = box(guide);
+  separator(ctx, x, y - 8, width);
+  const look = box(guide.querySelector(".look-mouse"));
+  const lookInk = flight.looking ? cyan : soft;
+  rounded(ctx, look.x + 2, look.y + 3, 13, 18, 5.5, null, lookInk);
+  line(ctx, lookInk, 1.2, [look.x + 8.5, look.y + 6], [look.x + 8.5, look.y + 10]);
+  for (const card of guide.querySelectorAll(".flight-keys")) {
+    const rect = box(card);
+    rounded(ctx, rect.x + .5, rect.y + .5, rect.width - 1, rect.height - 1, 9, "#0b1325", "#a8e6ff24");
+  }
+  for (const key of guide.querySelectorAll("kbd")) {
+    const rect = box(key);
+    const active = flight[key.dataset.flight];
+    const accent = key.dataset.flight === "boost" ? "#ffd18a" : cyan;
+    rounded(ctx, rect.x + .5, rect.y + .5, rect.width - 1, rect.height - 1, 5,
+      active ? accent + "42" : "#1c2840", accent + (active ? "e6" : "40"));
+    text(ctx, key, active ? ink : accent);
+  }
+  for (const label of guide.querySelectorAll("[data-particles]")) {
+    text(ctx, label, label.parentElement.classList.contains("look-guide") ? lookInk : undefined);
+  }
 }
 
 function slider(ctx, control) {
@@ -309,7 +327,7 @@ export class ParticleInterface {
     return position;
   }
 
-  draw(width, height, time, dt, reduced, orbits) {
+  draw(width, height, time, dt, reduced, orbits, flight) {
     this.chillzone.videoPreview = null;
     this.updateTransition(reduced);
     if (this.canvas.width !== width) this.canvas.width = width;
@@ -339,7 +357,7 @@ export class ParticleInterface {
       ctx.beginPath();
       ctx.rect(clip.x, clip.y, clip.width, clip.height);
       ctx.clip();
-      for (const panel of this.chrome.querySelectorAll(".panel:not([hidden])")) this.panel(panel, reduced ? Infinity : dt);
+      for (const panel of this.chrome.querySelectorAll(".panel:not([hidden])")) this.panel(panel, reduced ? Infinity : dt, flight);
       if (visible(this.zone)) {
         const rect = box(this.zone);
         ctx.save();
@@ -362,7 +380,7 @@ export class ParticleInterface {
     return this.canvas;
   }
 
-  panel(panel, dt) {
+  panel(panel, dt, flight) {
     const ctx = this.context;
     panelBackground(ctx, panel);
     for (const control of panel.querySelectorAll(".toggle")) {
@@ -401,7 +419,11 @@ export class ParticleInterface {
     }
     for (const control of panel.querySelectorAll(".slider")) slider(ctx, control);
     for (const button of panel.querySelectorAll(".panel-button")) panelButton(ctx, button);
-    for (const node of panel.querySelectorAll("[data-particles]")) text(ctx, node);
+    const guide = panel.querySelector(".flight-guide");
+    if (guide) flightGuide(ctx, guide, flight);
+    for (const node of panel.querySelectorAll("[data-particles]")) {
+      if (!guide?.contains(node)) text(ctx, node);
+    }
   }
 
   telemetry(element) {

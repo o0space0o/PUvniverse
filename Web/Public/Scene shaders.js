@@ -803,6 +803,7 @@ struct Fields
     float filament;
     float dust;
     float dustFraction;
+    float coldDust;
 };
 
 Fields EvaluateFields(vec3 worldInCells)
@@ -847,6 +848,9 @@ Fields EvaluateFields(vec3 worldInCells)
     f.filament = filament;
     f.dust = dust;
     f.dustFraction = saturate(0.10 + 0.62 * dust + 0.16 * filament);
+    // Cold pockets form coherent clouds in the warped field between cavities.
+    f.coldDust = smoothstep(0.56, 0.70, base + 0.26 * (detail - 0.5) + 0.08 * (ridge - 0.75))
+                 * (1.0 - 0.85 * cavity);
     return f;
 }
 
@@ -866,7 +870,7 @@ struct CloudSite
 {
     vec4 geometry;  // xyz = rest position relative to the starting eye, w = radius
     vec4 weights;   // emission in the four palette colors
-    vec4 light;     // white emission, dust optical depth, orientation, mask index
+    vec4 light;     // white emission, dust optical depth, orientation, mask index + half cold dust
 };
 vec3 Turn(CloudFrame frame, vec3 v)
 {
@@ -949,7 +953,7 @@ void main()
     radius *= 1.0 + 0.85 * saturate((rnd.z - 0.925) / 0.075);
     radius = min(radius * (0.82 + 0.36 * f.cloud), 0.18 * distance);
     float column = Stratum(distance) == 6u ? 0.44 : 1.0;
-    float weight = f.density * tuning.x * (32.0 / radius) * column;
+    float weight = max(f.density, 0.48 * f.coldDust) * tuning.x * (32.0 / radius) * column;
     if (weight < 0.00005)
     {
         WriteSite(result);
@@ -960,12 +964,13 @@ void main()
     float dust = smoothstep(threshold - 0.16, threshold + 0.16, f.dustFraction);
     float opacity = (0.075 + 0.44 * f.dust + 0.060 * f.filament) * (0.75 + 0.55 * jitter.z);
     float emission = 0.045 + 0.090 * f.density + 0.380 * f.rim + 0.160 * f.filament + 0.040 * f.cavity;
-    float radiance = emission * (1.0 - dust) * weight * (0.86 + 0.28 * Hash31(rnd * 73.9));
+    float radiance = emission * (1.0 - dust) * (1.0 - 0.94 * f.coldDust) * weight * (0.86 + 0.28 * Hash31(rnd * 73.9));
     float heat = saturate(f.rim * 0.62 + f.filament * 0.62 + f.cavity * 0.32);
     result.geometry = vec4(rest, radius);
     result.weights = PaletteWeights(f) * radiance;
     result.light = vec4(0.30 * heat * heat * (0.65 + 0.35 * f.detail) * radiance,
-                          opacity * dust * weight, rnd.x * kTwoPi, id & 3u);
+                          (opacity * dust + 1.65 * f.coldDust) * weight,
+                          rnd.x * kTwoPi, float(id & 3u) + 0.5 * f.coldDust);
     WriteSite(result);
 }
 `;
@@ -990,7 +995,7 @@ struct CloudSite
 {
     vec4 geometry;  // xyz = rest position relative to the starting eye, w = radius
     vec4 weights;   // emission in the four palette colors
-    vec4 light;     // white emission, dust optical depth, orientation, mask index
+    vec4 light;     // white emission, dust optical depth, orientation, mask index + half cold dust
 };
 vec3 Turn(CloudFrame frame, vec3 v)
 {
@@ -1077,12 +1082,12 @@ GasVaryings GasVS(uint vertexId)
     vec3 emission = palette[0].rgb * site.weights.x + palette[1].rgb * site.weights.y
                           + palette[2].rgb * site.weights.z + palette[3].rgb * site.weights.w
                           + vec3(0.78, 0.86, 1.0) * site.light.x;
-    // Condensing clumps carry a soft seed glow and gather dust so their meeting
-    // stays legible even against dark lanes.
+    // Cold dust gains opacity as it condenses, with little seed glow.
     vec3 glowTint = palette[0].rgb * 0.48 + palette[1].rgb * 0.24
                   + palette[2].rgb * 0.19 + palette[3].rgb * 0.09;
     float seedGlow = 0.050 * (merge.condense + 0.8 * merge.compress) * tuning.x * (32.0 / radius);
-    emission = emission * (1.0 + 1.00 * merge.condense + 0.75 * merge.compress) + glowTint * seedGlow;
+    float glow = seedGlow * (1.0 - 1.88 * fract(site.light.w));
+    emission = emission * (1.0 + 1.00 * merge.condense + 0.75 * merge.compress) + glowTint * glow;
     float dustDepth = site.light.y * (1.0 + 2.00 * merge.condense + 1.00 * merge.compress);
     o.color = vec4(emission, dustDepth) * quality.x;
     o.spriteChannel = uint(site.light.w);

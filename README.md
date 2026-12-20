@@ -45,17 +45,17 @@ The 14-second opening starts with a tiny point of light. The stars, menu panels,
 | Esc | Release a look drag, exit full screen or restore the panels, in that order |
 | F12 | Render a 3840 × 2160 PNG to `Pictures\PUvniverse` without the interface |
 
-Drag a slider or turn the wheel over its track. Flight speed sets travel in world units per second. Motion speed controls the simulation clock. Setting it to zero lets you fly through a frozen scene. The Adaptive palette blends toward the local sector's colors. Exposure is in stops: +1 doubles the light before tone mapping.
+Drag a slider or turn the wheel over its track. Flight speed starts at 10 u/s. The vertical field of view starts at 80° and ranges from 40° to 120°. The flight panel shows the camera and movement shortcuts and highlights movement keys as you use them. Motion speed controls the simulation clock. Setting it to zero lets you fly through a frozen scene. The Adaptive palette blends toward the local sector's colors. Exposure is in stops: +1 doubles the light before tone mapping.
 
 ## Particle interface
 
 Tiny, sharp particles form the title, controls, panel surfaces, labels, slider tracks and values, telemetry, and status messages. Opaque backings keep menu and telemetry lettering steady over bright stars. The transparent title bar uses localized contrast around lettering and symbols.
 
-**Experimental orbits** is off by default. Turn it on at the top of the right-hand menu to see clusters of particles travel with changes to slider values and selected segments. Switches and action buttons show brief localized orbits when used. Both versions respect the system’s reduced-motion preference.
+When you adjust a slider, a brief cluster of orbiting particles follows the thumb. Both versions respect the system’s reduced-motion preference.
 
 ### Chillzone
 
-Select the speech bubble beside the universe settings button to join the public room. Each participant has a temporary particle symbol. Everyone in the room can read your messages and watch your public stream. Select a camera or screen under **Live now** to watch one feed at a time.
+Select the speech bubble beside the universe settings button to join the public room. Each participant has a temporary particle symbol. Everyone in the room can read your messages and watch your public stream. Open **Live** to browse the scrollable list of cameras and screen shares. Use the page arrows to browse, or **Shuffle** to mix the order. The feed you’re watching stays pinned while you browse.
 
 **Join voice** shares your microphone. **Go live** shares your camera, and **Share screen** opens the screen picker. Confirm each source separately. Switch to universe settings or hide the interface to leave the room and stop sharing.
 
@@ -69,7 +69,7 @@ Voice, camera and screen sharing connect directly over WebRTC. Peers in a call o
 | Ultra | 16³ | 228,000 | 75% |
 | Astronomical | 20³ | 504,000 | 100% |
 
-Stars render at full resolution. Still export keeps the selected particle budget and renders both layers at full 4K. The panel estimate is `27 × sites per cell + star candidates × richness / 1.65`. The number on screen varies with the direction, distance, density and visibility tests.
+Stars render at full resolution. Still export keeps the selected particle budget and renders both layers at full 4K. The telemetry estimate is `27 × sites per cell + star candidates × richness / 1.65`. The number on screen varies with the direction, distance, density and visibility tests.
 
 ## How the scene is generated
 
@@ -112,6 +112,8 @@ For cloud body `C`, detail `D`, cavity `B`, rim `R` and filament `F`, the densit
 `Shaders/Atlas.hlsl` generates four 512 × 512 cloud masks at startup. Each mask uses warped noise with integer lattice keys and a smooth radial cutoff. For `s = 16 / sites per axis`, the initial radius is `s × (20 + 36u^2.1)`. Cloud density and large veils scale the radius, up to 18% of the rest distance. With final radius `r`, the shader weights each squared mask by `ρ × density setting × 3.70s² × 32/r`. The outermost layer uses 44% of this weight. A smooth dust fraction splits the contribution into emitted RGB light and optical depth.
 
 ### Light through dust
+
+Dense pockets of cold dust absorb light from the stars and luminous gas behind them. Their particles move with the surrounding clouds, so the dark silhouettes shift as you fly past them.
 
 `Shaders/Post.hlsl` uses a three-wavelength approximation to the [Cardelli, Clayton & Mathis extinction law](https://dust-extinction.readthedocs.io/en/stable/api/dust_extinction.parameter_averages.CCM89.html), following [Astropy's interstellar reddening tutorial](https://learn.astropy.org/tutorials/color-excess.html). With `R_V = 3.1`, the relative extinction at 650, 550 and 440 nm is approximately `(0.82747, 0.99885, 1.32452)`. Blue light fades fastest.
 

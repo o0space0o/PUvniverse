@@ -16,7 +16,6 @@ namespace star
     {
         constexpr uint32_t kInk = 0xF2F6FF;
         constexpr uint32_t kInkSoft = 0xA4B3CE;
-        constexpr uint32_t kInkMuted = 0x71809F;
         constexpr uint32_t kCyan = 0x7FE4FF;
         constexpr uint32_t kViolet = 0x9C8BFF;
         constexpr uint32_t kPositive = 0x6FE3B4;
@@ -26,6 +25,7 @@ namespace star
         constexpr float kControlOrbitDuration = 0.80f;
         constexpr float kLeftWidth = 292.0f;
         constexpr float kRightWidth = 308.0f;
+        constexpr float kUniversePanelHeight = 500.0f;
         constexpr float kSliderRowStride = 58.0f;
 
         float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
@@ -108,7 +108,7 @@ namespace star
         ok = ok && createFormat(text, 12.5f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, labelFormat_);
         ok = ok && createFormat(mono, 11.0f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, valueFormat_);
         ok = ok && createFormat(text, 10.5f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, smallFormat_);
-        ok = ok && createFormat(text, 10.5f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, hintFormat_);
+        ok = ok && createFormat(mono, 11.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, keyFormat_);
         ok = ok && createFormat(text, 11.8f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, segmentFormat_);
         ok = ok && createFormat(text, 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, buttonFormat_);
         ok = ok && createFormat(text, 12.0f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, ghostFormat_);
@@ -140,7 +140,7 @@ namespace star
         labelFormat_.Reset();
         valueFormat_.Reset();
         smallFormat_.Reset();
-        hintFormat_.Reset();
+        keyFormat_.Reset();
         segmentFormat_.Reset();
         buttonFormat_.Reset();
         ghostFormat_.Reset();
@@ -276,6 +276,7 @@ namespace star
         {
             wantRoom_ = showingRoom_ = false;
             menuPhase_ = 0;
+            controlOrbit_.age = kControlOrbitDuration;
             chillzone_.Close();
         }
         if (titleBarVisible_)
@@ -284,7 +285,7 @@ namespace star
         }
         if (!settings.hideInterface)
         {
-            DrawFlightPanel(graphics, rt, settings, deltaTime);
+            DrawFlightPanel(graphics, rt, settings, frame, deltaTime);
             const float step = particleMotion_ ? deltaTime / 0.44f : 1.0f;
             const bool departing = wantRoom_ != showingRoom_;
             if (departing)
@@ -319,7 +320,10 @@ namespace star
             if (menuPhase_ > 0 && !waiting)
             {
                 const auto* icon = FindWidget(showingRoom_ ? kIdChillzone : kIdUniverse);
-                menu.bounds = showingRoom_ ? room : D2D1::RectF(viewWidth_ - 337, 51, viewWidth_ - 3, 665);
+                const float panelTop = kTitleBarHeight + kChromeInset;
+                const float panelRight = viewWidth_ - kChromeInset;
+                menu.bounds = showingRoom_ ? room :
+                    D2D1::RectF(panelRight - kRightWidth, panelTop, panelRight, panelTop + kUniversePanelHeight);
                 menu.icon = D2D1::Point2F((icon->rect.left + icon->rect.right) * .5f, 32);
                 menu.progress = menuPhase_;
                 menu.chillzone = showingRoom_;
@@ -328,7 +332,7 @@ namespace star
         }
         DrawToast(rt, deltaTime);
         DrawTooltip(graphics, rt);
-        if (settings.experimentalOrbits) DrawControlOrbit(rt, deltaTime);
+        DrawControlOrbit(rt, deltaTime);
 
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
         const HRESULT hr = rt->EndDraw();
@@ -343,9 +347,9 @@ namespace star
         }
     }
 
-    void Interface::StartControlOrbit(const Settings& settings, D2D1_POINT_2F from, D2D1_POINT_2F to, bool warm)
+    void Interface::StartControlOrbit(D2D1_POINT_2F from, D2D1_POINT_2F to, bool warm)
     {
-        if (!settings.experimentalOrbits || !particleMotion_) return;
+        if (!particleMotion_) return;
         const auto& prior = controlOrbit_;
         const bool continuing = prior.age < kControlOrbitDuration &&
             std::abs(prior.to.x - from.x) < 0.25f && std::abs(prior.to.y - from.y) < 0.25f;
@@ -355,13 +359,6 @@ namespace star
             from.x = Lerp(prior.from.x, prior.to.x, 1.0f - remainder * remainder * remainder);
         }
         controlOrbit_ = { from, to, continuing ? 0.042f : 0.0f, warm };
-    }
-
-    void Interface::StartControlOrbit(const Settings& settings, const Widget& widget)
-    {
-        const auto center = D2D1::Point2F((widget.rect.left + widget.rect.right) * 0.5f,
-            (widget.rect.top + widget.rect.bottom) * 0.5f);
-        StartControlOrbit(settings, center, center);
     }
 
     void Interface::DrawControlOrbit(ID2D1RenderTarget* rt, float deltaTime)
@@ -398,21 +395,6 @@ namespace star
                 spark(spin - direction * 0.14f * trail, 0.81f - 0.065f * trail, 0.57f - 0.08f * trail);
             spark(spin, 1.27f, 1.0f);
         }
-    }
-
-    void Interface::AnimateShortcut(WPARAM key, const Settings& settings)
-    {
-        if (!settings.experimentalOrbits || settings.hideInterface) return;
-        int id = 0;
-        switch (key)
-        {
-        case 'F': id = kIdAutoFlight; break;
-        case 'P': id = kIdPause; break;
-        case 'R': id = kIdResetView; break;
-        case VK_F12: id = kIdRenderStill; break;
-        default: return;
-        }
-        if (const Widget* widget = FindWidget(id)) StartControlOrbit(settings, *widget);
     }
 
     uint32_t Interface::ConsumeActions()
@@ -595,36 +577,6 @@ namespace star
             }
         }
         drawParticle(0.0f, 0.0f, 4.4f, 1.0f);
-    }
-
-    void Interface::DrawUniverseIcon(ID2D1RenderTarget* rt, float x, float y, float size)
-    {
-        const D2D1_RECT_F rect = D2D1::RectF(x, y, x + size, y + size);
-        D2D1_GRADIENT_STOP stops[2] = {
-            { 0.0f, Rgba(0x9C7BFF, 0.32f) },
-            { 1.0f, Rgba(0xFF7A9C, 0.10f) },
-        };
-        ComPtr<ID2D1GradientStopCollection> collection;
-        if (SUCCEEDED(rt->CreateGradientStopCollection(stops, 2, &collection)))
-        {
-            const D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES props = D2D1::LinearGradientBrushProperties(D2D1::Point2F(x, y), D2D1::Point2F(x + size, y + size));
-            ComPtr<ID2D1LinearGradientBrush> fill;
-            if (SUCCEEDED(rt->CreateLinearGradientBrush(&props, nullptr, collection.Get(), &fill)))
-            {
-                rt->FillRoundedRectangle(D2D1::RoundedRect(rect, 8.0f, 8.0f), fill.Get());
-            }
-        }
-        StrokeRounded(rt, Inset(rect, 0.5f, 0.5f), 8.0f, Rgba(0xD8A7FF, 0.30f), 1.0f);
-
-        const float cx = x + size * 0.5f;
-        const float cy = y + size * 0.5f;
-        DrawSparkle(rt, cx - 0.5f, cy + 0.2f, 7.4f, 2.0f, Rgba(0xFFE8C2, 0.96f), 0.0f);
-        ID2D1SolidColorBrush* dot = ColorBrush(rt, 0xD8B5FF, 0.95f);
-        if (dot)
-        {
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 5.8f, cy - 5.3f), 1.4f, 1.4f), dot);
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 5.2f, cy + 4.8f), 1.1f, 1.1f), dot);
-        }
     }
 
     void Interface::DrawWindowIcon(ID2D1RenderTarget* rt, int id, const D2D1_RECT_F& rect, const D2D1_COLOR_F& color)
@@ -1212,11 +1164,11 @@ namespace star
     // -----------------------------------------------------------------------
     // Panels
     // -----------------------------------------------------------------------
-    void Interface::DrawFlightPanel(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, float deltaTime)
+    void Interface::DrawFlightPanel(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, const UiFrame& frame, float deltaTime)
     {
         const float left = kChromeInset;
         const float top = kTitleBarHeight + kChromeInset;
-        const float panelHeight = 422.0f;
+        const float panelHeight = 542.0f;
         const D2D1_RECT_F panel = D2D1::RectF(left, top, left + kLeftWidth, top + panelHeight);
         chromeRects_.push_back(panel);
 
@@ -1239,52 +1191,102 @@ namespace star
         DrawSlider(graphics, rt, settings, kIdMotion, innerX, sliderTop + 2.0f * kSliderRowStride, innerWidth, L"Motion speed",
             FormatNumber(L"%.2f×", settings.motionSpeed), GetSliderNormalized(kIdMotion, settings), true);
 
-        // Guidance.
-        const float hintX = innerX + 1.0f;
-        DrawText(rt, L"Drag in space to look around", hintFormat_.Get(), D2D1::RectF(hintX, top + 303.5f, innerX + innerWidth, top + 319.5f), kInkMuted, 0.96f);
-        DrawText(rt, L"W A S D fly · E / Q up / down · Shift boost", hintFormat_.Get(), D2D1::RectF(hintX, top + 319.5f, innerX + innerWidth + 6.0f, top + 335.5f), kInkMuted, 0.96f);
-        DrawText(rt, L"F auto flight · Tab hides interface", hintFormat_.Get(), D2D1::RectF(hintX, top + 335.5f, innerX + innerWidth + 6.0f, top + 351.5f), kInkMuted, 0.96f);
+        DrawFlightGuide(rt, innerX, top + 305.0f, innerWidth, frame);
 
-        const D2D1_RECT_F resetRect = D2D1::RectF(innerX, top + 368.0f, innerX + innerWidth, top + 402.0f);
+        const D2D1_RECT_F resetRect = D2D1::RectF(innerX, top + 488.0f, innerX + innerWidth, top + 522.0f);
         DrawButton(graphics, rt, kIdResetView, resetRect, L"Reset view", false, 2);
+    }
+
+    void Interface::DrawFlightGuide(ID2D1RenderTarget* rt, float x, float y, float width, const UiFrame& frame)
+    {
+        constexpr uint32_t amber = 0xFFD18A;
+        const FlightInput& input = frame.flightInput;
+        const auto key = [&](float left, float top, float keyWidth, const wchar_t* name, bool active = false, uint32_t accent = kCyan)
+        {
+            const auto rect = D2D1::RectF(left, top, left + keyWidth, top + 21.0f);
+            FillRounded(rt, rect, 5.0f, Rgba(active ? accent : 0x1C2840, active ? 0.26f : 1.0f));
+            StrokeRounded(rt, Inset(rect, 0.5f, 0.5f), 5.0f, Rgba(accent, active ? 0.90f : 0.25f), 1.0f);
+            DrawText(rt, name, keyFormat_.Get(), rect, active ? kInk : accent);
+        };
+
+        DrawSeparator(rt, x, x + width, y - 8.0f);
+        const uint32_t lookInk = frame.looking ? kCyan : kInkSoft;
+        const auto mouse = D2D1::RectF(x + 2.0f, y + 3.0f, x + 15.0f, y + 21.0f);
+        StrokeRounded(rt, mouse, 5.5f, Rgba(lookInk), 1.2f);
+        if (auto* brush = ColorBrush(rt, lookInk, 1.0f))
+            rt->DrawLine(D2D1::Point2F(x + 8.5f, y + 6.0f), D2D1::Point2F(x + 8.5f, y + 10.0f), brush, 1.2f);
+        DrawText(rt, L"Drag in space to look", labelFormat_.Get(), D2D1::RectF(x + 25.0f, y, x + width, y + 24.0f), lookInk);
+
+        const float gap = 10.0f;
+        const float cardWidth = (width - gap) * 0.5f;
+        const float right = x + cardWidth + gap;
+        const float top = y + 30.0f;
+        for (float left : { x, right })
+        {
+            const auto card = D2D1::RectF(left, top, left + cardWidth, top + 103.0f);
+            FillRounded(rt, card, 9.0f, Rgba(0x0B1325));
+            StrokeRounded(rt, Inset(card, 0.5f, 0.5f), 9.0f, Rgba(0xA8E6FF, 0.14f), 1.0f);
+        }
+
+        DrawText(rt, L"Fly", segmentFormat_.Get(), D2D1::RectF(x, top + 7.0f, x + cardWidth, top + 26.0f), kInk);
+        const float center = x + cardWidth * 0.5f;
+        key(center - 12.0f, top + 30.0f, 24.0f, L"W", input.forward > 0.0f);
+        key(center - 40.0f, top + 55.0f, 24.0f, L"A", input.strafe < 0.0f);
+        key(center - 12.0f, top + 55.0f, 24.0f, L"S", input.forward < 0.0f);
+        key(center + 16.0f, top + 55.0f, 24.0f, L"D", input.strafe > 0.0f);
+        DrawText(rt, L"Or arrow keys", tooltipFormat_.Get(), D2D1::RectF(x, top + 80.0f, x + cardWidth, top + 98.0f), kInkSoft);
+
+        struct Shortcut { const wchar_t* keyName; const wchar_t* action; bool active; bool boost; };
+        const Shortcut shortcuts[] = {
+            { L"E", L"Rise", input.lift > 0.0f, false },
+            { L"Q", L"Descend", input.lift < 0.0f, false },
+            { L"Shift", L"Boost", input.boost, true },
+        };
+        float row = top + 9.0f;
+        for (const auto& shortcut : shortcuts)
+        {
+            const float keyWidth = shortcut.boost ? 44.0f : 24.0f;
+            const uint32_t color = shortcut.boost ? amber : kCyan;
+            key(right + 8.0f + (44.0f - keyWidth) * 0.5f, row, keyWidth, shortcut.keyName, shortcut.active, color);
+            DrawText(rt, shortcut.action, labelFormat_.Get(), D2D1::RectF(right + 58.0f, row, right + cardWidth - 5.0f, row + 21.0f),
+                shortcut.boost ? amber : kInkSoft);
+            row += 32.0f;
+        }
+
+        const float footer = y + 144.0f;
+        key(x, footer, 24.0f, L"F");
+        key(x + width * 0.5f, footer, 38.0f, L"Tab");
+        DrawText(rt, L"Auto flight", smallFormat_.Get(), D2D1::RectF(x + 31.0f, footer, x + width * 0.5f, footer + 21.0f), kInkSoft);
+        DrawText(rt, L"Hide interface", smallFormat_.Get(), D2D1::RectF(x + width * 0.5f + 45.0f, footer, x + width, footer + 21.0f), kInkSoft);
     }
 
     void Interface::DrawUniversePanel(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, float deltaTime)
     {
-        const float panelHeight = 588.0f;
         const float top = kTitleBarHeight + kChromeInset;
         const float right = viewWidth_ - kChromeInset;
-        const D2D1_RECT_F panel = D2D1::RectF(right - kRightWidth, top, right, top + panelHeight);
+        const D2D1_RECT_F panel = D2D1::RectF(right - kRightWidth, top, right, top + kUniversePanelHeight);
         chromeRects_.push_back(panel);
 
         FillGlassPanel(rt, panel, kCorner);
         StrokeGlassBorder(rt, panel, kCorner);
-        DrawUniverseIcon(rt, panel.left + 18.0f, panel.top + 19.0f, 30.0f);
-        DrawSeparator(rt, panel.left + 18.0f, panel.right - 18.0f, panel.top + 60.0f);
 
         const float innerX = panel.left + 18.0f;
         const float innerWidth = kRightWidth - 36.0f;
-        DrawToggle(graphics, rt, kIdExperimentalOrbits, innerX + 40.0f, top + 19.0f,
-            innerWidth - 40.0f, L"Experimental orbits", settings.experimentalOrbits, deltaTime);
 
         // Palette.
-        DrawText(rt, L"Palette", labelFormat_.Get(), D2D1::RectF(innerX, top + 77.0f, innerX + innerWidth, top + 96.0f), kInkSoft, 0.94f);
+        DrawText(rt, L"Palette", labelFormat_.Get(), D2D1::RectF(innerX, top + 19.0f, innerX + innerWidth, top + 38.0f), kInkSoft, 0.94f);
         const wchar_t* paletteLabels[4] = { L"Nursery", L"Verdant", L"Ember", L"Adaptive" };
-        DrawSegmented(graphics, rt, kIdPalette, innerX, top + 104.0f, innerWidth, paletteLabels, 4, static_cast<int>(settings.palette), deltaTime);
+        DrawSegmented(graphics, rt, kIdPalette, innerX, top + 46.0f, innerWidth, paletteLabels, 4, static_cast<int>(settings.palette), deltaTime);
 
         // Quality.
-        DrawText(rt, L"Particle quality", labelFormat_.Get(), D2D1::RectF(innerX, top + 150.0f, innerX + innerWidth, top + 169.0f), kInkSoft, 0.94f);
+        DrawText(rt, L"Particle quality", labelFormat_.Get(), D2D1::RectF(innerX, top + 92.0f, innerX + innerWidth, top + 111.0f), kInkSoft, 0.94f);
         const wchar_t* qualityLabels[3] = { L"High", L"Ultra", L"Astronomical" };
-        DrawSegmented(graphics, rt, kIdQuality, innerX, top + 177.0f, innerWidth, qualityLabels, 3, static_cast<int>(settings.quality), deltaTime);
+        DrawSegmented(graphics, rt, kIdQuality, innerX, top + 119.0f, innerWidth, qualityLabels, 3, static_cast<int>(settings.quality), deltaTime);
 
-        const QualityProfile& profile = GetQualityProfile(settings.quality);
-        wchar_t caption[128];
-        swprintf_s(caption, L"%s particles · %.2f× volume grid", FormatCount(Renderer::IssuedParticleCount(settings)).c_str(), profile.volumeScale);
-        DrawText(rt, caption, smallFormat_.Get(), D2D1::RectF(innerX, top + 223.0f, innerX + innerWidth, top + 239.0f), kInkMuted, 0.96f);
-        DrawSeparator(rt, innerX, innerX + innerWidth, top + 252.0f);
+        DrawSeparator(rt, innerX, innerX + innerWidth, top + 166.0f);
 
         // Look and exposure controls.
-        const float sliderTop = top + 278.0f;
+        const float sliderTop = top + 190.0f;
         DrawSlider(graphics, rt, settings, kIdDensity, innerX, sliderTop, innerWidth, L"Volumetric density",
             FormatNumber(L"%.2f×", settings.density), GetSliderNormalized(kIdDensity, settings), false);
         DrawSlider(graphics, rt, settings, kIdStars, innerX, sliderTop + kSliderRowStride, innerWidth, L"Star richness",
@@ -1298,7 +1300,7 @@ namespace star
             FormatNumber(L"%.2f", settings.bloom), GetSliderNormalized(kIdBloom, settings), true);
 
         // Primary capture action.
-        const D2D1_RECT_F stillRect = D2D1::RectF(innerX, top + 526.0f, innerX + innerWidth, top + 568.0f);
+        const D2D1_RECT_F stillRect = D2D1::RectF(innerX, top + 438.0f, innerX + innerWidth, top + 480.0f);
         DrawButton(graphics, rt, kIdRenderStill, stillRect, kGenerateImageLabel, true, 1);
     }
 
@@ -1346,7 +1348,7 @@ namespace star
         if (std::abs(start - finish) < 0.0001f) return;
         const float y = (widget.rect.top + widget.rect.bottom) * 0.5f;
         const bool warm = widget.id == kIdMotion || widget.id == kIdExposure || widget.id == kIdBloom;
-        StartControlOrbit(settings, D2D1::Point2F(Lerp(left, right, start), y),
+        StartControlOrbit(D2D1::Point2F(Lerp(left, right, start), y),
             D2D1::Point2F(Lerp(left, right, finish), y), warm);
     }
 
@@ -1369,6 +1371,7 @@ namespace star
         case kIdUniverse:
         case kIdChillzone:
             settings.hideInterface = false;
+            controlOrbit_.age = kControlOrbitDuration;
             wantRoom_ = id == kIdChillzone;
             if (wantRoom_) chillzone_.Open(window_);
             else if (!showingRoom_) chillzone_.Close();
@@ -1385,11 +1388,6 @@ namespace star
     {
         if (id == kIdAutoFlight) settings.autoFlight = !settings.autoFlight;
         else if (id == kIdPause) settings.paused = !settings.paused;
-        else if (id == kIdExperimentalOrbits)
-        {
-            settings.experimentalOrbits = !settings.experimentalOrbits;
-            if (!settings.experimentalOrbits) controlOrbit_.age = kControlOrbitDuration;
-        }
     }
 
     void Interface::SelectSegment(int id, const Widget& widget, float x, Settings& settings)
@@ -1397,16 +1395,8 @@ namespace star
         const int count = id == kIdPalette ? 4 : 3;
         const float segmentWidth = (widget.rect.right - widget.rect.left - 6.0f) / static_cast<float>(count);
         const int index = std::clamp(static_cast<int>((x - (widget.rect.left + 3.0f)) / segmentWidth), 0, count - 1);
-        const int previous = id == kIdPalette ? static_cast<int>(settings.palette) : static_cast<int>(settings.quality);
         if (id == kIdPalette) settings.palette = static_cast<Palette>(index);
         else if (id == kIdQuality) settings.quality = static_cast<Quality>(index);
-        if (index != previous)
-        {
-            const float y = (widget.rect.top + widget.rect.bottom) * 0.5f;
-            const float left = widget.rect.left + 3.0f + 0.5f * segmentWidth;
-            StartControlOrbit(settings, D2D1::Point2F(left + previous * segmentWidth, y),
-                D2D1::Point2F(left + index * segmentWidth, y));
-        }
     }
 
     // -----------------------------------------------------------------------
@@ -1482,16 +1472,9 @@ namespace star
         hotId_ = HitTestWidget(x, y);
         if (inside && widget)
         {
-            if (widget->type == WidgetType::toggle)
-            {
-                ActivateToggle(id, settings);
-                if (id != kIdExperimentalOrbits) StartControlOrbit(settings, *widget);
-            }
+            if (widget->type == WidgetType::toggle) ActivateToggle(id, settings);
             else if (widget->type == WidgetType::button || widget->type == WidgetType::primaryButton)
-            {
-                StartControlOrbit(settings, *widget);
                 ActivateButton(id, settings);
-            }
         }
         return true;
     }

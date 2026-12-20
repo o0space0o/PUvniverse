@@ -4,6 +4,8 @@ const cyan = "#67edff";
 const violet = "#cf9aff";
 const white = "#f4f8ff";
 const soft = "#adbed9";
+const streamsPerPage = 8;
+const streamRowHeight = 32;
 const previewInset = 4;
 const previewCorner = 12;
 const previewTop = 12;
@@ -19,6 +21,11 @@ const icons = {
   send: "M-10 -10L12 0L-10 10L-6 0ZM-6 0H6",
   sound: "M-11 -3H-7L-1 -9V9L-7 3H-11ZM3 -4Q8 0 3 4M7 -8Q16 0 7 8",
   next: "M-3 -7L4 0L-3 7",
+  previous: "M3 -7L-4 0L3 7",
+  down: "M-7 -3L0 4L7 -3",
+  up: "M-7 3L0 -4L7 3",
+  shuffle: "M-10 -6h3c6 0 8 12 14 12h3M7 3l3 3-3 3M-10 6h3q2 0 4 -2M2 -4q2 -2 5 -2h3M7 -9l3 3-3 3",
+  pin: "M-3 -9H3L2 -3L6 2H-6L-2 -3ZM0 2v7",
   stop: "M-6 -6H6V6H-6Z",
   x: "M-6 -6L6 6M-6 6L6 -6",
 };
@@ -46,6 +53,22 @@ function label(ctx, text, x, y, color = white, size = 14, align = "left", weight
   ctx.textAlign = align;
   ctx.textBaseline = "middle";
   ctx.fillText(text, x, y, width);
+}
+
+function surface(ctx, x, y, width, height, radius, fill, border) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, height, radius);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (border) {
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
+function streamName(stream) {
+  return (stream.source === "camera" ? "Camera" : "Screen share") + " · " + (stream.mark + 1);
 }
 
 function dot(ctx, x, y, r, color) {
@@ -178,13 +201,42 @@ export class Chillzone {
         this.until = performance.now() + 4000;
       }
     });
-    this.offset = this.scroll = 0;
+    this.scroll = this.streamPage = 0;
+    this.liveOpen = false;
+    this.liveStreams = [];
     this.buttons = new Map();
     this.controls = document.createElement("div");
     this.controls.style.transformOrigin = "top left";
     this.controls.style.opacity = "0";
     this.controls.style.position = "absolute";
     host.append(this.controls);
+    this.liveControls = document.createElement("div");
+    this.controls.append(this.liveControls);
+    this.liveList = document.createElement("div");
+    this.liveList.id = "chillzone-live-list";
+    this.liveList.setAttribute("role", "region");
+    this.liveList.setAttribute("aria-label", "Live streams");
+    this.liveList.tabIndex = 0;
+    Object.assign(this.liveList.style, {
+      overflowY: "auto", overflowX: "hidden", scrollbarWidth: "none", overscrollBehavior: "contain",
+      touchAction: "pan-y",
+    });
+    this.liveContent = document.createElement("div");
+    this.liveContent.style.position = "relative";
+    this.liveList.append(this.liveContent);
+    this.liveControls.append(this.liveList);
+
+    this.liveScrollbar = document.createElement("input");
+    this.liveScrollbar.type = "range";
+    this.liveScrollbar.setAttribute("aria-label", "Scroll live streams");
+    Object.assign(this.liveScrollbar.style, { writingMode: "vertical-lr", direction: "ltr", touchAction: "none" });
+    this.liveScrollbar.addEventListener("input", () => { this.liveList.scrollTop = this.liveScrollbar.valueAsNumber; });
+    this.liveControls.append(this.liveScrollbar);
+
+    this.pinnedStream = document.createElement("div");
+    this.pinnedStream.setAttribute("role", "status");
+    this.pinnedStream.style.pointerEvents = "none";
+    this.liveControls.prepend(this.pinnedStream);
     this.log = document.createElement("div");
     this.log.setAttribute("role", "log");
     this.controls.append(this.log);
@@ -208,11 +260,25 @@ export class Chillzone {
     this.transparency.setAttribute("aria-label", "Chillzone transparency");
     this.controls.append(this.transparency);
     this.controls.addEventListener("wheel", event => {
+      if (this.liveOpen && this.liveList.contains(event.target)) return;
       event.preventDefault();
-      if (event.target.dataset.stream) this.page(Math.sign(event.deltaY));
-      else if (this.scrollLimit) this.scroll = Math.max(0, this.scroll - Math.sign(event.deltaY));
+      if (this.liveOpen && event.target.closest("[data-live-control]")) {
+        this.liveList.scrollTop += event.deltaY * (event.deltaMode === 1 ? streamRowHeight : event.deltaMode === 2 ? this.liveList.clientHeight : 1);
+      } else if (this.scrollLimit) this.scroll = Math.max(0, this.scroll - Math.sign(event.deltaY));
       else this.host.parentElement.scrollTop += event.deltaY;
     }, { passive: false });
+    this.controls.addEventListener("keydown", event => {
+      if (!this.liveOpen || !event.target.closest("#chillzone-live-list, [data-live-control]")) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        this.toggleLive();
+        this.buttons.get("live").focus({ preventScroll: true });
+        event.stopPropagation();
+      } else if (["Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", " "].includes(event.key)) {
+        event.stopPropagation();
+      }
+    });
+    this.liveScrollbar.dataset.liveControl = "";
     let lastY;
     this.log.addEventListener("touchstart", event => { lastY = event.touches[0].clientY; }, { passive: true });
     this.log.addEventListener("touchmove", event => {
@@ -239,25 +305,54 @@ export class Chillzone {
     this.entry.blur();
     this.entry.value = this.log.textContent = "";
     this.room.close();
-    this.scroll = this.offset = this.until = 0;
+    this.scroll = this.streamPage = this.until = 0;
+    this.liveOpen = false;
+    this.liveStreams = [];
+    this.liveSource = null;
+    this.liveList.scrollTop = 0;
     this.confirm = null;
   }
 
-  get streams() { return this.room.live.filter(item => item.source !== "mic"); }
-
-  page(delta) {
-    this.offset = Math.max(0, Math.min(this.offset + delta, this.streams.length - 2));
+  get streams() {
+    if (this.liveSource !== this.room.live) {
+      this.liveSource = this.room.live;
+      const rank = new Map(this.liveStreams.map((stream, index) => [stream.key, index]));
+      this.liveStreams = this.liveSource.filter(stream => stream.source !== "mic")
+        .sort((a, b) => (rank.get(a.key) ?? rank.size) - (rank.get(b.key) ?? rank.size));
+    }
+    return this.liveStreams;
   }
 
-  button(id, name, x, y, w, h, action) {
+  toggleLive() {
+    this.liveOpen = !this.liveOpen;
+    if (!this.liveOpen) this.confirm = null;
+  }
+
+  setStreamPage(page) {
+    this.streamPage = page;
+    this.liveList.scrollTop = 0;
+    this.confirm = null;
+  }
+
+  shuffleStreams(watching) {
+    const streams = this.streams.filter(stream => stream.key !== watching?.key);
+    for (let i = streams.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [streams[i], streams[j]] = [streams[j], streams[i]];
+    }
+    this.liveStreams = watching ? [watching, ...streams] : streams;
+    this.setStreamPage(0);
+  }
+
+  button(id, name, x, y, w, h, action, parent = this.controls) {
     let element = this.buttons.get(id);
     if (!element) {
       element = document.createElement("button");
       element.type = "button";
       element.style.cursor = "pointer";
       element.dataset.control = id;
-      if (id.startsWith("stream")) element.dataset.stream = "true";
-      this.controls.append(element);
+      if (parent === this.liveControls) element.dataset.liveControl = "";
+      parent.append(element);
       this.buttons.set(id, element);
     }
     element.hidden = false;
@@ -277,17 +372,19 @@ export class Chillzone {
   }
 
   render(ctx, width, height, time) {
-    const preview = this.room.watching || this.room.calls.get("visual")?.stream;
-    const scale = Math.min(1, width / 434, height / (preview ? 690 : 600));
+    const watching = this.room.watching;
+    const preview = watching || this.room.calls.get("visual")?.stream;
     const streams = this.streams;
-    const liveRows = streams.length > 1 ? 50 : 0;
+    const hasDrawer = this.liveOpen;
+    const scale = Math.min(1, width / 434, height / (preview ? (hasDrawer ? 760 : 690) : 600));
+    const liveRows = (watching ? 42 : 0) + (hasDrawer ? Math.min(152, streams.length * streamRowHeight + 42) : 0);
     const video = this.room.video;
     const ratio = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
     const portrait = ratio < 1;
     const voice = this.room.calls.has("mic");
     const h = Math.min(860, height / scale, 536 + liveRows + (preview ? (portrait ? 312 : 248) : 0) +
       (voice ? 34 : 0) + Math.max(0, this.room.messages.length - 4) * 28);
-    const compact = preview && h < 790;
+    const reserved = previewSpace + 103 + 136 + (voice ? 36 : 0) + (h < 790 || hasDrawer ? 56 : 84);
     this.videoPreview = null;
     const left = width - 434 * scale;
     const controls = this.controls;
@@ -307,49 +404,10 @@ export class Chillzone {
     if (this.confirm && performance.now() > this.confirm.until) this.confirm = null;
     const notice = this.confirm ? "Peers can see your IP address" : performance.now() < this.until && this.notice;
     label(ctx, notice || this.room.status, 200, 68, notice ? "#ffcf97" : soft, 13, "left", 500, 207);
-    label(ctx, "Live now", 105, 107, white, 15, "left", 600);
-    rule(ctx, 99, 404, 125);
-    this.page(0);
-    if (streams.length > 2) {
-      label(ctx, (this.offset + 1) + "–" + (this.offset + 2) + " / " + streams.length, 330, 110, soft, 12, "right");
-      this.button("previous", "Previous streams", 336, 94, 32, 30, () => this.page(-2));
-      this.button("next", "Next streams", 372, 94, 32, 30, () => this.page(2));
-      label(ctx, "‹", 352, 108, cyan, 22, "center");
-      label(ctx, "›", 388, 108, cyan, 22, "center");
-    }
-    let y = 128;
-    if (!streams.length) {
-      marker(ctx, this.room.mark ?? 0, 107, y + 29, 13, time);
-      label(ctx, this.room.id ? "No live streams" : this.room.status, 149, y + 29, soft);
-      y += compact ? 48 : 60;
-    }
-    for (const [i, stream] of streams.slice(this.offset, this.offset + 2).entries()) {
-      const selected = this.room.watching === stream;
-      const confirm = this.confirm?.source === stream.key;
-      const title = stream.source === "screen" ? "Screen share" : "Camera";
-      const row = compact ? 40 : 55;
-      const cy = y + row / 2;
-      const watch = selected ? "Stop watching " : confirm ? "Confirm watching " : "Watch ";
-      const hot = this.button("stream" + i, watch + title + " " + (this.offset + i + 1), 81, y, 327, row - 1, () => {
-        if (selected || this.mediaConsent || this.confirm?.source === stream.key) {
-          this.mediaConsent = true;
-          this.confirm = null;
-          this.room.watch(stream.key);
-        } else this.confirm = { source: stream.key, until: performance.now() + 5000 };
-      });
-      marker(ctx, stream.mark, 108, cy, compact ? 11 : 15, time);
-      label(ctx, title, 148, compact ? cy : y + 19, hot ? cyan : white);
-      label(ctx, selected ? "Watching" : confirm ? "Confirm" : "Watch", compact ? 285 : 148,
-        compact ? cy : y + 39, selected || confirm ? cyan : soft, 13);
-      if (selected) dot(ctx, 367, cy, 4 + Math.sin(time * 3) * .6, cyan);
-      icon(ctx, selected ? "x" : "next", 395, cy, white, .75);
-      y += row;
-      rule(ctx, 148, 404, y);
-    }
+    const drawerRoom = preview ? h - reserved - 100 : h - 298 - (voice ? 36 : 0);
+    let y = this.drawLive(ctx, streams, watching, drawerRoom, time);
     if (preview) {
-      // Reserve the controls, footer and complete chat lines before fitting the feed.
-      const reserved = previewSpace + 103 + 136 + (voice ? 36 : 0) + (compact ? 56 : 84);
-      const maxHeight = Math.min(portrait ? 278 : 214, h - y - reserved);
+      const maxHeight = Math.min(portrait ? 278 : 214, Math.max(52, h - y - reserved));
       const top = y + previewTop;
       // The arc bows left between these endpoints, so the entire frame fits inside it.
       const innerLeft = Math.max(81, Math.max(arc(h, top - previewInset),
@@ -372,6 +430,142 @@ export class Chillzone {
     this.composer(ctx, footer, time);
     for (const [id, button] of this.buttons) if (!this.used.has(id)) button.hidden = true;
     ctx.restore();
+  }
+
+  drawLive(ctx, streams, watching, availableBottom, time) {
+    const left = 96;
+    const width = 308;
+    const headerY = 94;
+    const ink = this.liveOpen ? white : soft;
+    surface(ctx, left, headerY, width, 31, 10, "#0b1c34db", "#91cfff38");
+    const header = "Live · " + streams.length;
+    const hot = this.button("live", header, left, headerY, width, 31, () => this.toggleLive(), this.liveControls);
+    const toggle = this.buttons.get("live");
+    if (toggle !== this.liveControls.firstElementChild) this.liveControls.prepend(toggle);
+    const expanded = String(this.liveOpen);
+    if (toggle.ariaExpanded !== expanded) toggle.setAttribute("aria-expanded", expanded);
+    if (!toggle.hasAttribute("aria-controls")) toggle.setAttribute("aria-controls", this.liveList.id);
+    dot(ctx, left + 14, headerY + 15.5, 3.4, streams.length ? cyan : "#647994");
+    label(ctx, header, left + 28, headerY + 16, hot ? cyan : ink, 14, "left", 600);
+    icon(ctx, this.liveOpen ? "up" : "down", left + width - 18, headerY + 16, cyan, .72);
+
+    let y = 131;
+    const pinStatus = watching ? "Watching " + streamName(watching) : "";
+    if (this.pinnedStream.textContent !== pinStatus) this.pinnedStream.textContent = pinStatus;
+    this.pinnedStream.hidden = !watching;
+    if (watching) {
+      place(this.pinnedStream, left, y, width, 36);
+      surface(ctx, left, y, width, 36, 9, "#12334ded", "#67edff70");
+      icon(ctx, watching.source, left + 17, y + 18, watching.source === "camera" ? violet : cyan, .68);
+      label(ctx, streamName(watching), left + 35, y + 18, white, 13);
+      surface(ctx, left + width - 108, y + 8, 99, 20, 7, "#204b63", null);
+      icon(ctx, "pin", left + width - 96, y + 18, cyan, .58);
+      label(ctx, "Watching", left + width - 84, y + 18, cyan, 12, "left", 600);
+      y += 42;
+    }
+
+    this.liveList.hidden = this.liveScrollbar.hidden = !this.liveOpen;
+    if (!this.liveOpen) return y;
+
+    const available = watching ? streams.filter(stream => stream.key !== watching.key) : streams;
+    const pages = Math.max(1, Math.ceil(available.length / streamsPerPage));
+    if (this.streamPage >= pages) this.setStreamPage(pages - 1);
+    const start = this.streamPage * streamsPerPage;
+    const page = available.slice(start, start + streamsPerPage);
+    const footerHeight = available.length > 1 ? 36 : 0;
+    const contentHeight = page.length * streamRowHeight;
+    const height = Math.min(contentHeight || 36, 110, Math.max(64, availableBottom - y - footerHeight));
+    const listTop = y + 2;
+    const listWidth = width - 14;
+    const maxScroll = Math.max(0, contentHeight - height);
+    this.liveList.tabIndex = maxScroll ? 0 : -1;
+    surface(ctx, left, y, width, height + footerHeight + 4, 10, "#09162cef", "#91cfff38");
+    place(this.liveList, left + 1, listTop, listWidth, height);
+    const listName = "Live streams, page " + (this.streamPage + 1) + " of " + pages;
+    if (this.liveList.ariaLabel !== listName) this.liveList.setAttribute("aria-label", listName);
+    const contentSize = contentHeight + "px";
+    if (this.liveContent.style.height !== contentSize) this.liveContent.style.height = contentSize;
+    if (!page.length) {
+      label(ctx, watching ? "No other streams" : "No live streams", left + 15, listTop + height / 2, soft, 13);
+    } else {
+      this.drawStreamPage(ctx, page, left + 1, listTop, listWidth, height, time);
+    }
+
+    this.liveScrollbar.hidden = !maxScroll;
+    if (maxScroll) {
+      const railInset = 6;
+      const railX = left + width - 8;
+      const railTop = listTop + railInset;
+      const railHeight = height - 2 * railInset;
+      place(this.liveScrollbar, railX - 6, railTop, 12, railHeight);
+      this.liveScrollbar.max = String(Math.ceil(maxScroll));
+      this.liveScrollbar.value = String(Math.round(this.liveList.scrollTop));
+      const thumb = Math.max(19, railHeight * height / contentHeight);
+      const progress = Math.min(1, this.liveList.scrollTop / maxScroll);
+      const thumbTop = railTop + (railHeight - thumb) * progress;
+      const active = this.liveScrollbar.matches(":hover,:focus-visible");
+      surface(ctx, railX - 1, railTop, 2, railHeight, 1, "#76afd74a", null);
+      surface(ctx, railX - 2, thumbTop, 4, thumb, 2, active ? cyan : "#70bbd8c7", null);
+    }
+
+    if (footerHeight) {
+      const footer = listTop + height;
+      rule(ctx, left + 6, left + width - 6, footer, "#91cfff30");
+      const shuffle = this.button("shuffle", "Shuffle streams", left + 3, footer + 2, 99, 32,
+        () => this.shuffleStreams(this.room.watching), this.liveControls);
+      icon(ctx, "shuffle", left + 17, footer + 18, shuffle ? white : cyan, .78);
+      label(ctx, "Shuffle", left + 31, footer + 18, shuffle ? cyan : soft, 12);
+      if (pages > 1) {
+        const previous = this.streamPage > 0;
+        const next = this.streamPage < pages - 1;
+        label(ctx, "Page " + (this.streamPage + 1) + " / " + pages, left + width - 77,
+          footer + 18, soft, 12, "right");
+        this.button("previous", "Previous streams page", left + width - 69, footer + 2, 32, 32,
+          () => { if (previous) this.setStreamPage(this.streamPage - 1); }, this.liveControls);
+        this.button("next", "Next streams page", left + width - 35, footer + 2, 32, 32,
+          () => { if (next) this.setStreamPage(this.streamPage + 1); }, this.liveControls);
+        this.buttons.get("previous").setAttribute("aria-disabled", String(!previous));
+        this.buttons.get("next").setAttribute("aria-disabled", String(!next));
+        icon(ctx, "previous", left + width - 53, footer + 18, previous ? cyan : "#506481", .75);
+        icon(ctx, "next", left + width - 19, footer + 18, next ? cyan : "#506481", .75);
+      }
+    }
+    return y + height + footerHeight + 9;
+  }
+
+  drawStreamPage(ctx, page, x, top, width, height, time) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, top, width, height);
+    ctx.clip();
+    ctx.translate(x, top - this.liveList.scrollTop);
+    for (const [index, stream] of page.entries()) {
+      const y = index * streamRowHeight;
+      const cy = y + streamRowHeight / 2;
+      const name = streamName(stream);
+      const confirm = this.confirm?.source === stream.key;
+      const hot = this.button("stream" + index, (confirm ? "Confirm watching " : "Watch ") + name, 0,
+        y, width, streamRowHeight, () => {
+          if (this.mediaConsent || this.confirm?.source === stream.key) {
+            this.mediaConsent = true;
+            this.confirm = null;
+            this.room.watch(stream.key);
+            this.buttons.get("live").focus({ preventScroll: true });
+          } else this.confirm = { source: stream.key, until: performance.now() + 5000 };
+        }, this.liveContent);
+      if (index) rule(ctx, 10, width - 4, y, "#91cfff26");
+      icon(ctx, stream.source, 17, cy, stream.source === "camera" ? violet : cyan, .68);
+      label(ctx, name, 35, cy, hot ? cyan : white, 13, "left", 500, width - 125);
+      marker(ctx, stream.mark, width - 91, cy, 7.5, time);
+      if (confirm) label(ctx, "Confirm", width - 15, cy, cyan, 12, "right");
+      else icon(ctx, "next", width - 17, cy, hot ? cyan : soft, .68);
+    }
+    ctx.restore();
+    if (this.liveList.matches(":focus-visible")) {
+      ctx.strokeStyle = "#67edffad";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + .5, top + .5, width - 1, height - 1);
+    }
   }
 
   preview(ctx, left, top, width, height, time, h) {
