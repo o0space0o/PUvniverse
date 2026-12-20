@@ -1,0 +1,112 @@
+#pragma once
+
+#include "Camera.h"
+#include "Graphics.h"
+#include "Settings.h"
+#include "Universe.h"
+
+#include <array>
+#include <cstdint>
+#include <string>
+
+namespace star
+{
+    class Renderer
+    {
+    public:
+        bool Initialize(Graphics& graphics, std::wstring& error);
+        void Shutdown();
+        void ResetClouds();
+
+        void RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, float realTime);
+
+        bool RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, float realTime,
+            uint32_t width, uint32_t height, std::wstring& savedPath, std::wstring& error);
+
+        static uint64_t IssuedParticleCount(const Settings& settings);
+
+    private:
+        struct alignas(16) FrameConstants
+        {
+            float cloudCenter[4];
+            float cloudOffset[4];
+            float starOffset[3][4];
+            float camRight[4];
+            float camUp[4];
+            float camForward[4];
+            float viewport[4];
+            float quality[4];
+            float palette[4][4];
+            float tuning[4];
+            int32_t counts[4];
+            int32_t counts2[4];
+            float cloudFrames[7][3][4];
+            float shutterRotation[4];
+            float shutterTravel[4];
+        };
+
+        struct alignas(16) PostConstants
+        {
+            float target[4];
+            float volumeTarget[4];
+            float postParams[4];
+            float extras[4];
+        };
+
+        struct alignas(16) BloomConstants
+        {
+            float bloomParams[4];
+        };
+
+        struct Target2D
+        {
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
+            Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+            uint32_t width = 0;
+            uint32_t height = 0;
+        };
+
+        struct SceneTargets
+        {
+            uint32_t width = 0;
+            uint32_t height = 0;
+            uint32_t volumeWidth = 0;
+            uint32_t volumeHeight = 0;
+            Target2D stars;
+            Target2D volume;
+            Target2D scene;
+            std::array<Target2D, 5> bloomDown;
+            std::array<Target2D, 4> bloomUp;
+        };
+
+        bool CreateAtlas(Graphics& graphics, std::wstring& error);
+        bool CreateCloudBuffer(Graphics& graphics, std::wstring& error);
+        void PrepareClouds(const Settings& settings, const Camera& camera, float time, FrameConstants& constants);
+        bool CreateConstantBuffers(Graphics& graphics, std::wstring& error);
+        bool CreateTarget(uint32_t width, uint32_t height, DXGI_FORMAT format, bool shaderResource, Target2D& target);
+        bool CreateSceneTargets(Graphics& graphics, uint32_t width, uint32_t height, float volumeScale, SceneTargets& targets, std::wstring& error);
+        void ReleaseSceneTargets(SceneTargets& targets);
+        bool EnsureWindowTargets(Graphics& graphics, const Settings& settings, std::wstring& error);
+
+        void BuildFrameConstants(const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, float pixelScale, uint32_t viewportWidth, uint32_t viewportHeight, FrameConstants& constants) const;
+        void RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, float realTime,
+            SceneTargets& targets, uint32_t outputWidth, uint32_t outputHeight, ID3D11RenderTargetView* finalRtv);
+        void UpdateConstantBuffer(ID3D11Buffer* buffer, const void* data, size_t size);
+
+        Graphics* graphics_ = nullptr;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> atlasTexture_;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> atlasSrv_;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> cloudSites_;
+        Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> cloudOutput_;
+        Quality cloudQuality_ = Quality::count;
+        WorldPosition cloudAnchor_ = kStartPosition;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> frameBuffer_;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> postBuffer_;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> bloomBuffer_;
+
+        SceneTargets windowTargets_;
+        float windowVolumeScale_ = 0.0f;
+        bool windowTargetsValid_ = false;
+    };
+}

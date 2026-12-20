@@ -1,0 +1,744 @@
+#include "Application.h"
+
+#include "Resources.h"
+
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <windowsx.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace star
+{
+    namespace
+    {
+        constexpr float kTitleBarHeight = 48.0f;
+        constexpr uint32_t kStillWidth = 3840;
+        constexpr uint32_t kStillHeight = 2160;
+        constexpr float kDefaultWidth = 1600.0f;
+        constexpr float kDefaultHeight = 940.0f;
+        constexpr float kMinWidth = 1100.0f;
+        constexpr float kMinHeight = 720.0f;
+
+        float LayoutScale(float dpiScale, int width, int height)
+        {
+            return std::min({ dpiScale, width / kMinWidth, height / kMinHeight });
+        }
+
+        HCURSOR ArrowCursor()
+        {
+            static HCURSOR cursor = LoadCursorW(nullptr, IDC_ARROW);
+            return cursor;
+        }
+
+        HCURSOR HandCursor()
+        {
+            static HCURSOR cursor = LoadCursorW(nullptr, IDC_HAND);
+            return cursor;
+        }
+
+        double CounterSeconds(uint64_t counter, uint64_t frequency)
+        {
+            return static_cast<double>(counter) / static_cast<double>(frequency);
+        }
+
+        std::wstring LastErrorText(const wchar_t* step)
+        {
+            wchar_t buffer[192];
+            swprintf_s(buffer, L"%s failed (error %lu).", step, GetLastError());
+            return buffer;
+        }
+    }
+
+    int Application::Run(HINSTANCE instance, int showCommand, bool cpuRendering)
+    {
+        instance_ = instance;
+
+        std::wstring error;
+        if (!CreateMainWindow(showCommand, error))
+        {
+            MessageBoxW(nullptr, error.c_str(), kWindowTitle, MB_OK | MB_ICONERROR);
+            return 1;
+        }
+
+        if (!InitializeSystems(cpuRendering, error))
+        {
+            MessageBoxW(window_, error.c_str(), kWindowTitle, MB_OK | MB_ICONERROR);
+            renderer_.Shutdown();
+            ui_.Shutdown();
+            graphics_.Shutdown();
+            if (window_) DestroyWindow(window_);
+            return 1;
+        }
+
+        SetForegroundWindow(window_);
+        SetFocus(window_);
+        Loop();
+
+        Shutdown();
+        return 0;
+    }
+
+    bool Application::CreateMainWindow(int showCommand, std::wstring& error)
+    {
+        const UINT systemDpi = GetDpiForSystem();
+        dpiScale_ = std::max(0.5f, static_cast<float>(systemDpi) / 96.0f);
+
+        WNDCLASSEXW windowClass{};
+        windowClass.cbSize = sizeof(windowClass);
+        windowClass.style = CS_HREDRAW | CS_VREDRAW;
+        windowClass.lpfnWndProc = WindowProc;
+        windowClass.hInstance = instance_;
+        windowClass.hIcon = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+            GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+        windowClass.hIconSm = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+        windowClass.hCursor = ArrowCursor();
+        windowClass.lpszClassName = kWindowClass;
+        if (!RegisterClassExW(&windowClass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        {
+            error = LastErrorText(L"Window class registration");
+            return false;
+        }
+
+        MONITORINFO monitorInfo{ sizeof(monitorInfo) };
+        if (!GetMonitorInfoW(MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), &monitorInfo))
+        {
+            monitorInfo.rcWork = RECT{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+            monitorInfo.rcMonitor = monitorInfo.rcWork;
+        }
+        const int workWidth = monitorInfo.rcWork.right - monitorInfo.rcWork.left;
+        const int workHeight = monitorInfo.rcWork.bottom - monitorInfo.rcWork.top;
+        const int margin = static_cast<int>(std::lround(32.0f * dpiScale_));
+        dpiScale_ = LayoutScale(dpiScale_, workWidth, workHeight);
+        int width = std::min(static_cast<int>(std::lround(kDefaultWidth * dpiScale_)), std::max(640, workWidth - margin));
+        int height = std::min(static_cast<int>(std::lround(kDefaultHeight * dpiScale_)), std::max(480, workHeight - margin));
+        const int x = monitorInfo.rcWork.left + (workWidth - width) / 2;
+        const int y = monitorInfo.rcWork.top + (workHeight - height) / 2;
+
+        const DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN;
+        const HWND window = CreateWindowExW(WS_EX_APPWINDOW, kWindowClass, kWindowTitle, style, x, y, width, height,
+            nullptr, nullptr, instance_, this);
+        if (!window)
+        {
+            error = LastErrorText(L"Window creation");
+            return false;
+        }
+        window_ = window;
+
+        const BOOL darkMode = TRUE;
+        DwmSetWindowAttribute(window_, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkMode, sizeof(darkMode));
+        const int cornerPreference = DWMWCP_ROUND;
+        DwmSetWindowAttribute(window_, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPreference, sizeof(cornerPreference));
+        savedPlacement_.length = sizeof(savedPlacement_);
+
+        ShowWindow(window_, showCommand);
+        UpdateWindow(window_);
+        return true;
+    }
+
+    bool Application::InitializeSystems(bool cpuRendering, std::wstring& error)
+    {
+        RECT client{};
+        GetClientRect(window_, &client);
+        const uint32_t width = static_cast<uint32_t>(std::max<LONG>(1, client.right - client.left));
+        const uint32_t height = static_cast<uint32_t>(std::max<LONG>(1, client.bottom - client.top));
+
+        ApplyDpi(LayoutScale(static_cast<float>(GetDpiForWindow(window_)) / 96.0f, width, height));
+
+        if (cpuRendering) settings_.quality = Quality::high;
+        if (!graphics_.Initialize(window_, width, height, cpuRendering, error)) return false;
+        if (!renderer_.Initialize(graphics_, error)) return false;
+        if (!ui_.Initialize(graphics_, error)) return false;
+
+        camera_.Reset();
+        universe_.Reset(settings_.palette, camera_.position);
+        region_ = universe_.Describe(camera_.position, settings_.palette);
+
+        QueryPerformanceFrequency(reinterpret_cast<LARGE_INTEGER*>(&counterFrequency_));
+        QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&lastCounter_));
+        systemsReady_ = true;
+        return true;
+    }
+
+    void Application::Shutdown()
+    {
+        systemsReady_ = false;
+        renderer_.Shutdown();
+        ui_.Shutdown();
+        graphics_.Shutdown();
+    }
+
+    void Application::ApplyDpi(float dpiScale)
+    {
+        dpiScale_ = std::clamp(dpiScale, 0.5f, 4.0f);
+    }
+
+    void Application::Loop()
+    {
+        MSG message{};
+        while (running_)
+        {
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+            {
+                if (message.message == WM_QUIT)
+                {
+                    running_ = false;
+                    break;
+                }
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            if (!running_) break;
+
+            if (IsIconic(window_))
+            {
+                WaitMessage();
+                QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&lastCounter_));
+                continue;
+            }
+
+            uint64_t now = 0;
+            QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&now));
+            const float elapsed = static_cast<float>(CounterSeconds(now - lastCounter_, counterFrequency_));
+            lastCounter_ = now;
+            const float deltaTime = std::clamp(elapsed, 1.0f / 1000.0f, 0.1f);
+
+            const float blend = 1.0f - std::exp(-deltaTime * 3.5f);
+            smoothedFrameMs_ += (elapsed * 1000.0f - smoothedFrameMs_) * blend;
+            smoothedFps_ = 1000.0f / std::max(smoothedFrameMs_, 0.001f);
+            uiDelta_ = deltaTime;
+
+            UpdateSimulation(deltaTime);
+            RenderOnce();
+
+            if (systemsReady_)
+            {
+                ProcessActions(ui_.ConsumeActions());
+            }
+        }
+    }
+
+    void Application::UpdateSimulation(float deltaTime)
+    {
+        const bool active = !settings_.paused;
+        if (active)
+        {
+            universeTime_ += deltaTime * settings_.motionSpeed;
+        }
+
+        FlightInput input{};
+        if (active && GetForegroundWindow() == window_)
+        {
+            auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+            input.forward = static_cast<float>(held('W') || held(VK_UP)) - static_cast<float>(held('S') || held(VK_DOWN));
+            input.strafe = static_cast<float>(held('D') || held(VK_RIGHT)) - static_cast<float>(held('A') || held(VK_LEFT));
+            input.lift = static_cast<float>(held('E') || held(VK_SPACE)) - static_cast<float>(held('Q') || held(VK_CONTROL));
+            input.boost = held(VK_SHIFT);
+        }
+
+        camera_.Update(deltaTime, universeTime_, settings_, input);
+        universe_.Update(deltaTime, settings_.palette, camera_.position);
+        region_ = universe_.Describe(camera_.position, settings_.palette);
+    }
+
+    void Application::RenderOnce()
+    {
+        if (!systemsReady_ || graphics_.Width() == 0 || graphics_.Height() == 0) return;
+
+        renderer_.RenderFrame(graphics_, settings_, camera_, universe_, universeTime_, universeTime_);
+
+        UiFrame frame;
+        frame.pixelWidth = graphics_.Width();
+        frame.pixelHeight = graphics_.Height();
+        frame.dpiScale = dpiScale_;
+        frame.fps = smoothedFps_;
+        frame.frameMs = smoothedFrameMs_;
+        frame.fullscreen = fullscreen_;
+        frame.maximized = IsZoomed(window_) != FALSE;
+        frame.region = region_;
+        ui_.Draw(graphics_, settings_, frame, uiDelta_);
+
+        graphics_.Present(true);
+    }
+
+    void Application::ProcessActions(uint32_t actions)
+    {
+        if (actions & uiActionResetView) ResetView();
+        if (actions & uiActionRenderStill) RequestStill();
+        if (actions & uiActionGitHub)
+            ShellExecuteW(window_, L"open", L"https://github.com/o0space0o/PUvniverse", nullptr, nullptr, SW_SHOWNORMAL);
+        if (actions & uiActionSupport)
+            ShellExecuteW(window_, L"open", L"mailto:o0webspace0o@gmail.com", nullptr, nullptr, SW_SHOWNORMAL);
+        if (actions & uiActionMinimize) ShowWindow(window_, SW_MINIMIZE);
+        if (actions & uiActionMaximize)
+        {
+            if (fullscreen_)
+            {
+                SetFullscreen(false);
+            }
+            else
+            {
+                ShowWindow(window_, IsZoomed(window_) ? SW_RESTORE : SW_MAXIMIZE);
+            }
+        }
+        if (actions & uiActionClose)
+        {
+            PostMessageW(window_, WM_CLOSE, 0, 0);
+        }
+    }
+
+    void Application::RequestStill()
+    {
+        std::wstring savedPath;
+        std::wstring error;
+        if (renderer_.RenderStill(graphics_, settings_, camera_, universe_, universeTime_, universeTime_,
+            kStillWidth, kStillHeight, savedPath, error))
+        {
+            const size_t separator = savedPath.find_last_of(L"\\/");
+            const std::wstring name = separator == std::wstring::npos ? savedPath : savedPath.substr(separator + 1);
+            ui_.ShowToast(L"4K still saved · " + name, true);
+        }
+        else
+        {
+            ui_.ShowToast(L"4K still failed · " + error, false);
+        }
+    }
+
+    void Application::ResetView()
+    {
+        camera_.Reset();
+        renderer_.ResetClouds();
+        universe_.Reset(settings_.palette, camera_.position);
+        region_ = universe_.Describe(camera_.position, settings_.palette);
+        ui_.ShowToast(L"View reset", true);
+    }
+
+    void Application::ToggleFullscreen()
+    {
+        SetFullscreen(!fullscreen_);
+    }
+
+    void Application::SetFullscreen(bool enable)
+    {
+        if (fullscreen_ == enable) return;
+        if (enable)
+        {
+            savedPlacement_.length = sizeof(savedPlacement_);
+            GetWindowPlacement(window_, &savedPlacement_);
+            savedStyle_ = GetWindowLongPtrW(window_, GWL_STYLE);
+            const HMONITOR monitor = MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO info{ sizeof(info) };
+            if (!GetMonitorInfoW(monitor, &info)) return;
+
+            fullscreen_ = true;
+            const int squareCorners = DWMWCP_DONOTROUND;
+            DwmSetWindowAttribute(window_, DWMWA_WINDOW_CORNER_PREFERENCE, &squareCorners, sizeof(squareCorners));
+            SetWindowLongPtrW(window_, GWL_STYLE, (savedStyle_ & ~(WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) | WS_POPUP);
+            SetWindowPos(window_, HWND_TOP, info.rcMonitor.left, info.rcMonitor.top,
+                info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top,
+                SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+        }
+        else
+        {
+            fullscreen_ = false;
+            const int roundedCorners = DWMWCP_ROUND;
+            DwmSetWindowAttribute(window_, DWMWA_WINDOW_CORNER_PREFERENCE, &roundedCorners, sizeof(roundedCorners));
+            SetWindowLongPtrW(window_, GWL_STYLE, savedStyle_);
+            SetWindowPlacement(window_, &savedPlacement_);
+            SetWindowPos(window_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        }
+        UpdateCursor();
+    }
+
+    // -----------------------------------------------------------------------
+    // Pointer and keyboard input
+    // -----------------------------------------------------------------------
+    void Application::OnMouseMove(LPARAM lParam)
+    {
+        const int pixelX = GET_X_LPARAM(lParam);
+        const int pixelY = GET_Y_LPARAM(lParam);
+        if (lookDragging_)
+        {
+            POINT current{ pixelX, pixelY };
+            ClientToScreen(window_, &current);
+            const int deltaX = current.x - lookCenter_.x;
+            const int deltaY = current.y - lookCenter_.y;
+            if (deltaX != 0 || deltaY != 0)
+            {
+                camera_.Look(static_cast<float>(deltaX), static_cast<float>(deltaY));
+                SetCursorPos(lookCenter_.x, lookCenter_.y);
+            }
+            return;
+        }
+        ui_.OnMouseMove(ToDipX(pixelX), ToDipY(pixelY), settings_);
+        if (!trackingMouse_)
+        {
+            TRACKMOUSEEVENT track{ sizeof(track), TME_LEAVE, window_, 0 };
+            if (TrackMouseEvent(&track)) trackingMouse_ = true;
+        }
+    }
+
+    void Application::OnNonClientMouseMove(LPARAM lParam)
+    {
+        if (lookDragging_) return;
+        POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        ScreenToClient(window_, &point);
+        ui_.OnMouseMove(ToDipX(point.x), ToDipY(point.y), settings_);
+    }
+
+    void Application::OnLeftButtonDown(LPARAM lParam)
+    {
+        if (lookDragging_) return;
+        const float x = ToDipX(GET_X_LPARAM(lParam));
+        const float y = ToDipY(GET_Y_LPARAM(lParam));
+        if (ui_.OnMouseDown(x, y, settings_))
+        {
+            uiCaptured_ = true;
+            SetCapture(window_);
+            return;
+        }
+        if (ui_.IsOverChrome(x, y)) return;
+        BeginLookDrag();
+    }
+
+    void Application::OnLeftButtonUp(LPARAM lParam)
+    {
+        if (lookDragging_)
+        {
+            EndLookDrag();
+            return;
+        }
+        ui_.OnMouseUp(ToDipX(GET_X_LPARAM(lParam)), ToDipY(GET_Y_LPARAM(lParam)), settings_);
+        if (uiCaptured_)
+        {
+            uiCaptured_ = false;
+            if (GetCapture() == window_) ReleaseCapture();
+        }
+        UpdateCursor();
+    }
+
+    void Application::BeginLookDrag()
+    {
+        lookDragging_ = true;
+        SetCapture(window_);
+        RECT client{};
+        GetClientRect(window_, &client);
+        POINT center{ (client.left + client.right) / 2, (client.top + client.bottom) / 2 };
+        ClientToScreen(window_, &center);
+        lookCenter_ = center;
+        ui_.OnMouseLeave();
+        SetCursorPos(lookCenter_.x, lookCenter_.y);
+        SetCursor(nullptr);
+    }
+
+    void Application::EndLookDrag()
+    {
+        if (!lookDragging_) return;
+        lookDragging_ = false;
+        if (GetCapture() == window_) ReleaseCapture();
+        UpdateCursor();
+    }
+
+    void Application::OnMouseWheel(WPARAM wParam, LPARAM lParam)
+    {
+        if (lookDragging_) return;
+        POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        ScreenToClient(window_, &point);
+        ui_.OnMouseWheel(ToDipX(point.x), ToDipY(point.y), GET_WHEEL_DELTA_WPARAM(wParam), settings_);
+    }
+
+    void Application::OnKeyDown(WPARAM key)
+    {
+        ui_.AnimateShortcut(key, settings_);
+        switch (key)
+        {
+        case VK_TAB:
+            settings_.hideInterface = !settings_.hideInterface;
+            if (settings_.hideInterface)
+            {
+                ui_.ShowToast(L"Interface hidden · press Tab to show", true);
+            }
+            break;
+        case 'F':
+            settings_.autoFlight = !settings_.autoFlight;
+            break;
+        case 'P':
+            settings_.paused = !settings_.paused;
+            break;
+        case 'R':
+            ResetView();
+            break;
+        case VK_F11:
+            ToggleFullscreen();
+            break;
+        case VK_F12:
+            RequestStill();
+            break;
+        case VK_ESCAPE:
+            if (lookDragging_)
+            {
+                EndLookDrag();
+            }
+            else if (fullscreen_)
+            {
+                SetFullscreen(false);
+            }
+            else if (settings_.hideInterface)
+            {
+                settings_.hideInterface = false;
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    void Application::UpdateCursor()
+    {
+        if (lookDragging_)
+        {
+            SetCursor(nullptr);
+            return;
+        }
+        SetCursor(ui_.WantsHandCursor() ? HandCursor() : ArrowCursor());
+    }
+
+    void Application::OnResize(uint32_t width, uint32_t height)
+    {
+        if (!systemsReady_ || width == 0 || height == 0) return;
+        ApplyDpi(LayoutScale(static_cast<float>(GetDpiForWindow(window_)) / 96.0f, width, height));
+        if (width == graphics_.Width() && height == graphics_.Height()) return;
+        ui_.ReleaseTarget();
+        if (!graphics_.Resize(width, height))
+        {
+            MessageBoxW(window_, L"Could not resize the rendering surface.", kWindowTitle, MB_OK | MB_ICONERROR);
+            PostMessageW(window_, WM_CLOSE, 0, 0);
+            return;
+        }
+        if (inSizeMove_ && !IsIconic(window_))
+        {
+            uiDelta_ = 0.016f;
+            RenderOnce();
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Window procedure
+    // -----------------------------------------------------------------------
+    LRESULT CALLBACK Application::WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+    {
+        if (message == WM_NCCREATE)
+        {
+            const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+            auto* application = static_cast<Application*>(create->lpCreateParams);
+            application->window_ = window;
+            SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(application));
+            return TRUE;
+        }
+
+        auto* application = reinterpret_cast<Application*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        if (!application) return DefWindowProcW(window, message, wParam, lParam);
+        return application->HandleMessage(message, wParam, lParam);
+    }
+
+    LRESULT Application::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
+    {
+        switch (message)
+        {
+        case WM_NCCALCSIZE:
+            return 0;
+
+        case WM_GETMINMAXINFO:
+        {
+            auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
+            const HMONITOR monitor = MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO monitorInfo{ sizeof(monitorInfo) };
+            if (GetMonitorInfoW(monitor, &monitorInfo))
+            {
+                info->ptMaxPosition.x = monitorInfo.rcWork.left - monitorInfo.rcMonitor.left;
+                info->ptMaxPosition.y = monitorInfo.rcWork.top - monitorInfo.rcMonitor.top;
+                info->ptMaxSize.x = monitorInfo.rcWork.right - monitorInfo.rcWork.left;
+                info->ptMaxSize.y = monitorInfo.rcWork.bottom - monitorInfo.rcWork.top;
+            }
+            const float scale = LayoutScale(dpiScale_, info->ptMaxSize.x, info->ptMaxSize.y);
+            info->ptMinTrackSize.x = static_cast<LONG>(std::lround(kMinWidth * scale));
+            info->ptMinTrackSize.y = static_cast<LONG>(std::lround(kMinHeight * scale));
+            return 0;
+        }
+
+        case WM_NCHITTEST:
+        {
+            POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            ScreenToClient(window_, &point);
+            RECT client{};
+            GetClientRect(window_, &client);
+
+            if (!fullscreen_ && !IsZoomed(window_))
+            {
+                const int border = std::max(4, static_cast<int>(std::lround(7.0f * dpiScale_)));
+                const bool left = point.x >= 0 && point.x < border;
+                const bool right = point.x < client.right && point.x >= client.right - border;
+                const bool top = point.y >= 0 && point.y < border;
+                const bool bottom = point.y < client.bottom && point.y >= client.bottom - border;
+                if (top && left) return HTTOPLEFT;
+                if (top && right) return HTTOPRIGHT;
+                if (bottom && left) return HTBOTTOMLEFT;
+                if (bottom && right) return HTBOTTOMRIGHT;
+                if (left) return HTLEFT;
+                if (right) return HTRIGHT;
+                if (top) return HTTOP;
+                if (bottom) return HTBOTTOM;
+            }
+
+            const float x = ToDipX(point.x);
+            const float y = ToDipY(point.y);
+            if (ui_.IsTitleBarButtonAt(x, y)) return HTCLIENT;
+            if (!fullscreen_ && ui_.TitleBarVisible() && point.y >= 0 && y < kTitleBarHeight) return HTCAPTION;
+            return HTCLIENT;
+        }
+
+        case WM_SETCURSOR:
+            if (LOWORD(lParam) == HTCLIENT)
+            {
+                if (lookDragging_)
+                {
+                    SetCursor(nullptr);
+                }
+                else
+                {
+                    SetCursor(ui_.WantsHandCursor() ? HandCursor() : ArrowCursor());
+                }
+                return TRUE;
+            }
+            break;
+
+        case WM_ENTERSIZEMOVE:
+            inSizeMove_ = true;
+            return 0;
+
+        case WM_EXITSIZEMOVE:
+            inSizeMove_ = false;
+            uiDelta_ = 0.016f;
+            return 0;
+
+        case WM_SIZE:
+            if (wParam != SIZE_MINIMIZED)
+            {
+                OnResize(static_cast<uint32_t>(LOWORD(lParam)), static_cast<uint32_t>(HIWORD(lParam)));
+            }
+            return 0;
+
+        case WM_DPICHANGED:
+        {
+            ApplyDpi(static_cast<float>(HIWORD(wParam)) / 96.0f);
+            const auto* suggested = reinterpret_cast<const RECT*>(lParam);
+            SetWindowPos(window_, nullptr, suggested->left, suggested->top,
+                suggested->right - suggested->left, suggested->bottom - suggested->top,
+                SWP_NOZORDER | SWP_NOACTIVATE);
+            return 0;
+        }
+
+        case WM_MOUSEMOVE:
+            OnMouseMove(lParam);
+            return 0;
+
+        case WM_MOUSELEAVE:
+            trackingMouse_ = false;
+            if (!lookDragging_) ui_.OnMouseLeave();
+            return 0;
+
+        case WM_NCMOUSEMOVE:
+            OnNonClientMouseMove(lParam);
+            break;
+
+        case WM_NCMOUSELEAVE:
+            if (!lookDragging_) ui_.OnMouseLeave();
+            break;
+
+        case WM_LBUTTONDOWN:
+            OnLeftButtonDown(lParam);
+            return 0;
+
+        case WM_LBUTTONUP:
+            OnLeftButtonUp(lParam);
+            return 0;
+
+        case WM_MOUSEWHEEL:
+            OnMouseWheel(wParam, lParam);
+            return 0;
+
+        case WM_CAPTURECHANGED:
+            if (reinterpret_cast<HWND>(lParam) != window_)
+            {
+                if (lookDragging_)
+                {
+                    lookDragging_ = false;
+                    UpdateCursor();
+                }
+                if (uiCaptured_) ui_.CancelCapture();
+                uiCaptured_ = false;
+            }
+            return 0;
+
+        case WM_KEYDOWN:
+            if ((lParam & 0x40000000) == 0)
+            {
+                OnKeyDown(wParam);
+            }
+            return 0;
+
+        case WM_KILLFOCUS:
+            if (lookDragging_) EndLookDrag();
+            return 0;
+
+        case WM_SYSCOMMAND:
+            if ((wParam & 0xFFF0) == SC_KEYMENU) return 0;
+            break;
+
+        case WM_ERASEBKGND:
+            return 1;
+
+        case WM_PAINT:
+        {
+            PAINTSTRUCT paint{};
+            BeginPaint(window_, &paint);
+            EndPaint(window_, &paint);
+            return 0;
+        }
+
+        case WM_CLOSE:
+            DestroyWindow(window_);
+            return 0;
+
+        case WM_DESTROY:
+            running_ = false;
+            window_ = nullptr;
+            PostQuitMessage(0);
+            return 0;
+
+        default:
+            break;
+        }
+        return DefWindowProcW(window_, message, wParam, lParam);
+    }
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
+{
+    int count = 0;
+    PWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    bool cpuRendering = false;
+    for (int i = 1; arguments && i < count; ++i)
+    {
+        if (_wcsicmp(arguments[i], L"--cpu") == 0) cpuRendering = true;
+    }
+    LocalFree(arguments);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    star::Application application;
+    const int result = application.Run(instance, showCommand, cpuRendering);
+    CoUninitialize();
+    return result;
+}

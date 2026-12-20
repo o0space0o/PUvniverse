@@ -1,0 +1,313 @@
+#include "Graphics.h"
+
+#include "Resources.h"
+
+#include <d2d1helper.h>
+#include <type_traits>
+#include <vector>
+
+using Microsoft::WRL::ComPtr;
+
+namespace star
+{
+    namespace
+    {
+        std::wstring FormatError(const wchar_t* step, HRESULT hr)
+        {
+            wchar_t buffer[160];
+            swprintf_s(buffer, L"%s failed (0x%08X).", step, static_cast<unsigned>(hr));
+            return buffer;
+        }
+
+        bool ReadResource(int id, std::vector<uint8_t>& bytes)
+        {
+            const HMODULE module = GetModuleHandleW(nullptr);
+            const HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(id), RT_RCDATA);
+            if (!resource) return false;
+            const HGLOBAL loaded = LoadResource(module, resource);
+            if (!loaded) return false;
+            const void* data = LockResource(loaded);
+            const DWORD size = SizeofResource(module, resource);
+            if (!data || size == 0) return false;
+            bytes.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
+            return true;
+        }
+    }
+
+    template <typename T>
+    bool Graphics::LoadShader(int resourceId, const wchar_t* label, ComPtr<T>& shader, std::wstring& error)
+    {
+        std::vector<uint8_t> bytes;
+        if (!ReadResource(resourceId, bytes))
+        {
+            error = L"Missing embedded shader: ";
+            error += label;
+            return false;
+        }
+
+        HRESULT hr = E_FAIL;
+        if constexpr (std::is_same_v<T, ID3D11VertexShader>)
+        {
+            hr = device_->CreateVertexShader(bytes.data(), bytes.size(), nullptr, &shader);
+        }
+        else if constexpr (std::is_same_v<T, ID3D11PixelShader>)
+        {
+            hr = device_->CreatePixelShader(bytes.data(), bytes.size(), nullptr, &shader);
+        }
+        else if constexpr (std::is_same_v<T, ID3D11ComputeShader>)
+        {
+            hr = device_->CreateComputeShader(bytes.data(), bytes.size(), nullptr, &shader);
+        }
+
+        if (FAILED(hr))
+        {
+            error = FormatError(L"Create shader", hr);
+            error += L" ";
+            error += label;
+            return false;
+        }
+        return true;
+    }
+
+    bool Graphics::Initialize(HWND window, uint32_t width, uint32_t height, bool cpuRendering, std::wstring& error)
+    {
+        window_ = window;
+        width_ = width;
+        height_ = height;
+        cpuRendering_ = cpuRendering;
+
+        UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
+        D3D_FEATURE_LEVEL achieved = D3D_FEATURE_LEVEL_11_0;
+        const auto driver = cpuRendering ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE;
+        HRESULT hr = D3D11CreateDevice(nullptr, driver, nullptr, flags, levels, 2,
+            D3D11_SDK_VERSION, &device_, &achieved, &context_);
+        if (FAILED(hr))
+        {
+            error = FormatError(L"Direct3D 11 device creation", hr);
+            return false;
+        }
+
+        ComPtr<IDXGIFactory2> factory;
+        hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
+        if (FAILED(hr))
+        {
+            error = FormatError(L"DXGI factory creation", hr);
+            return false;
+        }
+
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        desc.Width = width_;
+        desc.Height = height_;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = 2;
+        desc.Scaling = DXGI_SCALING_NONE;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+
+        hr = factory->CreateSwapChainForHwnd(device_.Get(), window_, &desc, nullptr, nullptr, &swapChain_);
+        if (FAILED(hr))
+        {
+            error = FormatError(L"Swap chain creation", hr);
+            return false;
+        }
+        factory->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER);
+
+        ComPtr<IDXGISwapChain2> swapChain2;
+        if (SUCCEEDED(swapChain_.As(&swapChain2)))
+        {
+            swapChain2->SetMaximumFrameLatency(1);
+        }
+
+        hr = swapChain_->GetBuffer(0, IID_PPV_ARGS(&backBuffer_));
+        if (FAILED(hr)) { error = FormatError(L"Back buffer access", hr); return false; }
+        hr = device_->CreateRenderTargetView(backBuffer_.Get(), nullptr, &backBufferRtv_);
+        if (FAILED(hr)) { error = FormatError(L"Back buffer view creation", hr); return false; }
+
+        // Shaders are embedded as compiled bytecode, so startup has no dependency on source files.
+        if (!LoadShader(IDR_SHADER_STAR_VS, L"StarVS", starVS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_STAR_PS, L"StarPS", starPS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_GAS_VS, L"GasVS", gasVS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_GAS_PS, L"GasPS", gasPS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_FULLSCREEN_VS, L"FullscreenVS", fullscreenVS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_COMPOSITE_PS, L"CompositePS", compositePS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_BLOOM_DOWN_PS, L"BloomDownPS", bloomDownPS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_BLOOM_UP_PS, L"BloomUpPS", bloomUpPS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_FINAL_PS, L"FinalPS", finalPS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_ATLAS_CS, L"AtlasCS", atlasCS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_CLOUDS_CS, L"SeedClouds", cloudsCS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_PARTICLE_INTERFACE_PS, L"ParticleInterfacePS", particleInterfacePS_, error)) return false;
+
+        D3D11_BUFFER_DESC interfaceDesc{};
+        interfaceDesc.ByteWidth = 4 * sizeof(float);
+        interfaceDesc.Usage = D3D11_USAGE_DEFAULT;
+        interfaceDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        hr = device_->CreateBuffer(&interfaceDesc, nullptr, &interfaceConstants_);
+        if (FAILED(hr)) { error = FormatError(L"Interface constants", hr); return false; }
+
+        D3D11_BLEND_DESC blendDesc{};
+        blendDesc.RenderTarget[0].BlendEnable = TRUE;
+        blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+        blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+        blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+        blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+        blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+        blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        hr = device_->CreateBlendState(&blendDesc, &additiveBlend_);
+        if (FAILED(hr)) { error = FormatError(L"Blend state creation", hr); return false; }
+
+        D3D11_RASTERIZER_DESC rasterDesc{};
+        rasterDesc.FillMode = D3D11_FILL_SOLID;
+        rasterDesc.CullMode = D3D11_CULL_NONE;
+        rasterDesc.DepthClipEnable = FALSE;
+        rasterDesc.MultisampleEnable = FALSE;
+        rasterDesc.AntialiasedLineEnable = FALSE;
+        hr = device_->CreateRasterizerState(&rasterDesc, &rasterizer_);
+        if (FAILED(hr)) { error = FormatError(L"Rasterizer state creation", hr); return false; }
+
+        D3D11_SAMPLER_DESC samplerDesc{};
+        samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        samplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+        samplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+        samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        samplerDesc.MinLOD = 0.0f;
+        samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+        hr = device_->CreateSamplerState(&samplerDesc, &linearSampler_);
+        if (FAILED(hr)) { error = FormatError(L"Sampler creation", hr); return false; }
+
+        hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, IID_PPV_ARGS(&d2dFactory_));
+        if (FAILED(hr)) { error = FormatError(L"Direct2D factory creation", hr); return false; }
+        hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &dwriteFactory_);
+        if (FAILED(hr)) { error = FormatError(L"DirectWrite factory creation", hr); return false; }
+
+        if (!CreateD2DTarget(error)) return false;
+        return true;
+    }
+
+    bool Graphics::CreateD2DTarget(std::wstring& error)
+    {
+        d2dTarget_.Reset();
+        interfaceView_.Reset();
+        sceneCopyView_.Reset();
+        sceneCopy_.Reset();
+
+        D3D11_TEXTURE2D_DESC desc{};
+        backBuffer_->GetDesc(&desc);
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> interfaceTexture;
+        HRESULT hr = device_->CreateTexture2D(&desc, nullptr, &interfaceTexture);
+        if (FAILED(hr)) { error = FormatError(L"Interface texture allocation", hr); return false; }
+        hr = device_->CreateShaderResourceView(interfaceTexture.Get(), nullptr, &interfaceView_);
+        if (FAILED(hr)) { error = FormatError(L"Interface texture view", hr); return false; }
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        hr = device_->CreateTexture2D(&desc, nullptr, &sceneCopy_);
+        if (FAILED(hr)) { error = FormatError(L"Interface backdrop allocation", hr); return false; }
+        hr = device_->CreateShaderResourceView(sceneCopy_.Get(), nullptr, &sceneCopyView_);
+        if (FAILED(hr)) { error = FormatError(L"Interface backdrop view", hr); return false; }
+
+        ComPtr<IDXGISurface> surface;
+        hr = interfaceTexture.As(&surface);
+        if (FAILED(hr)) { error = FormatError(L"Direct2D surface access", hr); return false; }
+
+        const D2D1_RENDER_TARGET_PROPERTIES properties = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.0f, 96.0f, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_FEATURE_LEVEL_DEFAULT);
+        hr = d2dFactory_->CreateDxgiSurfaceRenderTarget(surface.Get(), &properties, &d2dTarget_);
+        if (FAILED(hr)) { error = FormatError(L"Direct2D render target creation", hr); return false; }
+        return true;
+    }
+
+    bool Graphics::Resize(uint32_t width, uint32_t height)
+    {
+        if (!swapChain_ || width == 0 || height == 0) return true;
+        if (width == width_ && height == height_) return true;
+
+        context_->OMSetRenderTargets(0, nullptr, nullptr);
+        d2dTarget_.Reset();
+        backBufferRtv_.Reset();
+        backBuffer_.Reset();
+
+        const HRESULT hr = swapChain_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
+        if (FAILED(hr)) return false;
+
+        width_ = width;
+        height_ = height;
+        if (FAILED(swapChain_->GetBuffer(0, IID_PPV_ARGS(&backBuffer_)))) return false;
+        if (FAILED(device_->CreateRenderTargetView(backBuffer_.Get(), nullptr, &backBufferRtv_))) return false;
+
+        std::wstring error;
+        return CreateD2DTarget(error);
+    }
+
+    void Graphics::Present(bool vsync)
+    {
+        swapChain_->Present(vsync ? 1 : 0, 0);
+    }
+
+    void Graphics::DrawParticleInterface(float dpi, float time)
+    {
+        const float constants[4] = {
+            static_cast<float>(width_), static_cast<float>(height_), dpi, time
+        };
+        context_->CopyResource(sceneCopy_.Get(), backBuffer_.Get());
+        context_->UpdateSubresource(interfaceConstants_.Get(), 0, nullptr, constants, 0, 0);
+
+        ID3D11RenderTargetView* target = backBufferRtv_.Get();
+        ID3D11ShaderResourceView* sources[] = { interfaceView_.Get(), sceneCopyView_.Get() };
+        ID3D11Buffer* buffer = interfaceConstants_.Get();
+        ID3D11SamplerState* sampler = linearSampler_.Get();
+        const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, constants[0], constants[1], 0.0f, 1.0f };
+        context_->RSSetViewports(1, &viewport);
+        context_->RSSetState(rasterizer_.Get());
+        context_->IASetInputLayout(nullptr);
+        context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context_->OMSetRenderTargets(1, &target, nullptr);
+        context_->VSSetShader(fullscreenVS_.Get(), nullptr, 0);
+        context_->PSSetShader(particleInterfacePS_.Get(), nullptr, 0);
+        context_->PSSetShaderResources(0, 2, sources);
+        context_->PSSetSamplers(0, 1, &sampler);
+        context_->PSSetConstantBuffers(3, 1, &buffer);
+        context_->Draw(3, 0);
+
+        ID3D11ShaderResourceView* nullSources[2]{};
+        context_->PSSetShaderResources(0, 2, nullSources);
+        context_->OMSetRenderTargets(0, nullptr, nullptr);
+    }
+
+    void Graphics::Shutdown()
+    {
+        d2dTarget_.Reset();
+        interfaceView_.Reset();
+        interfaceConstants_.Reset();
+        sceneCopyView_.Reset();
+        sceneCopy_.Reset();
+        dwriteFactory_.Reset();
+        d2dFactory_.Reset();
+        linearSampler_.Reset();
+        rasterizer_.Reset();
+        additiveBlend_.Reset();
+        cloudsCS_.Reset();
+        atlasCS_.Reset();
+        finalPS_.Reset();
+        particleInterfacePS_.Reset();
+        bloomUpPS_.Reset();
+        bloomDownPS_.Reset();
+        compositePS_.Reset();
+        fullscreenVS_.Reset();
+        gasPS_.Reset();
+        gasVS_.Reset();
+        starPS_.Reset();
+        starVS_.Reset();
+        backBufferRtv_.Reset();
+        backBuffer_.Reset();
+        swapChain_.Reset();
+        if (context_) context_->ClearState();
+        context_.Reset();
+        device_.Reset();
+    }
+}

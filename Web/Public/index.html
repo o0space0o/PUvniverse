@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#060a16">
+  <meta name="description" content="Fly through the PUvniverse observatory in your browser.">
+  <title>PUvniverse</title>
+  <link rel="icon" href="./Star.png" type="image/png">
+  <link rel="stylesheet" href="./Observatory.css">
+  <script type="module" src="./Observatory.js"></script>
+</head>
+<body>
+  <main id="observatory" aria-label="PUvniverse" tabindex="-1">
+    <canvas id="field" aria-hidden="true"></canvas>
+    <canvas id="orbits" aria-hidden="true"></canvas>
+    <header id="titlebar" class="titlebar">
+      <canvas id="mark" width="72" height="72" aria-hidden="true"></canvas>
+      <h1><span data-particles>PUvniverse</span></h1>
+      <nav class="links" aria-label="Resources">
+        <a href="https://github.com/o0space0o/PUvniverse"><span data-particles>GitHub</span></a>
+        <a href="mailto:o0webspace0o@gmail.com" aria-label="Email support" title="o0webspace0o@gmail.com"><span data-particles>Support</span></a>
+        <span data-particles title="The optional Microsoft Store donation purchase is pending. The app is free on GitHub and in the browser.">Store pending</span>
+      </nav>
+      <div class="window-actions">
+        <button type="button" class="action" data-action="still" aria-label="Render 4K still" title="Render 4K still (F12)"><span data-particles aria-hidden="true">▣</span></button>
+        <button type="button" class="action" data-action="hide" aria-label="Hide interface" title="Hide interface (Tab)"><span data-particles aria-hidden="true">⊙</span></button>
+        <button type="button" class="action window-button" data-action="minimize" aria-label="Minimize observatory" title="Minimize observatory"><span data-particles aria-hidden="true">−</span></button>
+        <button type="button" class="action window-button" data-action="fullscreen" aria-label="Maximize observatory" title="Maximize observatory (F11)"><span data-particles aria-hidden="true">□</span></button>
+        <button type="button" class="action window-button" data-action="close" aria-label="Close observatory" title="Close observatory"><span data-particles aria-hidden="true">×</span></button>
+      </div>
+    </header>
+
+    <div id="interface" class="interface">
+      <section id="flight" class="panel flight" aria-labelledby="flight-title">
+        <div class="panel-heading"><span class="panel-icon" data-particles aria-hidden="true">✧</span><h2 id="flight-title"><span data-particles>Flight deck</span></h2></div>
+        <div class="region">
+          <div class="muted"><span data-particles>Current region</span></div>
+          <strong id="region-name" data-particles>Region</strong>
+          <div id="region-detail" class="muted" data-particles></div>
+        </div>
+        <div class="flight-toggles">
+          <button type="button" role="switch" aria-checked="false" class="toggle" data-action="autoFlight"><span data-particles>Auto flight</span><i aria-hidden="true"></i></button>
+          <button type="button" role="switch" aria-checked="false" class="toggle" data-action="paused"><span data-particles>Pause motion</span><i aria-hidden="true"></i></button>
+        </div>
+        <div id="flight-sliders" class="sliders"></div>
+        <div class="hints">
+          <span data-particles>Drag in space to look around</span>
+          <span data-particles>W A S D fly · E / Q up / down · Shift boost</span>
+          <span data-particles>F auto flight · Tab hides interface</span>
+        </div>
+        <button type="button" class="panel-button reset" data-action="reset"><span data-particles aria-hidden="true">↶</span><span data-particles>Reset view</span></button>
+      </section>
+
+      <section id="generator" class="panel generator" aria-label="Universe settings">
+        <div class="panel-heading">
+          <span class="panel-icon" data-particles aria-hidden="true">✦</span>
+          <button type="button" role="switch" aria-checked="false" class="toggle" data-action="experimentalOrbits"><span data-particles>Experimental orbits</span><i aria-hidden="true"></i></button>
+        </div>
+        <fieldset class="palette-group">
+          <legend><span data-particles>Palette</span></legend>
+          <div class="segment-row" id="palettes"></div>
+        </fieldset>
+        <fieldset class="quality-group">
+          <legend><span data-particles>Particle quality</span></legend>
+          <div class="segment-row" id="qualities"></div>
+        </fieldset>
+        <p id="particle-caption" class="muted" data-particles></p>
+        <div id="generator-sliders" class="sliders"></div>
+        <button type="button" class="panel-button capture" data-action="still"><span data-particles aria-hidden="true">▣</span><span data-particles>Render 4K still</span></button>
+        <p class="save-hint muted"><span data-particles>F12 · Downloads a 4K PNG</span></p>
+      </section>
+      <aside class="telemetry" aria-label="Rendering telemetry">
+        <span class="signal" aria-hidden="true"></span>
+        <span id="fps" data-particles>0 fps</span>
+        <span id="milliseconds" data-particles>0.0 ms</span>
+        <span id="particle-total" data-particles>0K particles</span>
+        <span id="grid" data-particles>Ultra · 0.75× grid</span>
+        <span id="resolution" data-particles>WebGL 2</span>
+      </aside>
+    </div>
+    <div id="toast" class="toast" role="status" hidden><span data-particles></span></div>
+    <div id="closed" class="toast closed" hidden>
+      <button type="button" class="panel-button" data-action="resume"><span data-particles>Resume PUvniverse</span></button>
+    </div>
+    <p id="error" class="toast" role="alert" hidden></p>
+    <noscript><p class="toast">Enable JavaScript to run the observatory.</p></noscript>
+  </main>
+</body>
+</html>

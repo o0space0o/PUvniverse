@@ -1,0 +1,5 @@
+/Build/
+/Web/.wrangler/
+/Web/node_modules/
+/Web/.dev.vars*
+/Web/.env*

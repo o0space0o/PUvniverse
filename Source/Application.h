@@ -1,0 +1,88 @@
+#pragma once
+
+#include "Camera.h"
+#include "Graphics.h"
+#include "Interface.h"
+#include "Renderer.h"
+#include "Settings.h"
+#include "Universe.h"
+
+#include <windows.h>
+
+#include <cstdint>
+#include <string>
+
+namespace star
+{
+    class Application
+    {
+    public:
+        int Run(HINSTANCE instance, int showCommand, bool cpuRendering);
+
+    private:
+        bool CreateMainWindow(int showCommand, std::wstring& error);
+        bool InitializeSystems(bool cpuRendering, std::wstring& error);
+        void Shutdown();
+        void Loop();
+        void UpdateSimulation(float deltaTime);
+        void RenderOnce();
+        void ProcessActions(uint32_t actions);
+        void RequestStill();
+
+        void ToggleFullscreen();
+        void SetFullscreen(bool enable);
+        void ResetView();
+
+        void OnMouseMove(LPARAM lParam);
+        void OnNonClientMouseMove(LPARAM lParam);
+        void OnLeftButtonDown(LPARAM lParam);
+        void OnLeftButtonUp(LPARAM lParam);
+        void OnMouseWheel(WPARAM wParam, LPARAM lParam);
+        void OnKeyDown(WPARAM key);
+        void BeginLookDrag();
+        void EndLookDrag();
+        void UpdateCursor();
+        void OnResize(uint32_t width, uint32_t height);
+
+        float ToDipX(int pixelX) const { return static_cast<float>(pixelX) / dpiScale_; }
+        float ToDipY(int pixelY) const { return static_cast<float>(pixelY) / dpiScale_; }
+        void ApplyDpi(float dpiScale);
+
+        static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
+        LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
+
+        HINSTANCE instance_ = nullptr;
+        HWND window_ = nullptr;
+        bool systemsReady_ = false;
+        bool running_ = true;
+        bool inSizeMove_ = false;
+        bool fullscreen_ = false;
+        bool lookDragging_ = false;
+        bool uiCaptured_ = false;
+        bool trackingMouse_ = false;
+
+        POINT lookCenter_{};
+        float dpiScale_ = 1.0f;
+
+        WINDOWPLACEMENT savedPlacement_{};
+        LONG_PTR savedStyle_ = 0;
+
+        Graphics graphics_;
+        Renderer renderer_;
+        Interface ui_;
+        Camera camera_;
+        Universe universe_;
+        Settings settings_;
+        RegionInfo region_;
+
+        float universeTime_ = 0.0f;
+        float smoothedFps_ = 60.0f;
+        float smoothedFrameMs_ = 16.7f;
+        float uiDelta_ = 0.016f;
+        uint64_t lastCounter_ = 0;
+        uint64_t counterFrequency_ = 1;
+
+        static constexpr wchar_t kWindowClass[] = L"PUvniverse observatory window";
+        static constexpr wchar_t kWindowTitle[] = L"PUvniverse";
+    };
+}

@@ -1,0 +1,103 @@
+:root {
+  color-scheme: dark;
+  background: #060a16;
+  color: #f2f6ff;
+  font: 16px/1.65 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --starlight: #a4edf2;
+  --grain: radial-gradient(circle, #aacdff29 .55px, transparent .85px);
+}
+
+*, *::before { box-sizing: border-box; }
+
+body {
+  min-height: 100svh;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  isolation: isolate;
+  margin: 0;
+  padding: clamp(16px, 3.5vw, 52px);
+  background: radial-gradient(ellipse at 82% 18%, #1a3840, transparent 63%),
+    radial-gradient(ellipse at 18% 82%, #202c53, #060a16 66%);
+}
+
+#privacy-sky {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+
+#privacy-sky.ready { opacity: 1; }
+
+body::before {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(180deg, #030814ba, #03081426 30%, #03081485);
+  content: "";
+}
+
+.privacy-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.privacy-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 650;
+  text-shadow: 0 1px 5px #000;
+}
+
+#privacy-mark {
+  width: 32px;
+  height: 32px;
+  border: 1px dotted #a7d6fe91;
+  border-radius: 9px;
+  background: var(--grain) 0 0 / 3px 3px, #13273f;
+}
+
+a { color: var(--starlight); text-underline-offset: .2em; }
+a:focus-visible { outline: 2px dotted var(--starlight); outline-offset: 4px; }
+
+.privacy-return {
+  padding: 6px 10px;
+  border: 1px dotted #b1dbfc9c;
+  border-radius: 7px;
+  color: #eff8ff;
+  background: #0a1626d9;
+  font-size: .875rem;
+  text-decoration: none;
+}
+
+.privacy-return:hover { border-color: var(--starlight); }
+
+main {
+  align-self: center;
+  width: min(100%, 42rem);
+  margin: clamp(32px, 8vh, 105px) auto;
+  padding: clamp(24px, 6vw, 56px);
+  border: 1px dotted #9bd8ff8a;
+  border-radius: 18px;
+  background: var(--grain) 0 0 / 4px 4px, linear-gradient(160deg, #111e32, #080f1e 72%);
+  box-shadow: 0 18px 65px #020510bd;
+}
+
+h1 {
+  margin: 0;
+  font: 650 clamp(30px, 5vw, 52px)/1.08 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+}
+
+p { margin: 1.12em 0; color: #d3def0; }
+p:last-child {
+  margin-bottom: 0;
+  padding-top: 1.12em;
+  border-top: 1px dotted #9bd8ff64;
+}
+p a { overflow-wrap: anywhere; }

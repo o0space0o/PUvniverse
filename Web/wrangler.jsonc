@@ -1,0 +1,11 @@
+{
+  "name": "puvniverse",
+  "compatibility_date": "2026-12-19",
+  "workers_dev": true,
+  "routes": [
+    { "pattern": "o0space0o.app/*", "zone_name": "o0space0o.app" }
+  ],
+  "assets": {
+    "directory": "./Public"
+  }
+}

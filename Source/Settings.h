@@ -1,0 +1,105 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace star
+{
+    enum class Quality : int
+    {
+        high = 0,
+        ultra = 1,
+        astronomical = 2,
+        count = 3
+    };
+
+    enum class Palette : int
+    {
+        nursery = 0,
+        verdant = 1,
+        ember = 2,
+        adaptive = 3,
+        count = 4
+    };
+
+    struct QualityProfile
+    {
+        const wchar_t* label;
+        int gasPerCell;
+        int gasSide;
+        int starCount[3];
+        float volumeScale;
+    };
+
+    inline constexpr int kGasCellsPerAxis = 3;
+    inline constexpr int kGasCellCount = kGasCellsPerAxis * kGasCellsPerAxis * kGasCellsPerAxis;
+    inline constexpr float kCellSize = 700.0f;
+    inline constexpr float kSectorSize = 4096.0f;
+
+    inline constexpr float kSpeedMin = 4.0f;
+    inline constexpr float kSpeedMax = 160.0f;
+    inline constexpr float kFovMin = 38.0f;
+    inline constexpr float kFovMax = 104.0f;
+    inline constexpr float kMotionMin = 0.0f;
+    inline constexpr float kMotionMax = 2.5f;
+    inline constexpr float kDensityMin = 0.45f;
+    inline constexpr float kDensityMax = 1.55f;
+    inline constexpr float kStarMin = 0.35f;
+    inline constexpr float kStarMax = 1.65f;
+    inline constexpr float kExposureMin = -2.0f;
+    inline constexpr float kExposureMax = 2.0f;
+    inline constexpr float kBloomMin = 0.0f;
+    inline constexpr float kBloomMax = 1.4f;
+
+    inline const QualityProfile& GetQualityProfile(Quality quality)
+    {
+        static constexpr QualityProfile profiles[static_cast<int>(Quality::count)] = {
+            { L"High", 1728, 12, { 66000, 29000, 7500 }, 0.60f },
+            { L"Ultra", 4096, 16, { 148000, 64000, 16000 }, 0.75f },
+            { L"Astronomical", 8000, 20, { 330000, 140000, 34000 }, 1.00f },
+        };
+        return profiles[static_cast<int>(quality)];
+    }
+
+    struct Settings
+    {
+        Quality quality = Quality::ultra;
+        Palette palette = Palette::nursery;
+
+        float flightSpeed = 26.0f;
+        float fieldOfView = 68.0f;
+        float motionSpeed = 1.0f;
+        float density = 1.0f;
+        float starRichness = 1.0f;
+        float exposure = 0.0f;
+        float bloom = 0.55f;
+
+        bool autoFlight = false;
+        bool paused = false;
+        bool hideInterface = false;
+        bool experimentalOrbits = false;
+    };
+
+    inline float SpeedToNormalized(float speed)
+    {
+        return std::log(speed / kSpeedMin) / std::log(kSpeedMax / kSpeedMin);
+    }
+
+    inline float NormalizedToSpeed(float t)
+    {
+        t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+        return kSpeedMin * std::pow(kSpeedMax / kSpeedMin, t);
+    }
+
+    inline int RandomInt(uint32_t index, uint32_t salt)
+    {
+        std::uint32_t x = static_cast<std::uint32_t>(index) * 0x9E3779B9u + static_cast<std::uint32_t>(salt) * 0x85EBCA6Bu;
+        x ^= x >> 16;
+        x *= 0x7FEB352Du;
+        x ^= x >> 15;
+        x *= 0x846CA68Bu;
+        x ^= x >> 16;
+        return static_cast<int>(x & 0x7FFFFFFFu);
+    }
+}

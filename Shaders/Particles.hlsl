@@ -1,0 +1,806 @@
+// PUvniverse particle engine.
+// The material stays with each particle as it moves.
+
+struct CloudFrame
+{
+    float4 x;
+    float4 y;
+    float4 z;
+};
+
+cbuffer Frame : register(b0)
+{
+    float4 cloudCenter;   // xyz = rest center in cells, w = universe time
+    float4 cloudOffset;   // xyz = material sample region, w = initialize all sites
+    float4 starOffset[3]; // xyz = camera offset in layer, w = wrap period
+    float4 camRight;      // xyz = right, w = aspect
+    float4 camUp;         // xyz = up, w = projScaleY
+    float4 camForward;    // xyz = forward, w = near
+    float4 viewport;      // xy = target size in pixels, zw = inverse size
+    float4 quality;       // x = density scale, y = star richness, z = pixel scale
+    float4 palette[4];    // cool, pale, warm, accent
+    float4 tuning;        // x = particle weight, y = size scale, z = cell size, w = star richness ceiling
+    int4 counts;          // x = gas per cell, y = gas side, z = cells per axis, w = seed
+    int4 counts2;         // x = gas cell count, y..w = star budgets per layer
+    CloudFrame cloudFrames[7];
+    float4 shutterRotation; // camera-local angle swept during the exposure
+    float4 shutterTravel;   // camera-local distance traveled during the exposure
+};
+
+static const float kTwoPi = 6.28318530718;
+
+// ---------------------------------------------------------------------------
+// Hashing and value noise. The hash is the sine-free variant by Dave Hoskins,
+// which avoids driver-dependent sine precision and stays stable on tile GPUs.
+// ---------------------------------------------------------------------------
+float3 Hash33(float3 p)
+{
+    p = frac(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return frac((p.xxy + p.yxx) * p.zyx);
+}
+
+float Hash31(float3 p)
+{
+    p = frac(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return frac((p.x + p.y) * p.z);
+}
+
+float3 NoiseVec(float3 p)
+{
+    int3 i = (int3)floor(p);
+    float3 f = frac(p);
+    float3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+    float3 a = Hash33(float3(i));
+    float3 b = Hash33(float3(i + int3(1, 0, 0)));
+    float3 c = Hash33(float3(i + int3(0, 1, 0)));
+    float3 d = Hash33(float3(i + int3(1, 1, 0)));
+    float3 e = Hash33(float3(i + int3(0, 0, 1)));
+    float3 g = Hash33(float3(i + int3(1, 0, 1)));
+    float3 h = Hash33(float3(i + int3(0, 1, 1)));
+    float3 k = Hash33(float3(i + int3(1, 1, 1)));
+
+    float3 x00 = lerp(a, b, u.x);
+    float3 x10 = lerp(c, d, u.x);
+    float3 x01 = lerp(e, g, u.x);
+    float3 x11 = lerp(h, k, u.x);
+    return lerp(lerp(x00, x10, u.y), lerp(x01, x11, u.y), u.z);
+}
+
+float NoiseS(float3 p)
+{
+    return NoiseVec(p).x;
+}
+
+float Fbm3S(float3 p)
+{
+    float sum = 0.0;
+    sum += 0.5000 * NoiseS(p);
+    p = p * 2.03 + float3(17.1, 9.2, 13.7);
+    sum += 0.2500 * NoiseS(p);
+    p = p * 2.01 + float3(5.3, 21.7, 8.9);
+    sum += 0.1250 * NoiseS(p);
+    return sum * (1.0 / 0.875);
+}
+
+float Fbm4S(float3 p)
+{
+    float sum = 0.0;
+    sum += 0.50000 * NoiseS(p);
+    p = p * 2.03 + float3(17.1, 9.2, 13.7);
+    sum += 0.25000 * NoiseS(p);
+    p = p * 2.01 + float3(5.3, 21.7, 8.9);
+    sum += 0.12500 * NoiseS(p);
+    p = p * 1.99 + float3(11.9, 3.1, 27.3);
+    sum += 0.06250 * NoiseS(p);
+    return sum * (1.0 / 0.9375);
+}
+
+float3 Fbm3Vec(float3 p)
+{
+    float3 sum = 0.5 * NoiseVec(p);
+    p = p * 2.03 + float3(17.1, 9.2, 13.7);
+    sum += 0.25 * NoiseVec(p);
+    p = p * 2.01 + float3(5.3, 21.7, 8.9);
+    sum += 0.125 * NoiseVec(p);
+    return sum * (1.0 / 0.875);
+}
+
+// ---------------------------------------------------------------------------
+// Volumetric content generator.
+// Continuous fields in world space create seamless infinite regions:
+//   warp   : three-octave vector fBm domain warp
+//   base   : four-octave fBm cloud body
+//   detail : three-octave fBm interior texture
+//   bubble : three-octave fBm ionization cavity
+//   ridge  : ridged fBm (1 - |2n - 1|) for filaments and dust lanes
+// Density combines gas, cavity rim and filaments; dust collects along contours.
+// ---------------------------------------------------------------------------
+struct Fields
+{
+    float density;
+    float cloud;
+    float detail;
+    float cavity;
+    float rim;
+    float filament;
+    float dust;
+    float dustFraction;
+};
+
+Fields EvaluateFields(float3 worldInCells)
+{
+    const float3 q = worldInCells + float3(3.17, 1.91, 7.09);
+
+    const float3 wt = Fbm3Vec(q * 1.12 + float3(7.3, 0.0, 0.0));
+    const float3 qw = q + (wt - 0.5) * 1.42;
+
+    const float base = Fbm4S(qw * 0.94 + 11.3);
+    const float detail = Fbm3S(qw * 2.80 + (wt - 0.5) * 1.55 + 23.7);
+    const float bubble = Fbm3S(q * 0.60 + 47.1);
+    const float ridgeRaw = Fbm3S(qw * 1.82 + 31.9);
+    const float ridge = 1.0 - abs(2.0 * ridgeRaw - 1.0);
+
+    const float cavity = smoothstep(0.505, 0.615, bubble);
+    const float rimDistance = (bubble - 0.505) / 0.030;
+    const float rim = exp(-rimDistance * rimDistance);
+
+    float cloud = smoothstep(0.405, 0.675, base + (detail - 0.5) * 0.42);
+    cloud *= 1.0 - 0.94 * cavity;
+
+    float filament = smoothstep(0.84, 0.985, ridge * (0.72 + 0.50 * detail));
+    filament *= 1.0 - 0.52 * cavity;
+
+    float density = cloud * (0.52 + 0.62 * detail);
+    density += rim * (0.26 + 0.58 * filament);
+    density += filament * 0.62;
+    density *= 1.0 - 0.80 * cavity;
+    density = saturate(density);
+
+    const float lane = 1.0 - abs(2.0 * detail - 1.0);
+    float dust = smoothstep(0.72, 0.965, lane) * smoothstep(0.40, 0.67, base) * (1.0 - 0.60 * cavity);
+    dust = saturate(dust + 0.30 * filament * smoothstep(0.45, 0.66, detail));
+
+    Fields f;
+    f.density = density;
+    f.cloud = cloud;
+    f.detail = detail;
+    f.cavity = cavity;
+    f.rim = rim;
+    f.filament = filament;
+    f.dust = dust;
+    f.dustFraction = saturate(0.10 + 0.62 * dust + 0.16 * filament);
+    return f;
+}
+
+float4 PaletteWeights(const Fields f)
+{
+    // Store the four mixing weights so changing palette preserves the material.
+    const float detailTrend = smoothstep(0.45, 0.88, f.detail);
+    const float accent = 0.24 * detailTrend * f.cloud;
+    float4 weights = float4(1.0 - accent, 0.0, 0.0, accent);
+    weights = lerp(weights, float4(0, 1, 0, 0), saturate(0.90 * f.cavity + 0.42 * f.rim));
+    const float filament = saturate(1.12 * f.filament + 0.34 * f.rim);
+    weights = lerp(weights, float4(0, 0, 1, 0), filament * 0.92);
+    const float tips = saturate(f.filament * smoothstep(0.60, 0.92, f.detail) * 0.62 + f.rim * 0.22);
+    return lerp(weights, float4(0, 1, 0, 0), tips);
+}
+
+// ---------------------------------------------------------------------------
+// Star field. A blackbody spectrum and a steep flux law drive each star, with
+// compact gaussians for the core and analytic diffraction spikes for beacons.
+// ---------------------------------------------------------------------------
+float3 BlackbodySrgb(float kelvin)
+{
+    const float t = clamp(kelvin / 100.0, 10.0, 400.0);
+    float r;
+    float g;
+    float b;
+    if (t <= 66.0)
+    {
+        r = 255.0;
+        g = 99.4708025861 * log(t) - 161.1195681661;
+        b = t <= 19.0 ? 0.0 : 138.5177312231 * log(t - 10.0) - 305.0447927307;
+    }
+    else
+    {
+        r = 329.698727446 * pow(max(t - 60.0, 0.0001), -0.1332047592);
+        g = 288.1221695283 * pow(max(t - 60.0, 0.0001), -0.0755148492);
+        b = 255.0;
+    }
+    return saturate(float3(r, g, b) / 255.0);
+}
+
+float3 SrgbToLinear(float3 c)
+{
+    return pow(max(c, 0.0), 2.2);
+}
+
+float CoolStarOutburst(float3 seed, float time)
+{
+    // One asynchronous event slot per 96 simulated seconds. Keep both ends
+    // of each slot dark so crossing a slot boundary cannot change the image.
+    const float clock = time + 150.0 * seed.x;
+    const float slot = floor(clock / 96.0);
+    const float3 event = Hash33(seed * 37.13 + float3(slot, 3.2, 6.7));
+    const float age = clock - 96.0 * slot - (5.0 + 54.0 * event.x);
+    const float rise = lerp(2.4, 6.0, event.y);
+    const float cooling = exp(-max(age - rise, 0.0) / lerp(3.5, 6.5, seed.y));
+    return lerp(0.20, 0.48, event.z) * smoothstep(0.0, rise, age)
+        * cooling * (1.0 - smoothstep(24.0, 30.0, age));
+}
+
+float2 ProjectShutter(float2 view, float depth, float focalPixels, float pixelScale)
+{
+    // First-order projection of the star's earlier position during exposure.
+    const float3 earlier = cross(shutterRotation.xyz, float3(view, depth)) + shutterTravel.xyz;
+    const float2 shift = (earlier.xy - (view / depth) * earlier.z) * (focalPixels / depth);
+    const float extent = length(shift);
+    if (extent <= 0.28 * pixelScale) return float2(0.0, 0.0);
+    return shift * (smoothstep(0.28, 0.65, extent / pixelScale) * min(1.0, 4.5 * pixelScale / extent));
+}
+
+struct StarVaryings
+{
+    float4 position : SV_Position;
+    float2 local : TEXCOORD0;
+    nointerpolation float3 color : TEXCOORD1;
+    nointerpolation float3 shape : TEXCOORD2; // x = peak flux, y = core sigma, z = halo scale
+    nointerpolation float4 spikes : TEXCOORD3; // x = sensor reach, y = strength, z = focal scale, w = spectral spread
+    nointerpolation float halfSize : TEXCOORD4;
+    nointerpolation float2 incidence : TEXCOORD5; // transverse components of the unit ray in camera space
+    nointerpolation float2 motion : TEXCOORD6; // earlier image position relative to the current center
+    nointerpolation float kind : TEXCOORD7; // 0 = star, 1 = deep-field meteor
+};
+
+// Visible meteoritic emission families. Mix them in linear light.
+float3 MeteorMaterial(float u)
+{
+    if (u < 0.29) return float3(1.00, 0.63, 0.17); // sodium
+    if (u < 0.55) return float3(0.20, 0.88, 0.64); // magnesium
+    if (u < 0.79) return float3(0.50, 0.68, 1.00); // iron line blend
+    if (u < 0.92) return float3(0.63, 0.41, 1.00); // ionized calcium
+    return float3(0.36, 1.00, 0.38);                // nickel
+}
+
+void SetMeteorVertex(uint vertexId, uint slot, inout StarVaryings o)
+{
+    o.kind = 1.0;
+
+    // Stagger the slots across the sky and hash a new trajectory every cycle.
+    const float fSlot = float(slot) + 0.371;
+    const float period = lerp(6.0, 13.0, Hash31(float3(fSlot, 3.1, 7.7)));
+    const float phase = Hash31(float3(fSlot, 11.3, 5.9));
+    const float clock = cloudCenter.w / period + phase;
+    const float cycle = floor(clock);
+    const float age = (clock - cycle) * period;
+    const float3 event = Hash33(float3(fSlot * 17.3 + cycle * 1.7, cycle * 3.1 + 4.2, fSlot * 0.91 + cycle * 2.3));
+    const float duration = lerp(0.50, 1.85, event.x);
+    const float wakeDuration = lerp(0.045, 0.115, event.y);
+    if (age >= duration + wakeDuration) return;
+
+    const float3 location = Hash33(float3(fSlot * 5.1 + cycle * 4.7 + 8.6, cycle * 0.59 + fSlot * 2.2, 7.7));
+    const float3 flight = Hash33(float3(fSlot * 9.3 + cycle * 2.9 + 2.6, cycle * 7.1 + 1.3, fSlot * 1.7 + cycle * 0.4));
+    const float azimuth = kTwoPi * flight.x;
+    const float vertical = 2.0 * flight.y - 1.0;
+    const float horizontal = sqrt(max(1.0 - vertical * vertical, 0.0));
+    const float3 direction = float3(horizontal * cos(azimuth), vertical, horizontal * sin(azimuth));
+    const float3 velocity = direction * lerp(1400.0, 3600.0, flight.z);
+
+    // Reuse the distant star layer's world offset. Only the event midpoint
+    // wraps. Both ends of the wake stay on the same straight 3D trajectory.
+    const float span = starOffset[0].w;
+    float3 midpoint = (location - 0.5) * span - starOffset[0].xyz;
+    midpoint -= span * floor(midpoint / span + 0.5);
+    const float3 edge = abs(midpoint);
+    const float tileFade = 1.0 - smoothstep(0.42, 0.50, max(edge.x, max(edge.y, edge.z)) / span);
+    if (tileFade <= 0.0001) return;
+    const float3 head = midpoint + velocity * (age - 0.5 * duration);
+    const float history = min(age, wakeDuration);
+    const float3 tail = head - velocity * history;
+    const float distance = length(head);
+    if (distance <= 450.0) return;
+
+    const float pixel = quality.z;
+    const float maxLength = 30.0 * pixel;
+    const float width = lerp(0.46, 0.30, smoothstep(1200.0, 5600.0, distance)) * pixel;
+    const float pad = 3.0 * width + 1.5;
+    const float2 projection = float2(camUp.w / camRight.w, camUp.w);
+    const float headDepth = dot(head, camForward.xyz);
+    if (headDepth <= camForward.w) return;
+    const float2 headNdc = float2(dot(head, camRight.xyz), dot(head, camUp.xyz)) * projection / headDepth;
+    if (any(abs(headNdc) > 1.0 + (maxLength + pad) * viewport.zw * 2.0)) return;
+
+    const float tailDepth = dot(tail, camForward.xyz);
+    if (tailDepth <= camForward.w) return;
+    const float2 tailNdc = float2(dot(tail, camRight.xyz), dot(tail, camUp.xyz)) * projection / tailDepth;
+    const float2 delta = (tailNdc - headNdc) * viewport.xy * 0.5;
+    const float projectedLength = length(delta);
+    if (projectedLength <= 0.22 * pixel) return;
+    // Near flybys and wide-angle edges can magnify the projected wake.
+    const float ratio = projectedLength / maxLength;
+    const float visibleFraction = rsqrt(1.0 + ratio * ratio);
+    const float lenPx = projectedLength * visibleFraction;
+    const float2 axis = delta / projectedLength;
+    const float2 acrossAxis = float2(-axis.y, axis.x);
+    const float along = lerp(-pad, lenPx + pad, (vertexId & 1u) != 0u ? 1.0 : 0.0);
+    const float across = (vertexId & 2u) != 0u ? pad : -pad;
+    const float2 offset = axis * along + acrossAxis * across;
+
+    const float brightnessSeed = Hash31(float3(fSlot * 3.7 + cycle * 1.3, 6.2, 4.8));
+    const float distanceFade = smoothstep(450.0, 900.0, distance)
+        * lerp(1.0, 0.54, smoothstep(1300.0, 6200.0, distance));
+    const float directionFade = smoothstep(0.22, 0.92, projectedLength / pixel);
+    const float brightness = lerp(0.52, 1.32, brightnessSeed) * tileFade * distanceFade * directionFade;
+    const float3 material = MeteorMaterial(event.z);
+    const float3 trace = MeteorMaterial(brightnessSeed);
+    o.position = float4(headNdc + offset * viewport.zw * 2.0, 0.5, 1.0);
+    o.local = float2(along, across);
+    o.color = lerp(material, trace, 0.16);
+    o.shape = float3(brightness, width, lenPx);
+    o.spikes = float4(lerp(0.16, 0.34, flight.z), age, history, duration);
+    o.incidence = float2(visibleFraction, tailDepth / headDepth);
+}
+
+StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
+{
+    StarVaryings o;
+    o.position = float4(2.0, 2.0, 2.0, 1.0);
+    o.local = float2(0.0, 0.0);
+    o.color = float3(0.0, 0.0, 0.0);
+    o.shape = float3(0.0, 0.0, 0.0);
+    o.spikes = float4(0.0, 0.0, 1.0, 1.0);
+    o.halfSize = 0.0;
+    o.incidence = float2(0.0, 0.0);
+    o.motion = float2(0.0, 0.0);
+    o.kind = 0.0;
+
+    const uint n0 = (uint)counts2.y;
+    const uint n1 = (uint)counts2.z;
+    const uint n2 = (uint)counts2.w;
+    const uint total = n0 + n1 + n2;
+    if (instanceId >= total)
+    {
+        SetMeteorVertex(vertexId, instanceId - total, o);
+        return o;
+    }
+
+    uint layer = 0u;
+    uint k = instanceId;
+    if (k >= n0) { k -= n0; layer = 1u; }
+    if (layer == 1u && k >= n1) { k -= n1; layer = 2u; }
+
+    const float3 h = Hash33(float3(k * 0.731 + 0.137, layer * 17.3 + 4.1, counts.w * 0.317 + 9.7));
+    const float3 h2 = Hash33(h * 91.7 + float3(1.3, 7.9, 4.4) + layer * 13.1);
+    const float3 h3 = Hash33(h * 47.3 + float3(7.1, 3.7, 11.9) + layer * 5.3);
+
+    const float richnessChance = saturate(quality.y / max(tuning.w, 0.001));
+    const float cubeSize = starOffset[layer].w;
+    float3 rel = h * cubeSize - starOffset[layer].xyz;
+    rel -= cubeSize * round(rel / cubeSize);
+
+    // A cube wrapped around the camera holds more stars toward its corners. Weighting by the
+    // cubed largest direction component makes the sky density uniform in every direction.
+    const float depth = dot(rel, camForward.xyz);
+    if (depth <= camForward.w) return o;
+    const float inverseDistance = rsqrt(max(dot(rel, rel), 1.0e-8));
+    const float3 dir = rel * inverseDistance;
+    const float axisMax = max(abs(dir.x), max(abs(dir.y), abs(dir.z)));
+    const float spread = min(axisMax * axisMax * axisMax / 0.42, 1.0);
+    const float gate = richnessChance * spread - h2.x;
+    if (gate <= 0.0) return o;
+    const float gateFade = smoothstep(0.0, 0.05, gate);
+
+    // Fade each star near the wrap boundary so infinite streaming has no pops.
+    float3 edge = abs(rel);
+    float fade = min(min(1.0 - smoothstep(0.42 * cubeSize, 0.50 * cubeSize, edge.x),
+                         1.0 - smoothstep(0.42 * cubeSize, 0.50 * cubeSize, edge.y)),
+                     1.0 - smoothstep(0.42 * cubeSize, 0.50 * cubeSize, edge.z));
+    if (fade <= 0.001) return o;
+
+    const float aspect = camRight.w;
+    const float projScaleY = camUp.w;
+    const float pixel = quality.z;
+    const float lensScale = pixel * clamp(projScaleY * 0.6745085, 0.72, 1.35);
+
+    const float2 corner = float2((vertexId & 1u) ? 1.0 : -1.0, (vertexId & 2u) ? 1.0 : -1.0);
+
+    // A 104-pixel wing at maximum focal scale, plus shutter travel.
+    const float2 view = float2(dot(rel, camRight.xyz), dot(rel, camUp.xyz));
+    const float2 ndcCenter = view * float2(projScaleY / aspect, projScaleY) / depth;
+    const float limit = layer == 2u ? 146.0 : 12.0;
+    if (any(abs(ndcCenter) > 1.0 + limit * pixel * viewport.zw * 2.0)) return o;
+
+    // Flux law: a steep Pareto-like tail keeps bright beacons rare. The flux hash is
+    // independent of the position hash so brightness never correlates with location.
+    const float tail = 1.0 - Hash31(h * 53.13 + float3(11.7, 5.3, 19.1));
+    float peak;
+    float sigma;
+    float haloScale;
+    float spikeStrength = 0.0;
+    float spikeHalf = 1.0;
+    float spikeSpread = 1.0;
+    if (layer == 0u)
+    {
+        peak = 0.18 + 0.85 * pow(tail, 6.0);
+        sigma = (0.40 + 0.42 * pow(tail, 2.0)) * pixel;
+        haloScale = sigma * 1.8;
+    }
+    else if (layer == 1u)
+    {
+        peak = 0.28 + 2.00 * pow(tail, 8.0);
+        sigma = (0.46 + 0.62 * pow(tail, 2.0)) * pixel;
+        haloScale = sigma * (2.0 + 0.8 * tail);
+    }
+    else
+    {
+        peak = 0.42 + 9.0 * pow(tail, 11.0);
+        sigma = (0.50 + 0.95 * pow(tail, 2.0)) * pixel;
+        haloScale = sigma * (2.6 + 2.2 * tail);
+        // Each beacon gets its own wing length, strength and spectral spread so
+        // equally bright stars do not carry identical stripes.
+        spikeStrength = 0.85 * smoothstep(0.935, 0.997, tail) * lerp(0.78, 1.16, h3.y);
+        spikeHalf = (14.0 + 90.0 * smoothstep(0.90, 1.0, tail)) * lensScale * lerp(0.70, 1.34, h3.x);
+        spikeSpread = lerp(0.55, 1.50, h3.z);
+    }
+
+    peak *= fade * gateFade;
+
+    float halfSize = max(sigma * 4.2, haloScale * 3.6);
+    if (spikeStrength > 0.0001) halfSize = max(halfSize, spikeHalf);
+    halfSize = max(halfSize, 1.8 * pixel);
+
+    // Temperature from a blackbody approximation biased toward warm giants.
+    const float temp = 2650.0 + 15500.0 * pow(h2.z, 1.80);
+    float3 tint = SrgbToLinear(BlackbodySrgb(temp));
+    if (spikeStrength > 0.0001 && temp < 4400.0 && h2.y < 0.65)
+    {
+        const float outburst = CoolStarOutburst(h2, cloudCenter.w);
+        const float3 hotContinuum = float3(0.65, 0.76, 1.0);
+        tint = (tint + outburst * hotContinuum) / (1.0 + outburst);
+        peak *= 1.0 + outburst;
+    }
+
+    float2 motion = float2(0.0, 0.0);
+    if (spikeStrength > 0.0001)
+        motion = ProjectShutter(view, depth, viewport.y * projScaleY * 0.5, pixel);
+    const float2 local = corner * (halfSize + 0.5 * abs(motion)) + 0.5 * motion;
+    o.position = float4(ndcCenter + local * viewport.zw * 2.0, 0.5, 1.0);
+    o.local = local;
+    o.color = tint;
+    o.shape = float3(peak, sigma, haloScale);
+    o.spikes = float4(spikeHalf, spikeStrength, lensScale, spikeSpread);
+    o.halfSize = halfSize;
+    o.incidence = view * inverseDistance;
+    o.motion = motion;
+    return o;
+}
+
+float2 PupilSinc(float2 x)
+{
+    const float2 a = max(abs(x), 0.0001);
+    return sin(a) / a;
+}
+
+float VaneBand(float2 p, float pixelContrast)
+{
+    // Each opposing vane pair spans radii 0.21 to 1.0 in the annular pupil.
+    // Its Fourier amplitude is sinc along and across the vane, with a cosine
+    // for the separation between the two segments. Work in intensity at the sensor.
+    const float2 along = p * 0.0638; // 2.2 radians/reference pixel, vane width = 0.029 diameters
+    const float2 across = p.yx;
+    const float2 slit = PupilSinc(0.869 * across);
+    const float2 phase = 2.662 * across;
+    const float2 coherence = 0.5 + 0.5 * pixelContrast * cos(phase) * PupilSinc(0.20 * phase);
+
+    // Integrate the cosine numerator of sinc squared over a 40% wavenumber
+    // band. The bandwidth fills the monochromatic nulls as the wings fade.
+    const float2 extent = max(abs(along), 0.025);
+    const float2 fringes = 1.0 - cos(2.0 * extent) * PupilSinc(0.40 * extent);
+    const float2 envelope = fringes / (2.0266667 * extent * extent);
+    const float2 cutoff = 1.0 - smoothstep(3.0, 5.0, abs(across));
+    return dot(slit * slit * coherence * envelope, cutoff);
+}
+
+float3 DeepFieldDiffraction(float2 p, float2 incidence, float footprint, float spread)
+{
+    const float fieldSq = dot(incidence, incidence);
+    const float radiusSq = dot(p, p);
+    // A wide, corrected field stretches the image radially. Residual coma
+    // shifts the outer light outward while leaving the centroid fixed.
+    const float coma = 2.6 * radiusSq / (280.0 + radiusSq);
+    const float2 pupil = p - incidence * (0.30 * dot(p, incidence) + coma);
+    const float2 axis = float2(0.9781476, 0.2079117);
+    const float2 across = float2(-axis.y, axis.x);
+    const float2 q = float2(dot(pupil, axis), dot(pupil, across));
+    if (min(abs(q.x), abs(q.y)) > 6.4) return float3(0.0, 0.0, 0.0);
+
+    // Wavelength dilates the pupil image. Residual lateral color moves it
+    // radially by a fraction of a pixel, with zero displacement on axis.
+    const float2 lateral = (2.3 * spread) * fieldSq * float2(dot(incidence, axis), dot(incidence, across));
+    const float sensorPhase = 1.331 * footprint;
+    const float3 wavelengths = float3(1.0 + 0.15 * spread, 1.0, 1.0 - 0.14 * spread);
+    const float3 pixelPhase = min(sensorPhase / wavelengths, 3.14159265);
+    // The detector's charge spread damps the narrow interference fringes.
+    const float3 diffusion = 1.331 / wavelengths;
+    const float3 contrast = sin(pixelPhase) / pixelPhase * exp(-0.5 * diffusion * diffusion);
+    const float green = VaneBand(q, contrast.g);
+    const float red = VaneBand((q - 0.15 * lateral) / wavelengths.r, contrast.r);
+    const float blue = VaneBand((q + 0.14 * lateral) / wavelengths.b, contrast.b);
+    const float3 band = lerp(float3(green, green, green), float3(red, green, blue),
+                             saturate(0.32 + 0.20 * spread));
+    return band * (1.0 - 0.52 * fieldSq);
+}
+
+float3 StarSensorSample(float2 p, StarVaryings i)
+{
+    const float halfSize = max(i.halfSize, 0.001);
+    const float2 norm = p / halfSize;
+    const float border = saturate(1.0 - dot(norm, norm));
+    const float window = border * border;
+
+    const float peak = i.shape.x;
+    const float sigma = max(i.shape.y, 0.001);
+    const float haloScale = max(i.shape.z, 0.001);
+    const float r2 = dot(p, p);
+    const float r = sqrt(r2);
+
+    const float core = exp(-r2 / (2.0 * sigma * sigma));
+    const float halo = exp(-r / haloScale);
+    const float haloWide = exp(-r / (haloScale * 2.6));
+
+    // The wider aureole leans toward the blue end because short wavelengths
+    // scatter more in the optics, as in a real camera glare.
+    const float3 scattering = lerp(i.color, float3(0.55, 0.68, 1.0), 0.32);
+
+    float3 c = i.color * (peak * core);
+    c += i.color * (peak * 0.040 * halo) * window;
+    c += scattering * (peak * 0.018 * haloWide) * window;
+
+    if (i.spikes.y > 0.0001 && r < i.spikes.x)
+    {
+        const float flareWindow = 1.0 - smoothstep(0.56 * i.spikes.x, i.spikes.x, r);
+        const float2 offset = p / i.spikes.z;
+        const float3 flare = DeepFieldDiffraction(offset, i.incidence, 1.0 / i.spikes.z, i.spikes.w);
+        // Push the wing tint past the star's core color; the blackbody base
+        // keeps cool stars amber and hot stars blue-white while the spread
+        // controls how strongly the bands separate along each vane.
+        const float wingLuma = dot(i.color, float3(0.2126, 0.7152, 0.0722));
+        const float3 wingTint = max(lerp(float3(wingLuma, wingLuma, wingLuma), i.color, 1.45), 0.0);
+        c += wingTint * (peak * i.spikes.y * 0.105 * flareWindow * flareWindow) * flare;
+    }
+
+    return max(c, 0.0);
+}
+
+float MeteorEnvelope(float life)
+{
+    return smoothstep(0.0, 0.14, life) * (1.0 - smoothstep(0.68, 1.0, life));
+}
+
+float3 MeteorSample(float2 local, float3 color, float3 shape, float4 wake, float2 projection)
+{
+    const float width = shape.y;
+    const float s = saturate(local.x / shape.z);
+    const float projectedFraction = s * projection.x;
+    // Invert the pinhole projection to recover when this point of the wake
+    // was emitted. Its brightness and cooling belong to that earlier time.
+    const float delay = wake.z * projectedFraction / lerp(projection.y, 1.0, projectedFraction);
+    const float pastEmission = MeteorEnvelope((wake.y - delay) / wake.w);
+    const float cooling = exp(-delay / 0.042);
+    const float taper = 1.0 - smoothstep(0.25, 1.0, s);
+    const float trail = pastEmission * cooling * taper * smoothstep(-width, width, local.x);
+    const float head = MeteorEnvelope(wake.y / wake.w)
+        * exp(-0.5 * local.x * local.x / (1.9 * width * width));
+
+    // Integrate the narrow profile over a sensor pixel to keep it visible
+    // while it moves across pixel boundaries.
+    const float sigma = width * lerp(1.0, 0.56, s);
+    const float inverseSpread = rsqrt(sigma * sigma + 0.08333333);
+    const float across = local.y * inverseSpread;
+    const float filament = sigma * inverseSpread * exp(-0.5 * across * across);
+    const float halo = 0.075 * exp(-0.13 * across * across) * (head + trail);
+    const float3 hot = lerp(color, float3(1.0, 0.96, 0.88), wake.x);
+    const float3 coolingColor = lerp(color, hot, cooling);
+    return shape.x * (filament * (coolingColor * trail + hot * head) + color * halo);
+}
+
+float4 StarPS(StarVaryings i) : SV_Target
+{
+    [branch]
+    if (i.kind > 0.5) return float4(MeteorSample(i.local, i.color, i.shape, i.spikes, i.incidence), 1.0);
+
+    const float3 current = StarSensorSample(i.local, i);
+    [branch]
+    if (dot(i.motion, i.motion) <= 0.0001) return float4(current, 1.0);
+
+    // Simpson integration across the open shutter preserves total light.
+    const float3 middle = StarSensorSample(i.local - 0.5 * i.motion, i);
+    const float3 earlier = StarSensorSample(i.local - i.motion, i);
+    return float4((current + 4.0 * middle + earlier) / 6.0, 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// Persistent gas and dust. SeedClouds runs at initialization, on quality changes
+// and after long trips. The vertex and pixel shaders only transport material.
+// ---------------------------------------------------------------------------
+struct CloudSite
+{
+    float4 geometry;  // xyz = rest position relative to the starting eye, w = radius
+    float4 weights;   // emission in the four palette colors
+    float4 light;     // white emission, dust optical depth, orientation, mask index
+};
+
+RWStructuredBuffer<CloudSite> CloudOutput : register(u0);
+StructuredBuffer<CloudSite> CloudSites : register(t1);
+
+float3 Turn(CloudFrame frame, float3 v)
+{
+    return float3(dot(frame.x.xyz, v), dot(frame.y.xyz, v), dot(frame.z.xyz, v));
+}
+
+uint Stratum(float distance)
+{
+    return min(6u, (uint)(max(0.0, distance - 200.0) / 140.0));
+}
+
+float3 Transport(float3 rest, CloudFrame frame)
+{
+    // Three transverse waves. Each component depends only on the other two
+    // coordinates, so each wave has zero divergence. Neighbors share currents.
+    const float t = cloudCenter.w;
+    float3 p = rest / tuning.z;
+    float3 drift = 17.0 * sin(5.7 * p.yzx + 3.3 * p.zxy + t * float3(0.19, -0.16, 0.14));
+    drift += 8.0 * sin(13.8 * p.zxy - 9.2 * p.yzx + t * float3(-0.36, 0.42, 0.30) + 1.7);
+    drift += 3.5 * sin(25.6 * p.yzx + 19.5 * p.zxy + t * float3(0.73, 0.56, -0.68) + 3.1);
+    return Turn(frame, rest + drift) + float3(frame.x.w, frame.y.w, frame.z.w);
+}
+
+[numthreads(64, 1, 1)]
+void SeedClouds(uint3 thread : SV_DispatchThreadID)
+{
+    const uint instanceId = thread.x;
+    const uint perCell = (uint)counts.x;
+    const uint side = (uint)counts.y;
+    const uint span = (uint)counts.z;
+    const uint cellIndex = instanceId / perCell;
+    const uint particleId = instanceId - cellIndex * perCell;
+    if (cellIndex >= (uint)counts2.x) return;
+
+    const uint3 lattice = uint3(particleId % side, (particleId / side) % side, particleId / (side * side));
+    const float3 site = (float3(lattice) + 0.5) / side;
+    int3 worldCell = int3(cellIndex % span, (cellIndex / span) % span, cellIndex / (span * span));
+    worldCell -= (int)span * (int3)floor((float3(worldCell) + site - cloudCenter.xyz) / span + 0.5);
+    const uint3 key = asuint(worldCell) * uint3(73856093u, 19349663u, 83492791u);
+    uint id = key.x ^ key.y ^ key.z ^ (particleId * 0x9e3779b9u) ^ (uint)counts.w;
+    id = (id ^ (id >> 16)) * 0x7feb352du;
+    id = (id ^ (id >> 15)) * 0x846ca68bu;
+    const float3 jitter = Hash33(float3(id & 1023u, (id >> 10) & 1023u, id >> 20));
+    const float3 rnd = Hash33(jitter * 173.3 + float3(15.9, 31.7, 82.1));
+    const float3 material = float3(worldCell) + (float3(lattice) + jitter) / side;
+    const float3 rest = (material - cloudCenter.xyz) * tuning.z;
+    const float distance = length(rest);
+    CloudSite result = (CloudSite)0;
+    if (distance < 200.0 || distance >= 1320.0)
+    {
+        CloudOutput[instanceId] = result;
+        return;
+    }
+
+    // The entire deformed quad fits inside 0.18 * 1.10 * sqrt(2) < 0.30
+    // times the rest distance. Only replace material fully behind the eye.
+    if (cloudOffset.w == 0.0)
+    {
+        const float3 rel = Transport(rest, cloudFrames[Stratum(distance)]);
+        if (dot(rel, camForward.xyz) >= -0.30 * distance) return;
+    }
+
+    const Fields f = EvaluateFields(material + cloudOffset.xyz);
+    float radius = lerp(20.0, 56.0, pow(max(rnd.y, 0.0), 2.1)) * tuning.y;
+    radius *= 1.0 + 0.85 * saturate((rnd.z - 0.925) / 0.075);
+    radius = min(radius * (0.82 + 0.36 * f.cloud), 0.18 * distance);
+    const float column = Stratum(distance) == 6u ? 0.44 : 1.0;
+    const float weight = f.density * tuning.x * (32.0 / radius) * column;
+    if (weight < 0.00005)
+    {
+        CloudOutput[instanceId] = result;
+        return;
+    }
+
+    const float threshold = frac(jitter.x * 13.7 + rnd.z * 5.1 + jitter.y * 3.3);
+    const float dust = smoothstep(threshold - 0.16, threshold + 0.16, f.dustFraction);
+    const float opacity = (0.075 + 0.44 * f.dust + 0.060 * f.filament) * (0.75 + 0.55 * jitter.z);
+    const float emission = 0.045 + 0.090 * f.density + 0.380 * f.rim + 0.160 * f.filament + 0.040 * f.cavity;
+    const float radiance = emission * (1.0 - dust) * weight * (0.86 + 0.28 * Hash31(rnd * 73.9));
+    const float heat = saturate(f.rim * 0.62 + f.filament * 0.62 + f.cavity * 0.32);
+    result.geometry = float4(rest, radius);
+    result.weights = PaletteWeights(f) * radiance;
+    result.light = float4(0.30 * heat * heat * (0.65 + 0.35 * f.detail) * radiance,
+                          opacity * dust * weight, rnd.x * kTwoPi, id & 3u);
+    CloudOutput[instanceId] = result;
+}
+
+struct GasVaryings
+{
+    float4 position : SV_Position;
+    float2 local : TEXCOORD0;
+    nointerpolation float4 color : TEXCOORD1;
+    nointerpolation uint spriteChannel : TEXCOORD2;
+    nointerpolation float4 currents : TEXCOORD3;
+};
+
+float3 ToView(float3 v)
+{
+    return float3(dot(v, camRight.xyz), dot(v, camUp.xyz), dot(v, camForward.xyz));
+}
+
+GasVaryings GasVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
+{
+    GasVaryings o = (GasVaryings)0;
+    o.position = float4(2.0, 2.0, 0.5, 1.0);
+    const CloudSite site = CloudSites[instanceId];
+    const float radius = site.geometry.w;
+    if (radius == 0.0) return o;
+
+    const float3 rest = site.geometry.xyz;
+    const CloudFrame frame = cloudFrames[Stratum(length(rest))];
+    const float3 rel = Transport(rest, frame);
+    const float3 view = ToView(rel);
+    const float2 projection = float2(camUp.w / camRight.w, camUp.w);
+    // The two pairs of shears can move a texel by up to sqrt(2) * (0.052 + 0.023).
+    // The mask ends at 0.985, so 1.10 includes all moving wisps at the corners.
+    const float extent = 1.10 * radius;
+    if (view.z < -extent || any(abs(view.xy) * projection > view.z + extent * sqrt(1.0 + projection * projection))) return o;
+
+    // Carry a material tangent with the site. Turning the camera projects the
+    // same patch from another angle without rotating the texture on screen.
+    const float3 n = normalize(rest);
+    const float3 axis = abs(n.y) < 0.90 ? float3(0, 1, 0) : float3(1, 0, 0);
+    const float3 u = normalize(cross(axis, n));
+    const float angle = site.light.z;
+    const float3 tangent = Turn(frame, u * cos(angle) + cross(n, u) * sin(angle));
+    const float3 dir = normalize(rel);
+    const float3 up = normalize(cross(dir, tangent));
+    const float3 right = cross(up, dir);
+    const float2 corner = float2((vertexId & 1u) ? 1.0 : -1.0, (vertexId & 2u) ? 1.0 : -1.0);
+    const float3 vertex = view + ToView(right * corner.x + up * corner.y) * extent;
+    o.position = float4(vertex.xy * projection, vertex.z * 0.5, vertex.z);
+    o.local = corner * 1.10;
+    const float3 emission = palette[0].rgb * site.weights.x + palette[1].rgb * site.weights.y
+                          + palette[2].rgb * site.weights.z + palette[3].rgb * site.weights.w
+                          + float3(0.78, 0.86, 1.0) * site.light.x;
+    o.color = float4(emission, site.light.y) * quality.x;
+    o.spriteChannel = (uint)site.light.w;
+    const float seed = angle / kTwoPi;
+    const float t = cloudCenter.w * (0.78 + 0.46 * seed);
+    o.currents = frac(seed * float4(1.0, 3.61, 4.28, 2.77) + t * float4(0.127, -0.101, -0.193, 0.179));
+    return o;
+}
+
+Texture2D<float4> SpriteAtlas : register(t0);
+SamplerState LinearClamp : register(s0);
+
+// A periodic wave with matching slopes at either end, bounded by [-1, 1].
+float Wave(float phase)
+{
+    const float x = frac(phase) - 0.5;
+    return 16.0 * x * (0.5 - abs(x));
+}
+
+float4 GasPS(GasVaryings i) : SV_Target
+{
+    // Every shear has unit Jacobian determinant. Crossing the currents on
+    // two axes and two diagonals stirs the entire mask without a fixed pivot.
+    float2 p = i.local;
+    p.x += 0.052 * Wave(0.79 * p.y + i.currents.x);
+    p.y += 0.052 * Wave(0.91 * p.x + i.currents.y);
+    float2 q = float2(p.x + p.y, p.y - p.x) * 0.70710678;
+    q.x += 0.023 * Wave(1.53 * q.y + i.currents.z);
+    q.y += 0.023 * Wave(1.87 * q.x + i.currents.w);
+    p = float2(q.x - q.y, q.x + q.y) * 0.70710678;
+    const float4 texel = SpriteAtlas.Sample(LinearClamp, p * 0.5 + 0.5);
+    const float mask = texel[i.spriteChannel];
+    return i.color * (mask * mask);
+}

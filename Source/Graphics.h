@@ -1,0 +1,91 @@
+#pragma once
+
+#include <d3d11_1.h>
+#include <d2d1.h>
+#include <dwrite.h>
+#include <dxgi1_3.h>
+#include <wrl/client.h>
+
+#include <cstdint>
+#include <string>
+
+namespace star
+{
+    class Graphics
+    {
+    public:
+        bool Initialize(HWND window, uint32_t width, uint32_t height, bool cpuRendering, std::wstring& error);
+        void Shutdown();
+        bool Resize(uint32_t width, uint32_t height);
+        void Present(bool vsync);
+        void DrawParticleInterface(float dpi, float time);
+
+        ID3D11Device* Device() const { return device_.Get(); }
+        ID3D11DeviceContext* Context() const { return context_.Get(); }
+        bool CpuRendering() const { return cpuRendering_; }
+        ID3D11RenderTargetView* BackBufferRtv() const { return backBufferRtv_.Get(); }
+        uint32_t Width() const { return width_; }
+        uint32_t Height() const { return height_; }
+
+        ID3D11VertexShader* StarVS() const { return starVS_.Get(); }
+        ID3D11PixelShader* StarPS() const { return starPS_.Get(); }
+        ID3D11VertexShader* GasVS() const { return gasVS_.Get(); }
+        ID3D11PixelShader* GasPS() const { return gasPS_.Get(); }
+        ID3D11VertexShader* FullscreenVS() const { return fullscreenVS_.Get(); }
+        ID3D11PixelShader* CompositePS() const { return compositePS_.Get(); }
+        ID3D11PixelShader* BloomDownPS() const { return bloomDownPS_.Get(); }
+        ID3D11PixelShader* BloomUpPS() const { return bloomUpPS_.Get(); }
+        ID3D11PixelShader* FinalPS() const { return finalPS_.Get(); }
+        ID3D11ComputeShader* AtlasCS() const { return atlasCS_.Get(); }
+        ID3D11ComputeShader* CloudsCS() const { return cloudsCS_.Get(); }
+
+        ID3D11BlendState* AdditiveBlend() const { return additiveBlend_.Get(); }
+        ID3D11RasterizerState* Rasterizer() const { return rasterizer_.Get(); }
+        ID3D11SamplerState* LinearSampler() const { return linearSampler_.Get(); }
+
+        ID2D1Factory* D2DFactory() const { return d2dFactory_.Get(); }
+        IDWriteFactory* DWriteFactory() const { return dwriteFactory_.Get(); }
+        ID2D1RenderTarget* D2DTarget() const { return d2dTarget_.Get(); }
+
+    private:
+        bool CreateD2DTarget(std::wstring& error);
+        template <typename T>
+        bool LoadShader(int resourceId, const wchar_t* label, Microsoft::WRL::ComPtr<T>& shader, std::wstring& error);
+
+        Microsoft::WRL::ComPtr<ID3D11Device> device_;
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
+        Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain_;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> backBuffer_;
+        Microsoft::WRL::ComPtr<ID3D11RenderTargetView> backBufferRtv_;
+
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> starVS_;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> starPS_;
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> gasVS_;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> gasPS_;
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> fullscreenVS_;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> compositePS_;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> bloomDownPS_;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> bloomUpPS_;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> finalPS_;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> particleInterfacePS_;
+        Microsoft::WRL::ComPtr<ID3D11ComputeShader> atlasCS_;
+        Microsoft::WRL::ComPtr<ID3D11ComputeShader> cloudsCS_;
+
+        Microsoft::WRL::ComPtr<ID3D11BlendState> additiveBlend_;
+        Microsoft::WRL::ComPtr<ID3D11RasterizerState> rasterizer_;
+        Microsoft::WRL::ComPtr<ID3D11SamplerState> linearSampler_;
+
+        Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory_;
+        Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory_;
+        Microsoft::WRL::ComPtr<ID2D1RenderTarget> d2dTarget_;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> sceneCopy_;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> sceneCopyView_;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> interfaceView_;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> interfaceConstants_;
+
+        HWND window_ = nullptr;
+        bool cpuRendering_ = false;
+        uint32_t width_ = 0;
+        uint32_t height_ = 0;
+    };
+}
