@@ -465,7 +465,20 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
 
     float2 motion = float2(0.0, 0.0);
     if (spikeStrength > 0.0001)
+    {
         motion = ProjectShutter(view, depth, viewport.y * projScaleY * 0.5, pixel);
+        // A small focus drift changes the core width and the spectral flare together.
+        // Sensor position and shutter travel make the response change smoothly in flight.
+        float phase = 6.2831853 * h3.x + dot(view / depth, float2(9.0, -6.5));
+        float clock = cloudCenter.w * (1.45 + 0.75 * h3.z);
+        float shimmer = 0.67 * sin(clock + phase) + 0.33 * sin(1.71 * clock - phase);
+        shimmer *= 0.63 + 0.37 * smoothstep(0.0, 1.5, length(motion) / pixel);
+        float focus = 1.0 + 0.085 * shimmer;
+        sigma *= focus;
+        peak /= focus * focus;
+        spikeStrength *= 1.0 + 0.32 * shimmer;
+        spikeSpread *= 1.0 + 0.22 * shimmer;
+    }
     const float2 local = corner * (halfSize + 0.5 * abs(motion)) + 0.5 * motion;
     o.position = float4(ndcCenter + local * viewport.zw * 2.0, 0.5, 1.0);
     o.local = local;
@@ -570,6 +583,17 @@ float3 StarSensorSample(float2 p, StarVaryings i)
         const float wingLuma = dot(i.color, float3(0.2126, 0.7152, 0.0722));
         const float3 wingTint = max(lerp(float3(wingLuma, wingLuma, wingLuma), i.color, 1.45), 0.0);
         c += wingTint * (peak * i.spikes.y * 0.105 * flareWindow * flareWindow) * flare;
+
+        // A soft internal reflection sits on the optical-axis side of the star.
+        // The channel offsets follow the incident ray and converge at field center.
+        float2 separation = i.incidence * min(0.45 * i.spikes.x / i.spikes.z, 27.0);
+        float2 ghost = offset + separation * (0.86 + 0.14 * i.spikes.w);
+        float2 fringe = separation * (0.074 * i.spikes.w);
+        float2 red = ghost - fringe;
+        float2 blue = ghost + fringe;
+        float width = 1.4 + 0.14 * length(separation);
+        float3 reflection = exp(float3(dot(red, red), dot(ghost, ghost), dot(blue, blue)) * (-0.5 / (width * width)));
+        c += i.color * reflection * (peak * i.spikes.y * flareWindow * 0.040 * dot(i.incidence, i.incidence));
     }
 
     return max(c, 0.0);

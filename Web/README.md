@@ -1,6 +1,6 @@
 # PUvniverse for browsers
 
-The observatory mirrors the Windows app’s initial universe, palettes, quality profiles, Flight deck, universe controls, and telemetry. The WebGL 2 renderer ports the desktop particle shaders, including their cloud seeding, cloud-current merging, blackbody starlight, dust extinction, bloom, and grading. Frame rate and individual pixels can vary by graphics driver and display.
+The observatory mirrors the Windows app’s initial universe, palettes, quality profiles, flight controls, universe settings, and telemetry. The WebGL 2 renderer ports the desktop particle shaders, including their cloud seeding, cloud-current merging, blackbody starlight, dust extinction, bloom, and grading. Frame rate and individual pixels can vary by graphics driver and display.
 
 Drag to look around. Use **W**, **A**, **S**, **D** or the arrow keys to travel, **E** and **Q** to rise and descend, and **Shift** to boost. Use **F** for auto flight, **P** to pause motion, and **R** to reset the view. **Tab** hides or reveals the panels while the field has focus. Use **F12** or the **Generate 4K image** button to download the scene as a 3840 × 2160 PNG. The observatory starts paused when the browser requests reduced motion.
 
@@ -18,7 +18,7 @@ Run the following from the `Web` folder with Node.js and npm available.
 npx wrangler dev --port 8788
 ```
 
-Wrangler runs `Prepare.mjs` to copy the shared Chillzone modules into `Public/Shared`. The Worker serves the observatory and routes `/chillzone` WebSockets to one public Durable Object. The production route is [o0space0o.app](https://o0space0o.app/).
+Wrangler runs `Prepare.mjs` to copy the Chillzone modules and package the shared opening shader in `Public/Shared`. The Worker serves the observatory and routes `/chillzone` WebSockets to one public Durable Object. The production route is [o0space0o.app](https://o0space0o.app/).
 
 Chat, presence and WebRTC signaling use WebSockets. The Worker forwards session descriptions and ICE candidates only between the participants establishing a connection. Media flows between devices with Cloudflare's free STUN service for address discovery. The app needs no SFU credentials or TURN configuration.
 

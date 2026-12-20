@@ -69,6 +69,10 @@ $shaders = @(
     @{ name = 'ParticleInterface'; profile = 'ps_5_0'; entry = 'ParticleInterfacePS'; src = 'Shaders\Interface.hlsl' },
     @{ name = 'MenuVS'; profile = 'vs_5_0'; entry = 'MenuVS'; src = 'Shaders\Interface.hlsl' },
     @{ name = 'MenuPS'; profile = 'ps_5_0'; entry = 'MenuPS'; src = 'Shaders\Interface.hlsl' },
+    @{ name = 'ExpansionPS'; profile = 'ps_5_0'; entry = 'ExpansionPS'; src = 'Shared\Expansion.hlsl' },
+    @{ name = 'ExpansionGrainPS'; profile = 'ps_5_0'; entry = 'ExpansionGrainPS'; src = 'Shared\Expansion.hlsl' },
+    @{ name = 'ExpansionVS'; profile = 'vs_5_0'; entry = 'ExpansionVS'; src = 'Shared\Expansion.hlsl' },
+    @{ name = 'ExpansionFieldVS'; profile = 'vs_5_0'; entry = 'ExpansionFieldVS'; src = 'Shared\Expansion.hlsl' },
     @{ name = 'Atlas';          profile = 'cs_5_0'; entry = 'main';          src = 'Shaders\Atlas.hlsl' }
 )
 

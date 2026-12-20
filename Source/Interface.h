@@ -3,7 +3,6 @@
 #include "Graphics.h"
 #include "Chillzone.h"
 #include "Settings.h"
-#include "Universe.h"
 
 #include <d2d1.h>
 #include <dwrite.h>
@@ -37,7 +36,6 @@ namespace star
         float frameMs = 16.7f;
         bool fullscreen = false;
         bool maximized = false;
-        RegionInfo region;
     };
 
     class Interface
@@ -45,6 +43,7 @@ namespace star
     public:
         bool Initialize(HWND window, Graphics& graphics, std::wstring& error);
         bool Typing() const { return chillzone_.Typing(); }
+        bool ParticleMotionEnabled() const { return particleMotion_; }
         bool PanelMouse(UINT message, WPARAM keys, LPARAM coordinates);
         void ReleaseTarget();
         void Shutdown();
@@ -151,7 +150,6 @@ namespace star
         void StrokeRounded(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, float radius, const D2D1_COLOR_F& color, float width = 1.0f);
         void FillGlassPanel(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, float radius);
         void StrokeGlassBorder(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, float radius);
-        void DrawPanelHeader(Graphics& graphics, ID2D1RenderTarget* rt, const D2D1_RECT_F& panel, const wchar_t* title, int icon);
         void DrawSeparator(ID2D1RenderTarget* rt, float x0, float x1, float y);
         void DrawText(ID2D1RenderTarget* rt, const wchar_t* text, IDWriteTextFormat* format, const D2D1_RECT_F& rect, uint32_t rgb, float alpha = 1.0f);
         void MeasureText(Graphics& graphics, const wchar_t* text, IDWriteTextFormat* format, float maxWidth, float& width, float& height) const;
@@ -159,7 +157,7 @@ namespace star
         // Vector artwork
         void DrawBrandMark(ID2D1RenderTarget* rt, float x, float y, float size);
         void DrawSparkle(ID2D1RenderTarget* rt, float cx, float cy, float outer, float inner, const D2D1_COLOR_F& color, float rotation = 0.0f);
-        void DrawPanelIcon(Graphics& graphics, ID2D1RenderTarget* rt, float x, float y, float size, int icon);
+        void DrawUniverseIcon(ID2D1RenderTarget* rt, float x, float y, float size);
         void DrawWindowIcon(ID2D1RenderTarget* rt, int id, const D2D1_RECT_F& rect, const D2D1_COLOR_F& color);
         void DrawActionIcon(ID2D1RenderTarget* rt, int icon, float cx, float cy, const D2D1_COLOR_F& color);
         void DrawEyeIcon(ID2D1RenderTarget* rt, float cx, float cy, bool open, const D2D1_COLOR_F& color);
@@ -177,7 +175,6 @@ namespace star
 
         Microsoft::WRL::ComPtr<IDWriteTextFormat> brandFormat_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> panelTitleFormat_;
-        Microsoft::WRL::ComPtr<IDWriteTextFormat> regionNameFormat_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> labelFormat_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> valueFormat_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> smallFormat_;
@@ -188,7 +185,6 @@ namespace star
         Microsoft::WRL::ComPtr<IDWriteTextFormat> telemetryFormat_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> toastFormat_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> tooltipFormat_;
-        Microsoft::WRL::ComPtr<IDWriteTextFormat> sectionFormat_;
 
         std::vector<Widget> widgets_;
         std::vector<D2D1_RECT_F> chromeRects_;
@@ -205,7 +201,6 @@ namespace star
         bool fullscreen_ = false;
         bool maximized_ = false;
         bool titleBarVisible_ = true;
-        RegionInfo region_;
 
         int hotId_ = 0;
         int capturedId_ = 0;

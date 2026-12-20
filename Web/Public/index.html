@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#060a16">
+  <meta name="theme-color" content="#000000">
   <meta name="description" content="Fly through the PUvniverse observatory in your browser.">
   <title>PUvniverse</title>
   <link rel="icon" href="./Star.png" type="image/png">
@@ -11,7 +11,7 @@
   <script type="module" src="./Observatory.js"></script>
 </head>
 <body>
-  <main id="observatory" aria-label="PUvniverse" tabindex="-1">
+  <main id="observatory" aria-label="PUvniverse" tabindex="-1" inert>
     <canvas id="field" aria-hidden="true"></canvas>
     <header id="titlebar" class="titlebar">
       <span id="mark" aria-hidden="true"></span>
@@ -33,16 +33,7 @@
     </header>
 
     <div id="interface" class="interface">
-      <section id="flight" class="panel flight" aria-labelledby="flight-title">
-        <div class="panel-heading">
-          <svg class="panel-icon" viewBox="0 0 30 30" aria-hidden="true"><path fill="currentColor" d="M20 9.5 9.5 14.5l4.7 1.5 2 4.6Z"/></svg>
-          <h2 id="flight-title"><span data-particles>Flight deck</span></h2>
-        </div>
-        <div class="region">
-          <div class="muted"><span data-particles>Current region</span></div>
-          <strong id="region-name" data-particles>Region</strong>
-          <div id="region-detail" class="muted" data-particles></div>
-        </div>
+      <section id="flight" class="panel flight" aria-label="Flight controls">
         <div class="flight-toggles">
           <button type="button" role="switch" aria-checked="false" class="toggle" data-action="autoFlight"><span data-particles>Auto flight</span><i aria-hidden="true"></i></button>
           <button type="button" role="switch" aria-checked="false" class="toggle" data-action="paused"><span data-particles>Pause motion</span><i aria-hidden="true"></i></button>

@@ -155,7 +155,7 @@ namespace star
 
         camera_.Reset();
         universe_.Reset(settings_.palette, camera_.position);
-        region_ = universe_.Describe(camera_.position, settings_.palette);
+        if (!ui_.ParticleMotionEnabled()) openingProgress_ = 1.0f;
 
         QueryPerformanceFrequency(reinterpret_cast<LARGE_INTEGER*>(&counterFrequency_));
         QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&lastCounter_));
@@ -211,6 +211,8 @@ namespace star
             smoothedFps_ = 1000.0f / std::max(smoothedFrameMs_, 0.001f);
             uiDelta_ = deltaTime;
 
+            if (openingProgress_ < 1.0f && openingStarted_)
+                openingProgress_ = std::min(1.0f, openingProgress_ + elapsed / 14.0f);
             UpdateSimulation(deltaTime);
             RenderOnce();
 
@@ -230,7 +232,7 @@ namespace star
         }
 
         FlightInput input{};
-        if (active && GetForegroundWindow() == window_ && !ui_.Typing())
+        if (active && openingProgress_ >= 1.0f && GetForegroundWindow() == window_ && !ui_.Typing())
         {
             auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
             input.forward = static_cast<float>(held('W') || held(VK_UP)) - static_cast<float>(held('S') || held(VK_DOWN));
@@ -241,7 +243,6 @@ namespace star
 
         camera_.Update(deltaTime, universeTime_, settings_, input);
         universe_.Update(deltaTime, settings_.palette, camera_.position);
-        region_ = universe_.Describe(camera_.position, settings_.palette);
     }
 
     void Application::RenderOnce()
@@ -250,6 +251,7 @@ namespace star
 
         renderer_.RenderFrame(graphics_, settings_, camera_, universe_, universeTime_, universeTime_);
 
+        graphics_.CaptureFrame();
         UiFrame frame;
         frame.pixelWidth = graphics_.Width();
         frame.pixelHeight = graphics_.Height();
@@ -258,10 +260,15 @@ namespace star
         frame.frameMs = smoothedFrameMs_;
         frame.fullscreen = fullscreen_;
         frame.maximized = IsZoomed(window_) != FALSE;
-        frame.region = region_;
         ui_.Draw(graphics_, settings_, frame, uiDelta_);
 
+        if (openingProgress_ < 1.f) graphics_.DrawExpansion(openingProgress_);
         graphics_.Present(true);
+        if (!openingStarted_ && openingProgress_ < 1.0f)
+        {
+            openingStarted_ = true;
+            QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&lastCounter_));
+        }
     }
 
     void Application::ProcessActions(uint32_t actions)
@@ -312,7 +319,6 @@ namespace star
         camera_.Reset();
         renderer_.ResetClouds();
         universe_.Reset(settings_.palette, camera_.position);
-        region_ = universe_.Describe(camera_.position, settings_.palette);
         ui_.ShowToast(L"View reset", true);
     }
 
@@ -546,6 +552,11 @@ namespace star
 
     LRESULT Application::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
     {
+        if (openingProgress_ < 1.0f && (message == WM_LBUTTONDOWN || message == WM_KEYDOWN || message == WM_MOUSEWHEEL))
+        {
+            openingProgress_ = 1.0f;
+            if (message != WM_KEYDOWN || wParam == VK_ESCAPE) return 0;
+        }
         if (!lookDragging_ && !uiCaptured_ && (message == WM_MOUSEMOVE || message == WM_LBUTTONDOWN ||
             message == WM_LBUTTONUP || message == WM_MOUSEWHEEL))
         {
@@ -577,6 +588,7 @@ namespace star
 
         case WM_NCHITTEST:
         {
+            if (openingProgress_ < 1.0f) return HTCLIENT;
             POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             ScreenToClient(window_, &point);
             RECT client{};
@@ -710,7 +722,8 @@ namespace star
         case WM_PAINT:
         {
             PAINTSTRUCT paint{};
-            BeginPaint(window_, &paint);
+            HDC dc = BeginPaint(window_, &paint);
+            if (!systemsReady_) FillRect(dc, &paint.rcPaint, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
             EndPaint(window_, &paint);
             return 0;
         }

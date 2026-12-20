@@ -1,7 +1,5 @@
 #include "Universe.h"
 
-#include <array>
-
 namespace star
 {
     namespace
@@ -10,20 +8,6 @@ namespace star
             { { 0.055f, 0.235f, 1.000f }, { 0.500f, 0.780f, 1.000f }, { 1.000f, 0.370f, 0.090f }, { 1.000f, 0.170f, 0.380f } },
             { { 0.030f, 0.400f, 0.340f }, { 0.560f, 1.000f, 0.780f }, { 1.000f, 0.700f, 0.240f }, { 0.280f, 0.950f, 0.540f } },
             { { 0.240f, 0.110f, 0.860f }, { 1.000f, 0.600f, 0.540f }, { 1.000f, 0.290f, 0.060f }, { 1.000f, 0.120f, 0.290f } },
-        };
-
-        constexpr const wchar_t* kAdjectives[] = {
-            L"Silent", L"Amber", L"Velvet", L"Cobalt", L"Luminous", L"Hollow", L"Drifting", L"Gilded",
-            L"Quiet", L"Fractured", L"Distant", L"Radiant", L"Pale", L"Hidden", L"Wandering", L"Scarlet"
-        };
-
-        constexpr const wchar_t* kNouns[] = {
-            L"expanse", L"veil", L"cradle", L"drift", L"hollow", L"reach", L"bloom", L"abyss",
-            L"garden", L"current", L"crown", L"tide", L"arc", L"shoal", L"refuge", L"field"
-        };
-
-        constexpr const wchar_t* kKinds[] = {
-            L"Stellar nursery", L"Verdant veil", L"Ember reach"
         };
 
         int FloorDiv(double value, double size)
@@ -83,22 +67,5 @@ namespace star
             active_.warm = active_.warm + source.warm * weight;
             active_.accent = active_.accent + source.accent * weight;
         }
-    }
-
-    RegionInfo Universe::Describe(WorldPosition position, Palette palette) const
-    {
-        RegionInfo info;
-        info.sector[0] = FloorDiv(position.x, kSectorSize);
-        info.sector[1] = FloorDiv(position.y, kSectorSize);
-        info.sector[2] = FloorDiv(position.z, kSectorSize);
-
-        const int nameHash = RandomInt(info.sector[0] * 92837111u ^ info.sector[1] * 689287499u ^ info.sector[2] * 283923481u, 19);
-        const int adjective = (nameHash & 0xFFFF) % static_cast<int>(std::size(kAdjectives));
-        const int noun = ((nameHash >> 16) & 0xFFFF) % static_cast<int>(std::size(kNouns));
-        info.name = std::wstring(kAdjectives[adjective]) + L" " + kNouns[noun];
-
-        info.paletteIndex = palette == Palette::adaptive ? BiomeForSector(info.sector[0], info.sector[1], info.sector[2]) : static_cast<int>(palette);
-        info.kind = kKinds[info.paletteIndex];
-        return info;
     }
 }

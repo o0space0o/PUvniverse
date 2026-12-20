@@ -105,7 +105,6 @@ namespace star
         bool ok = true;
         ok = ok && createFormat(display, 14.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, brandFormat_);
         ok = ok && createFormat(display, 14.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, panelTitleFormat_);
-        ok = ok && createFormat(display, 17.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, regionNameFormat_);
         ok = ok && createFormat(text, 12.5f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, labelFormat_);
         ok = ok && createFormat(mono, 11.0f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, valueFormat_);
         ok = ok && createFormat(text, 10.5f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, smallFormat_);
@@ -116,7 +115,6 @@ namespace star
         ok = ok && createFormat(mono, 11.0f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, telemetryFormat_);
         ok = ok && createFormat(text, 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, toastFormat_);
         ok = ok && createFormat(text, 11.0f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, tooltipFormat_);
-        ok = ok && createFormat(text, 11.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, sectionFormat_);
         if (!ok)
         {
             error = L"DirectWrite text format creation failed.";
@@ -139,7 +137,6 @@ namespace star
         roundStroke_.Reset();
         brandFormat_.Reset();
         panelTitleFormat_.Reset();
-        regionNameFormat_.Reset();
         labelFormat_.Reset();
         valueFormat_.Reset();
         smallFormat_.Reset();
@@ -150,7 +147,6 @@ namespace star
         telemetryFormat_.Reset();
         toastFormat_.Reset();
         tooltipFormat_.Reset();
-        sectionFormat_.Reset();
         graphics_ = nullptr;
     }
 
@@ -249,7 +245,6 @@ namespace star
         viewHeight_ = static_cast<float>(frame.pixelHeight) / dpiScale_;
         fullscreen_ = frame.fullscreen;
         maximized_ = frame.maximized;
-        region_ = frame.region;
         titleBarVisible_ = !settings.hideInterface || !frame.fullscreen || (pointY_ >= 0.0f && pointY_ < 92.0f);
         widgets_.clear();
         chromeRects_.clear();
@@ -602,12 +597,12 @@ namespace star
         drawParticle(0.0f, 0.0f, 4.4f, 1.0f);
     }
 
-    void Interface::DrawPanelIcon(Graphics& graphics, ID2D1RenderTarget* rt, float x, float y, float size, int icon)
+    void Interface::DrawUniverseIcon(ID2D1RenderTarget* rt, float x, float y, float size)
     {
         const D2D1_RECT_F rect = D2D1::RectF(x, y, x + size, y + size);
         D2D1_GRADIENT_STOP stops[2] = {
-            { 0.0f, icon == 0 ? Rgba(0x4CA8FF, 0.30f) : Rgba(0x9C7BFF, 0.32f) },
-            { 1.0f, icon == 0 ? Rgba(0x3A6BFF, 0.10f) : Rgba(0xFF7A9C, 0.10f) },
+            { 0.0f, Rgba(0x9C7BFF, 0.32f) },
+            { 1.0f, Rgba(0xFF7A9C, 0.10f) },
         };
         ComPtr<ID2D1GradientStopCollection> collection;
         if (SUCCEEDED(rt->CreateGradientStopCollection(stops, 2, &collection)))
@@ -619,45 +614,17 @@ namespace star
                 rt->FillRoundedRectangle(D2D1::RoundedRect(rect, 8.0f, 8.0f), fill.Get());
             }
         }
-        StrokeRounded(rt, Inset(rect, 0.5f, 0.5f), 8.0f, Rgba(icon == 0 ? kCyan : 0xD8A7FF, 0.30f), 1.0f);
+        StrokeRounded(rt, Inset(rect, 0.5f, 0.5f), 8.0f, Rgba(0xD8A7FF, 0.30f), 1.0f);
 
         const float cx = x + size * 0.5f;
         const float cy = y + size * 0.5f;
-        if (icon == 0)
+        DrawSparkle(rt, cx - 0.5f, cy + 0.2f, 7.4f, 2.0f, Rgba(0xFFE8C2, 0.96f), 0.0f);
+        ID2D1SolidColorBrush* dot = ColorBrush(rt, 0xD8B5FF, 0.95f);
+        if (dot)
         {
-            // Navigation arrow.
-            ComPtr<ID2D1PathGeometry> geometry;
-            ComPtr<ID2D1GeometrySink> sink;
-            if (SUCCEEDED(graphics.D2DFactory()->CreatePathGeometry(&geometry)) && SUCCEEDED(geometry->Open(&sink)))
-            {
-                sink->BeginFigure(D2D1::Point2F(cx + 5.0f, cy - 5.5f), D2D1_FIGURE_BEGIN_FILLED);
-                sink->AddLine(D2D1::Point2F(cx - 5.5f, cy - 0.5f));
-                sink->AddLine(D2D1::Point2F(cx - 0.8f, cy + 1.0f));
-                sink->AddLine(D2D1::Point2F(cx + 1.2f, cy + 5.6f));
-                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-                sink->Close();
-                ID2D1SolidColorBrush* brush = ColorBrush(rt, 0xBCEBFF, 0.95f);
-                if (brush) rt->FillGeometry(geometry.Get(), brush);
-            }
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 5.8f, cy - 5.3f), 1.4f, 1.4f), dot);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 5.2f, cy + 4.8f), 1.1f, 1.1f), dot);
         }
-        else
-        {
-            DrawSparkle(rt, cx - 0.5f, cy + 0.2f, 7.4f, 2.0f, Rgba(0xFFE8C2, 0.96f), 0.0f);
-            ID2D1SolidColorBrush* dot = ColorBrush(rt, 0xD8B5FF, 0.95f);
-            if (dot)
-            {
-                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 5.8f, cy - 5.3f), 1.4f, 1.4f), dot);
-                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 5.2f, cy + 4.8f), 1.1f, 1.1f), dot);
-            }
-        }
-    }
-
-    void Interface::DrawPanelHeader(Graphics& graphics, ID2D1RenderTarget* rt, const D2D1_RECT_F& panel, const wchar_t* title, int icon)
-    {
-        DrawPanelIcon(graphics, rt, panel.left + 18.0f, panel.top + 19.0f, 30.0f, icon);
-        if (title)
-            DrawText(rt, title, panelTitleFormat_.Get(), D2D1::RectF(panel.left + 58.0f, panel.top + 18.0f, panel.right - 18.0f, panel.top + 50.0f), kInk, 0.97f);
-        DrawSeparator(rt, panel.left + 18.0f, panel.right - 18.0f, panel.top + 60.0f);
     }
 
     void Interface::DrawWindowIcon(ID2D1RenderTarget* rt, int id, const D2D1_RECT_F& rect, const D2D1_COLOR_F& color)
@@ -1249,31 +1216,22 @@ namespace star
     {
         const float left = kChromeInset;
         const float top = kTitleBarHeight + kChromeInset;
-        const float panelHeight = 568.0f;
+        const float panelHeight = 422.0f;
         const D2D1_RECT_F panel = D2D1::RectF(left, top, left + kLeftWidth, top + panelHeight);
         chromeRects_.push_back(panel);
 
         FillGlassPanel(rt, panel, kCorner);
         StrokeGlassBorder(rt, panel, kCorner);
-        DrawPanelHeader(graphics, rt, panel, L"Flight deck", 0);
 
         const float innerX = panel.left + 18.0f;
         const float innerWidth = kLeftWidth - 36.0f;
 
-        // Current region.
-        DrawText(rt, L"Current region", sectionFormat_.Get(), D2D1::RectF(innerX, top + 77.0f, innerX + innerWidth, top + 95.0f), kInkSoft, 0.72f);
-        DrawText(rt, region_.name.c_str(), regionNameFormat_.Get(), D2D1::RectF(innerX, top + 93.0f, innerX + innerWidth, top + 119.0f), kInk, 0.98f);
-        wchar_t regionLine[192];
-        swprintf_s(regionLine, L"%s · Sector %d · %d · %d", region_.kind.c_str(), region_.sector[0], region_.sector[1], region_.sector[2]);
-        DrawText(rt, regionLine, smallFormat_.Get(), D2D1::RectF(innerX, top + 119.0f, innerX + innerWidth + 8.0f, top + 135.0f), 0x8E9EBC, 0.94f);
-        DrawSeparator(rt, innerX, innerX + innerWidth, top + 151.0f);
-
         // Motion toggles.
-        DrawToggle(graphics, rt, kIdAutoFlight, innerX, top + 165.0f, innerWidth, L"Auto flight", settings.autoFlight, deltaTime);
-        DrawToggle(graphics, rt, kIdPause, innerX, top + 203.0f, innerWidth, L"Pause motion", settings.paused, deltaTime);
+        DrawToggle(graphics, rt, kIdAutoFlight, innerX, top + 19.0f, innerWidth, L"Auto flight", settings.autoFlight, deltaTime);
+        DrawToggle(graphics, rt, kIdPause, innerX, top + 57.0f, innerWidth, L"Pause motion", settings.paused, deltaTime);
 
         // Flight sliders.
-        const float sliderTop = top + 259.5f;
+        const float sliderTop = top + 113.5f;
         DrawSlider(graphics, rt, settings, kIdSpeed, innerX, sliderTop, innerWidth, L"Flight speed",
             FormatNumber(L"%.0f u/s", settings.flightSpeed), GetSliderNormalized(kIdSpeed, settings), false);
         DrawSlider(graphics, rt, settings, kIdFieldOfView, innerX, sliderTop + kSliderRowStride, innerWidth, L"Field of view",
@@ -1283,11 +1241,11 @@ namespace star
 
         // Guidance.
         const float hintX = innerX + 1.0f;
-        DrawText(rt, L"Drag in space to look around", hintFormat_.Get(), D2D1::RectF(hintX, top + 449.5f, innerX + innerWidth, top + 465.5f), kInkMuted, 0.96f);
-        DrawText(rt, L"W A S D fly · E / Q up / down · Shift boost", hintFormat_.Get(), D2D1::RectF(hintX, top + 465.5f, innerX + innerWidth + 6.0f, top + 481.5f), kInkMuted, 0.96f);
-        DrawText(rt, L"F auto flight · Tab hides interface", hintFormat_.Get(), D2D1::RectF(hintX, top + 481.5f, innerX + innerWidth + 6.0f, top + 497.5f), kInkMuted, 0.96f);
+        DrawText(rt, L"Drag in space to look around", hintFormat_.Get(), D2D1::RectF(hintX, top + 303.5f, innerX + innerWidth, top + 319.5f), kInkMuted, 0.96f);
+        DrawText(rt, L"W A S D fly · E / Q up / down · Shift boost", hintFormat_.Get(), D2D1::RectF(hintX, top + 319.5f, innerX + innerWidth + 6.0f, top + 335.5f), kInkMuted, 0.96f);
+        DrawText(rt, L"F auto flight · Tab hides interface", hintFormat_.Get(), D2D1::RectF(hintX, top + 335.5f, innerX + innerWidth + 6.0f, top + 351.5f), kInkMuted, 0.96f);
 
-        const D2D1_RECT_F resetRect = D2D1::RectF(innerX, top + 514.0f, innerX + innerWidth, top + 548.0f);
+        const D2D1_RECT_F resetRect = D2D1::RectF(innerX, top + 368.0f, innerX + innerWidth, top + 402.0f);
         DrawButton(graphics, rt, kIdResetView, resetRect, L"Reset view", false, 2);
     }
 
@@ -1301,7 +1259,8 @@ namespace star
 
         FillGlassPanel(rt, panel, kCorner);
         StrokeGlassBorder(rt, panel, kCorner);
-        DrawPanelHeader(graphics, rt, panel, nullptr, 1);
+        DrawUniverseIcon(rt, panel.left + 18.0f, panel.top + 19.0f, 30.0f);
+        DrawSeparator(rt, panel.left + 18.0f, panel.right - 18.0f, panel.top + 60.0f);
 
         const float innerX = panel.left + 18.0f;
         const float innerWidth = kRightWidth - 36.0f;

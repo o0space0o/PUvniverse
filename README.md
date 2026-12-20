@@ -22,11 +22,13 @@ To render on the CPU, add `--cpu` when launching either executable from PowerShe
 
 ## Browser observatory
 
-The [browser version](https://o0space0o.app/) recreates the Windows app’s universe, Flight deck, universe controls, and telemetry. Both versions use the same starting view, procedural seed, palette and quality profiles, and flight settings. The title bar is transparent in both versions. [Browser controls and deployment](Web/README.md)
+The [browser version](https://o0space0o.app/) recreates the Windows app’s universe, flight controls, universe settings, and telemetry. Both versions use the same starting view, procedural seed, palette and quality profiles, and flight settings. The title bar is transparent in both versions. [Browser controls and deployment](Web/README.md)
 
 Find development on [GitHub](https://github.com/o0space0o/PUvniverse) or email [o0webspace0o@gmail.com](mailto:o0webspace0o@gmail.com) for support.
 
 ## Flight
+
+The 14-second opening starts with a tiny point of light. The stars, menu panels, and lettering expand together from that point. Their grains carry the live image as they settle, so the starfield keeps moving through the landing. Click or press Escape to skip the expansion. Windows animation settings and the browser’s reduced-motion preference can also skip it.
 
 | Input | Action |
 | --- | --- |
@@ -71,7 +73,7 @@ Stars render at full resolution. Still export keeps the selected particle budget
 
 ## How the scene is generated
 
-`Source/Camera.cpp` integrates velocity with `v += (desired − v) × (1 − exp(−7.5 Δt))`. Position uses double precision. `Source/Renderer.cpp` computes the star offsets and cloud transforms before converting them to shader precision. `Source/Universe.cpp` hashes 4,096-unit sectors to generate names and palette choices. Distances are procedural world units.
+`Source/Camera.cpp` integrates velocity with `v += (desired − v) × (1 − exp(−7.5 Δt))`. Position uses double precision. `Source/Renderer.cpp` computes the star offsets and cloud transforms before converting them to shader precision. `Source/Universe.cpp` hashes 4,096-unit sectors to choose the adaptive palette. Distances are procedural world units.
 
 ### Starlight
 
@@ -79,7 +81,7 @@ Stars render at full resolution. Still export keeps the selected particle budget
 
 An independent random value `u` sets a blackbody color approximation at `2650 + 15500 u^1.8` kelvin. With a second uniform value `t`, the three peak flux laws are `0.18 + 0.85 t⁶`, `0.28 + 2 t⁸` and `0.42 + 9 t¹¹`. A Gaussian `exp(−r² / (2σ²))` forms the sensor core. An inner exponential glow and a wider, blue-leaning scattered-light aureole form the halos around bright beacons; the wide term shifts toward blue because short wavelengths scatter more. Only the existing brightest stars in the third layer carry visible diffraction wings, starting at `t = 0.935`. An independent hash gives each beacon its own wing reach, strength and spectral spread, so equally bright stars do not carry identical stripes.
 
-One annular aperture with four straight support vanes shapes those wings. The opposite vane segments give a Fourier amplitude proportional to two `sinc` factors and a cosine. The shader estimates finite spectral bandwidth, pixel integration and detector charge spread in intensity, softening monochromatic fringes. The camera-space unit ray gives off-axis dimming, radial stretch, and a small coma-like spread. Effective red, green and blue bands share that same pupil and use their own diffraction scale and lateral shift; a per-star spectral spread scales both. The wing tint is pushed away from the star's blackbody core color, so cool beacons show amber wings and hot ones blue-white. The wing sampling follows focal length and output resolution. Camera turns and flight change the incident ray. A 1/120-second shutter estimates the displacement during the exposure from actual camera translation and rotation. Three weighted samples integrate the moving light pattern with a short limit to keep navigation readable.
+One annular aperture with four straight support vanes shapes those wings. The opposite vane segments give a Fourier amplitude proportional to two `sinc` factors and a cosine. The shader estimates finite spectral bandwidth, pixel integration and detector charge spread in intensity, softening monochromatic fringes. The camera-space unit ray gives off-axis dimming, radial stretch, and a small coma-like spread. Effective red, green and blue bands share that same pupil and use their own diffraction scale and lateral shift; a per-star spectral spread scales both. The wing tint is pushed away from the star's blackbody core color, so cool beacons show amber wings and hot ones blue-white. The wing sampling follows focal length and output resolution. A slight focus drift changes each bright star’s core width and flare, and a faint color-separated lens reflection follows its angle to the camera. Camera turns and flight change the incident ray. A 1/120-second shutter estimates the displacement during the exposure from actual camera translation and rotation. Three weighted samples integrate the moving light pattern with a short limit to keep navigation readable.
 
 Some cool stars already carrying diffraction wings have brief intrinsic outbursts. An added hot continuum brightens them over a few seconds and fades as it cools. Events are staggered and occur more often than in a typical real observation so they can be seen with the camera parked. Pause motion freezes the light curve.
 

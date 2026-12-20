@@ -1,5 +1,5 @@
 import { Renderer } from "./Renderer.js";
-import { Camera, Universe, profiles, regionAt } from "./Universe.js";
+import { Camera, Universe, profiles } from "./Universe.js";
 import { ParticleInterface } from "./Interface.js";
 import { ControlOrbits } from "./Control%20orbits.js";
 
@@ -12,6 +12,7 @@ const titlebar = byId("titlebar");
 const chrome = byId("interface");
 const toast = byId("toast");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
+const openingDuration = 14000;
 const settings = { quality: 1, palette: 0, speed: 26, fov: 68, motion: 1,
   density: 1, stars: 1, exposure: 0, bloom: 0.55, autoFlight: false, paused: motion.matches, hidden: false,
   experimentalOrbits: false };
@@ -119,16 +120,13 @@ let statisticsAt = 0;
 let inkingAt = 0;
 let toastTimer;
 let smoothedMs = 16.7;
+let opening = !motion.matches;
+let openingTime = 0;
+let openingFrame;
 
 function setLabel(node, value) {
   if (node.textContent === value) return;
   node.textContent = value;
-}
-
-function updateRegion() {
-  const region = regionAt(camera.position, settings.palette);
-  setLabel(byId("region-name"), region.name);
-  setLabel(byId("region-detail"), region.description);
 }
 
 function updateTelemetry() {
@@ -224,7 +222,6 @@ function reset() {
   renderer?.resetClouds();
   universe.reset(camera.position, settings.palette);
   time = 0;
-  updateRegion();
   invalidate();
 }
 
@@ -251,8 +248,29 @@ function runAction(action, button = document.querySelector(`[data-action="${acti
 }
 for (const button of document.querySelectorAll("[data-action]")) button.addEventListener("click", () => runAction(button.dataset.action, button));
 
+function finishOpening() {
+  if (!opening) return;
+  opening = false;
+  main.inert = !renderer;
+  if (renderer?.burst) renderer.finishOpening();
+  invalidate();
+}
+
+window.addEventListener("pointerdown", (event) => {
+  if (!opening) return;
+  event.preventDefault();
+  event.stopPropagation();
+  finishOpening();
+}, true);
+window.addEventListener("wheel", finishOpening, { capture: true, passive: true });
+
 function draw(now) {
   frame = undefined;
+  if (opening && openingFrame !== undefined) {
+    openingTime += Math.max(0, now - openingFrame);
+    if (openingTime >= openingDuration) finishOpening();
+  }
+  const progress = opening ? openingTime / openingDuration : 1;
   const measured = last === undefined ? 16.7 : now - last;
   const dt = Math.min(0.06, measured / 1000);
   last = now;
@@ -274,7 +292,6 @@ function draw(now) {
     setLabel(byId("fps"), `${Math.round(1000 / Math.max(1, smoothedMs))} fps`);
     setLabel(byId("milliseconds"), `${smoothedMs.toFixed(1)} ms`);
     setLabel(byId("resolution"), `${canvas.width} × ${canvas.height} · WebGL 2`);
-    updateRegion();
     statisticsAt = now + 330;
   }
   if (!renderingStill && renderer.targets) {
@@ -286,11 +303,16 @@ function draw(now) {
       renderer.uploadInterface(mask);
       inkingAt = now + 32;
     }
-    renderer.present(time, settings, canvas.width / main.clientWidth, inkTime, particleInterface.travel,
-      particleInterface.chillzone.videoPreview);
+    // The star target is free after grading. Use it for the complete live page during expansion.
+    renderer.present(time, settings, opening ? renderer.targets.stars : null,
+      canvas.width / main.clientWidth, inkTime, particleInterface.travel, particleInterface.chillzone.videoPreview);
+    if (opening) {
+      renderer.drawOpening(progress);
+      openingFrame = openingFrame === undefined ? performance.now() : now;
+    }
   }
   dirty = false;
-  if (!document.hidden) frame = requestAnimationFrame(draw);
+  if (frame === undefined && !document.hidden) frame = requestAnimationFrame(draw);
 }
 
 canvas.addEventListener("pointerdown", (event) => {
@@ -323,6 +345,10 @@ for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
 document.documentElement.addEventListener("pointerleave", () => { pointerY = -100; syncVisibility(); });
 window.addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
+  if (opening) {
+    finishOpening();
+    if (key === "escape") return;
+  }
   const isControl = event.target.closest("button, input, a");
   if (event.altKey || event.metaKey || (event.ctrlKey && key !== "control")) return;
   if (key === "escape") {
@@ -366,18 +392,25 @@ document.addEventListener("visibilitychange", () => {
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
     last = undefined;
+    openingFrame = undefined;
     keys.clear();
   } else invalidate();
 });
 chrome.addEventListener("scroll", () => { controlOrbits.clear(); invalidate(); }, { passive: true });
 new ResizeObserver(() => { controlOrbits.resize(main.clientWidth, main.clientHeight); invalidate(); }).observe(main);
-document.fonts.ready.then(invalidate);
-motion.addEventListener("change", (event) => { if (event.matches) setSwitch("paused", true); });
+motion.addEventListener("change", (event) => {
+  if (event.matches) {
+    finishOpening();
+    setSwitch("paused", true);
+  }
+});
 canvas.addEventListener("webglcontextlost", (event) => {
   event.preventDefault();
   if (frame !== undefined) cancelAnimationFrame(frame);
   frame = undefined;
   renderer = null;
+  finishOpening();
+  main.inert = false;
   byId("error").textContent = "The graphics device was interrupted. Waiting for the browser to restore it.";
   byId("error").hidden = false;
 });
@@ -386,16 +419,23 @@ canvas.addEventListener("webglcontextrestored", start);
 function start() {
   try {
     renderer = new Renderer(canvas);
+    if (opening) renderer.prepareOpening();
+    main.inert = opening;
     byId("error").hidden = true;
-    updateRegion();
     updateTelemetry();
     setSwitch("paused", settings.paused);
     controlOrbits.resize(main.clientWidth, main.clientHeight);
     invalidate();
   } catch (error) {
     console.error(error);
+    renderer = null;
+    main.inert = false;
     byId("error").textContent = "The browser could not start the PUvniverse renderer.";
     byId("error").hidden = false;
   }
 }
+if (document.readyState !== "complete") {
+  await new Promise((resolve) => window.addEventListener("load", resolve, { once: true }));
+}
+await document.fonts.ready;
 start();

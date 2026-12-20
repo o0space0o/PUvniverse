@@ -9,11 +9,6 @@ const colors = [
   [0.030, 0.400, 0.340, 0.56, 1, 0.78, 1, 0.70, 0.24, 0.28, 0.95, 0.54],
   [0.240, 0.110, 0.860, 1, 0.60, 0.54, 1, 0.29, 0.06, 1, 0.12, 0.29],
 ];
-const adjectives = ["Silent", "Amber", "Velvet", "Cobalt", "Luminous", "Hollow", "Drifting", "Gilded",
-  "Quiet", "Fractured", "Distant", "Radiant", "Pale", "Hidden", "Wandering", "Scarlet"];
-const nouns = ["expanse", "veil", "cradle", "drift", "hollow", "reach", "bloom", "abyss",
-  "garden", "current", "crown", "tide", "arc", "shoal", "refuge", "field"];
-const kinds = ["Stellar nursery", "Verdant veil", "Ember reach"];
 
 function randomInt(index, salt) {
   let value = (Math.imul(index, 0x9e3779b9) + Math.imul(salt, 0x85ebca6b)) >>> 0;
@@ -22,22 +17,12 @@ function randomInt(index, salt) {
   return (value ^ (value >>> 16)) & 0x7fffffff;
 }
 
-export function sectorAt(position) {
+function sectorAt(position) {
   return position.map((coordinate) => Math.floor(coordinate / 4096));
 }
 
 function biome([x, y, z], selected) {
   return selected === 3 ? randomInt(Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791), 7) % 3 : selected;
-}
-
-export function regionAt(position, selected) {
-  const sector = sectorAt(position);
-  const [x, y, z] = sector;
-  const name = randomInt(Math.imul(x, 92837111) ^ Math.imul(y, 689287499) ^ Math.imul(z, 283923481), 19);
-  return {
-    name: `${adjectives[(name & 65535) % 16]} ${nouns[(name >>> 16) % 16]}`,
-    description: `${kinds[biome(sector, selected)]} · Sector ${sector.join(" · ")}`,
-  };
 }
 
 export class Universe {

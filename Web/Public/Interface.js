@@ -171,17 +171,16 @@ function panelBackground(ctx, panel) {
   const border = gradient(ctx, x, y, x + width, y + height, [[0, "#a8e6ff6b"], [.34, "#7aa8ff24"], [.70, "#9a8cff1f"], [1, "#ffffff12"]]);
   rounded(ctx, x, y, width, height, 16, fill);
   rounded(ctx, x + .5, y + .5, width - 1, height - 1, 16, null, border);
-  const flight = panel.id === "flight";
+  if (panel.id === "flight") return;
   const heading = box(panel.querySelector(".panel-heading"));
-  const section = box(panel.querySelector(flight ? ".region" : "#particle-caption"));
+  const section = box(panel.querySelector("#particle-caption"));
   separator(ctx, x + 18, heading.bottom + 10, width - 36);
   separator(ctx, x + 18, section.bottom, width - 36);
   const icon = panel.querySelector(".panel-icon");
   const mark = box(icon);
-  const shades = flight ? ["#4ca8ff4d", "#3a6bff1a"] : ["#9c7bff52", "#ff7a9c1a"];
-  const tint = gradient(ctx, mark.x, mark.y, mark.right, mark.bottom, [[0, shades[0]], [1, shades[1]]]);
-  rounded(ctx, mark.x, mark.y, mark.width, mark.height, 8, tint, flight ? "#7fe4ff4d" : "#d8a7ff4d");
-  vectorIcon(ctx, icon, flight ? "#bcebfff2" : "#d8b5fff2");
+  const tint = gradient(ctx, mark.x, mark.y, mark.right, mark.bottom, [[0, "#9c7bff52"], [1, "#ff7a9c1a"]]);
+  rounded(ctx, mark.x, mark.y, mark.width, mark.height, 8, tint, "#d8a7ff4d");
+  vectorIcon(ctx, icon, "#d8b5fff2");
 }
 
 function slider(ctx, control) {

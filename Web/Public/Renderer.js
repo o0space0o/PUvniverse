@@ -1,6 +1,7 @@
 import * as shader from "./Scene%20shaders.js";
 import { travelVertex, travelFragment } from "./Menu%20travel.js";
 import { initialPosition, profiles } from "./Universe.js";
+import expansion from "./Shared/Expansion.js";
 
 const periods = [8200, 4600, 2800];
 const meteorSlots = 48;
@@ -297,11 +298,45 @@ export class Renderer {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   }
 
-  present(time, settings, scale = 0, inkTime = 0, travel = null, video = null) {
+  prepareOpening() {
+    const gl = this.gl;
+    this.burst = program(gl, "Big Bang", "#version 300 es\n#define EXPANSION_FIELD\n" + expansion,
+      "#version 300 es\n" + expansion);
+    this.grains = program(gl, "Expansion particles", "#version 300 es\n#define EXPANSION_TRAILS\n" + expansion,
+      "#version 300 es\n#define EXPANSION_INK\n" + expansion);
+  }
+
+  drawOpening(progress) {
+    const gl = this.gl;
+    const { width, height, stars } = this.targets;
+    const spacing = Math.max(2, Math.ceil(Math.sqrt(width * height / 380000)));
+    this.pass(this.burst, null, [stars]);
+    gl.uniform4f(this.burst.uniform.opening, width, height, progress, spacing);
+    gl.disable(gl.BLEND);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (progress > 0.097 && progress < 0.78125) {
+      this.pass(this.grains, null, [stars]);
+      gl.uniform4f(this.grains.uniform.opening, width, height, progress, spacing);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      const streaks = progress < 0.53125;
+      gl.drawArraysInstanced(streaks ? gl.LINES : gl.TRIANGLE_STRIP, 0, streaks ? 2 : 4,
+        Math.ceil(width / spacing) * Math.ceil(height / spacing));
+    }
+    gl.disable(gl.BLEND);
+  }
+
+  finishOpening() {
+    this.gl.deleteProgram(this.burst.object);
+    this.gl.deleteProgram(this.grains.object);
+    this.burst = this.grains = null;
+  }
+
+  present(time, settings, destination = null, scale = 0, inkTime = 0, travel = null, video = null) {
     const gl = this.gl;
     const { final } = this.programs;
     const { width, height, scene, up } = this.targets;
-    this.pass(final, null, [scene, up[0]]);
+    this.pass(final, destination, [scene, up[0]]);
     gl.uniform4f(final.uniform.target, width, height, 1 / width, 1 / height);
     gl.uniform4f(final.uniform.postParams, settings.exposure, settings.bloom, 0.20, 0.28);
     gl.uniform4f(final.uniform.extras, time, 0.10, 1.60, 1);

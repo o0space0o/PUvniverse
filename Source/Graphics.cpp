@@ -3,6 +3,7 @@
 #include "Resources.h"
 
 #include <d2d1helper.h>
+#include <algorithm>
 #include <cmath>
 #include <type_traits>
 #include <vector>
@@ -142,6 +143,10 @@ namespace star
         if (!LoadShader(IDR_SHADER_PARTICLE_INTERFACE_PS, L"ParticleInterfacePS", particleInterfacePS_, error)) return false;
         if (!LoadShader(IDR_SHADER_MENU_VS, L"MenuVS", menuVS_, error)) return false;
         if (!LoadShader(IDR_SHADER_MENU_PS, L"MenuPS", menuPS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_EXPANSION_FIELD, L"ExpansionFieldVS", expansionFieldVS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_EXPANSION_VS, L"ExpansionVS", expansionVS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_EXPANSION_PS, L"ExpansionPS", expansionPS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_EXPANSION_GRAIN, L"ExpansionGrainPS", expansionGrainPS_, error)) return false;
 
         D3D11_BUFFER_DESC interfaceDesc{};
         interfaceDesc.ByteWidth = 20 * sizeof(float);
@@ -266,7 +271,6 @@ namespace star
             menu.video.rect.left, menu.video.rect.top, menu.video.rect.right, menu.video.rect.bottom,
             menu.video.radiusX, menu.video.radiusY, 0.0f, 0.0f
         };
-        context_->CopyResource(sceneCopy_.Get(), backBuffer_.Get());
         context_->UpdateSubresource(interfaceConstants_.Get(), 0, nullptr, constants, 0, 0);
 
         ID3D11RenderTargetView* target = backBufferRtv_.Get();
@@ -303,8 +307,56 @@ namespace star
         context_->OMSetRenderTargets(0, nullptr, nullptr);
     }
 
+    void Graphics::CaptureFrame()
+    {
+        context_->CopyResource(sceneCopy_.Get(), backBuffer_.Get());
+    }
+
+    void Graphics::DrawExpansion(float progress)
+    {
+        CaptureFrame(); // Reuse the backdrop texture after the interface is composed.
+        const float spacing = std::max(2.0f, std::ceil(std::sqrt(width_ * float(height_) / 380000.0f)));
+        const float constants[20] = { float(width_), float(height_), progress, spacing };
+        context_->UpdateSubresource(interfaceConstants_.Get(), 0, nullptr, constants, 0, 0);
+        ID3D11RenderTargetView* target = backBufferRtv_.Get();
+        ID3D11ShaderResourceView* space = sceneCopyView_.Get();
+        ID3D11Buffer* buffer = interfaceConstants_.Get();
+        ID3D11SamplerState* sampler = linearSampler_.Get();
+        context_->OMSetRenderTargets(1, &target, nullptr);
+        context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context_->VSSetShader(expansionFieldVS_.Get(), nullptr, 0);
+        context_->VSSetShaderResources(0, 1, &space);
+        context_->VSSetSamplers(0, 1, &sampler);
+        context_->VSSetConstantBuffers(3, 1, &buffer);
+        context_->PSSetShader(expansionPS_.Get(), nullptr, 0);
+        context_->PSSetShaderResources(0, 1, &space);
+        context_->PSSetSamplers(0, 1, &sampler);
+        context_->PSSetConstantBuffers(3, 1, &buffer);
+        context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        context_->Draw(3, 0);
+        if (progress > 0.097f && progress < 0.78125f)
+        {
+            context_->OMSetBlendState(additiveBlend_.Get(), nullptr, 0xffffffff);
+            const bool streaks = progress < 0.53125f;
+            context_->IASetPrimitiveTopology(streaks ? D3D11_PRIMITIVE_TOPOLOGY_LINELIST : D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            context_->VSSetShader(expansionVS_.Get(), nullptr, 0);
+            context_->PSSetShader(expansionGrainPS_.Get(), nullptr, 0);
+            const UINT count = static_cast<UINT>(std::ceil(width_ / spacing) * std::ceil(height_ / spacing));
+            context_->DrawInstanced(streaks ? 2 : 4, count, 0, 0);
+        }
+        context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        ID3D11ShaderResourceView* empty = nullptr;
+        context_->VSSetShaderResources(0, 1, &empty);
+        context_->PSSetShaderResources(0, 1, &empty);
+        context_->OMSetRenderTargets(0, nullptr, nullptr);
+    }
+
     void Graphics::Shutdown()
     {
+        expansionGrainPS_.Reset();
+        expansionPS_.Reset();
+        expansionVS_.Reset();
+        expansionFieldVS_.Reset();
         menuBlend_.Reset();
         menuPS_.Reset();
         menuVS_.Reset();

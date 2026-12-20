@@ -6,6 +6,10 @@ const white = "#f4f8ff";
 const soft = "#adbed9";
 const previewInset = 4;
 const previewCorner = 12;
+const previewTop = 12;
+const buttonHeight = 36;
+const controlGap = 10;
+const previewSpace = previewTop + previewInset + controlGap + buttonHeight;
 const marks = [cyan, violet, "#ffcb75", "#8af6cc", "#ff96c7", "#a9afff", "#ff9f87"];
 const icons = {
   bubble: "M-7 6C-16 -2 -10 -10 0 -10C16 -10 16 8 0 8L-2 8L-9 12Z M-5 0h.4 M0 0h.4 M5 0h.4",
@@ -344,9 +348,9 @@ export class Chillzone {
     }
     if (preview) {
       // Reserve the controls, footer and complete chat lines before fitting the feed.
-      const reserved = 42 + 103 + 136 + (voice ? 30 : 0) + (compact ? 56 : 84);
+      const reserved = previewSpace + 103 + 136 + (voice ? 36 : 0) + (compact ? 56 : 84);
       const maxHeight = Math.min(portrait ? 278 : 214, h - y - reserved);
-      const top = y + 12;
+      const top = y + previewTop;
       // The arc bows left between these endpoints, so the entire frame fits inside it.
       const innerLeft = Math.max(81, Math.max(arc(h, top - previewInset),
         arc(h, top + maxHeight + previewInset)) + 20) + previewInset;
@@ -355,14 +359,14 @@ export class Chillzone {
       const videoWidth = videoHeight * ratio;
       const left = (innerLeft + innerRight - videoWidth) / 2;
       this.preview(ctx, left, top, videoWidth, videoHeight, time, h);
-      y += videoHeight + 42;
+      y += videoHeight + previewSpace;
     }
     this.actions(ctx, y + 12);
     y += 103;
     const footer = h - 127;
     if (voice) {
-      this.microphone(ctx, y + 10);
-      y += 30;
+      this.microphone(ctx, y + 14);
+      y += 36;
     }
     this.chat(ctx, y, footer - 9, time, h);
     this.composer(ctx, footer, time);
@@ -412,14 +416,17 @@ export class Chillzone {
     dot(ctx, orbitX, top + height / 2, 14, "#06243d");
     icon(ctx, source, orbitX, top + height / 2, cyan, .72);
     const prefix = watching ? "Watching " : room.calls.get("visual").ready ? "Live · " : "Connecting · ";
-    label(ctx, prefix + name, 73, bottom + 22, white, 13);
+    const rowTop = bottom + previewInset + controlGap;
+    const center = rowTop + buttonHeight / 2;
+    label(ctx, prefix + name, 81, center, white, 13, "left", 500, 207);
     if (watching) {
-      this.button("stop", "Stop watching", 310, bottom + 1, 42, 36, () => room.watch(null));
-      icon(ctx, "x", 331, bottom + 19, white, .85);
+      const stopHot = this.button("stop", "Stop watching", 304, rowTop, 46, buttonHeight, () => room.watch(null));
+      icon(ctx, "x", 327, center, stopHot ? cyan : white, .85);
       const audible = room.sound && !room.playbackBlocked;
-      this.button("sound", audible ? "Mute playback" : "Enable sound", 358, bottom + 1, 46, 36, () => room.playback());
-      icon(ctx, "sound", 381, bottom + 19, audible ? white : soft, .76);
-      if (!audible) label(ctx, "╱", 381, bottom + 18, "#ff9b98", 16, "center");
+      const soundHot = this.button("sound", audible ? "Mute playback" : "Enable sound",
+        358, rowTop, 46, buttonHeight, () => room.playback());
+      icon(ctx, "sound", 381, center, soundHot ? cyan : audible ? white : soft, .76);
+      if (!audible) label(ctx, "╱", 381, center, "#ff9b98", 16, "center");
     }
   }
 
@@ -462,7 +469,7 @@ export class Chillzone {
     if (track) {
       const name = track.enabled ? "Mute" : "Unmute";
       this.button("mute", name, 316, y - 14, 86, 28, () => { track.enabled = !track.enabled; });
-      label(ctx, name, 390, y, cyan, 13, "right");
+      label(ctx, name, 359, y, cyan, 13, "center");
     }
     if (!room.watching && (room.playbackBlocked || !room.sound)) {
       this.button("playback", "Enable sound", 277, y - 14, 33, 28, () => room.playback());

@@ -28,6 +28,8 @@ namespace star
         bool Resize(uint32_t width, uint32_t height);
         void Present(bool vsync);
         void DrawParticleInterface(float dpi, float time, const MenuTravel& menu);
+        void CaptureFrame();
+        void DrawExpansion(float progress);
 
         ID3D11Device* Device() const { return device_.Get(); }
         ID3D11DeviceContext* Context() const { return context_.Get(); }
@@ -79,6 +81,10 @@ namespace star
         Microsoft::WRL::ComPtr<ID3D11PixelShader> particleInterfacePS_;
         Microsoft::WRL::ComPtr<ID3D11VertexShader> menuVS_;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> menuPS_;
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> expansionFieldVS_;
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> expansionVS_;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> expansionPS_;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> expansionGrainPS_;
         Microsoft::WRL::ComPtr<ID3D11BlendState> menuBlend_;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> atlasCS_;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> cloudsCS_;

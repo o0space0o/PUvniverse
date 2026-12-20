@@ -2,7 +2,7 @@
   color-scheme: dark;
   font: 500 12.5px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: #f2f6ff;
-  background: #060a16;
+  background: #000;
   --ink: #f2f6ff;
   --soft: #a4b3ce;
   --muted: #8290ad;
@@ -45,8 +45,8 @@ a { text-decoration: none; }
 }
 
 #mark { width: var(--title-row-height); height: var(--title-row-height); flex: none; }
-h1, h2, p { margin: 0; }
-h1, h2 { font: 600 14.5px "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; white-space: nowrap; }
+h1, p { margin: 0; }
+h1 { font: 600 14.5px "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; white-space: nowrap; }
 .links { display: flex; margin-left: auto; gap: 16px; padding-right: 10px; white-space: nowrap; color: var(--soft); font-size: 11px; }
 .links a:is(:hover, :focus-visible) { color: var(--ink); }
 .window-actions { display: flex; align-items: center; gap: 2px; }
@@ -62,7 +62,7 @@ h1, h2 { font: 600 14.5px "Segoe UI Variable Display", "Segoe UI", system-ui, sa
   padding: 17px 17px 19px;
 }
 
-.flight { inset-inline-start: var(--edge-inset); width: 292px; height: 568px; }
+.flight { inset-inline-start: var(--edge-inset); width: 292px; height: 422px; }
 .generator { inset-inline-end: var(--edge-inset); width: 308px; height: var(--universe-menu-height); }
 #chillzone {
   position: absolute;
@@ -79,19 +79,15 @@ h1, h2 { font: 600 14.5px "Segoe UI Variable Display", "Segoe UI", system-ui, sa
 }
 .panel-heading { display: flex; height: 32px; gap: 10px; align-items: center; }
 .panel-icon { flex: none; width: 30px; height: 30px; }
-.panel > :is(.region, .flight-toggles, .sliders, .hints, fieldset, #particle-caption, .panel-button) { position: absolute; inset-inline: 17px; }
-.region { top: 76px; height: 74px; }
-.region > :first-child { color: #9aa8bf; font-size: 11px; font-weight: 600; line-height: 16px; }
-.region strong { display: block; width: max-content; font: 600 17px / 26px "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
-#region-detail { color: #8e9ebc; line-height: 16px; }
+.panel > :is(.flight-toggles, .sliders, .hints, fieldset, #particle-caption, .panel-button) { position: absolute; inset-inline: 17px; }
 .muted, .hints { color: var(--muted); font-size: 10.5px; font-weight: 400; line-height: 15px; }
-.flight-toggles { top: 164px; display: grid; gap: 8px; }
+.flight-toggles { top: 18px; display: grid; gap: 8px; }
 .toggle { display: flex; width: 100%; height: 30px; align-items: center; justify-content: space-between; color: var(--soft); border: 0; padding: 0; }
 .toggle i { flex: 0 0 42px; height: 24px; }
 .toggle[aria-checked="true"] { color: var(--ink); }
 
 .sliders { display: grid; row-gap: 3px; }
-.flight .sliders { top: 258.5px; }
+.flight .sliders { top: 112.5px; }
 .generator .sliders { top: 277px; }
 .slider { position: relative; height: 55px; display: grid; grid-template-columns: 1fr 82px; align-content: start; color: var(--soft); }
 .slider label, .slider output { display: flex; align-items: center; height: 20px; }
@@ -106,12 +102,12 @@ h1, h2 { font: 600 14.5px "Segoe UI Variable Display", "Segoe UI", system-ui, sa
 .slider input { position: absolute; inset: 25px 0 auto; appearance: none; width: 100%; height: 28px; margin: 0; cursor: pointer; }
 .slider input::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; }
 .slider input::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; }
-.hints { top: 448.5px; padding-left: 1px; display: grid; line-height: 16px; }
+.hints { top: 302.5px; padding-left: 1px; display: grid; line-height: 16px; }
 .hints span { width: max-content; max-width: 100%; }
 
 .panel-button { display: flex; gap: 6px; align-items: center; justify-content: center; border: 0; font-weight: 600; }
 .button-icon { width: 20px; height: 18px; flex: none; }
-.reset { top: 513px; height: 34px; font-size: 12px; font-weight: 500; }
+.reset { top: 367px; height: 34px; font-size: 12px; font-weight: 500; }
 .capture { top: 525px; height: 42px; color: #fff; }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; color: var(--soft); }
 legend { padding: 0; margin-bottom: 8px; line-height: 19px; }

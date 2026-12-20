@@ -314,7 +314,20 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
 
     vec2 motion = vec2(0.0, 0.0);
     if (spikeStrength > 0.0001)
+    {
         motion = ProjectShutter(view, depth, viewport.y * projScaleY * 0.5, pixel);
+        // A small focus drift changes the core width and the spectral flare together.
+        // Sensor position and shutter travel make the response change smoothly in flight.
+        float phase = 6.2831853 * h3.x + dot(view / depth, vec2(9.0, -6.5));
+        float clock = cloudCenter.w * (1.45 + 0.75 * h3.z);
+        float shimmer = 0.67 * sin(clock + phase) + 0.33 * sin(1.71 * clock - phase);
+        shimmer *= 0.63 + 0.37 * smoothstep(0.0, 1.5, length(motion) / pixel);
+        float focus = 1.0 + 0.085 * shimmer;
+        sigma *= focus;
+        peak /= focus * focus;
+        spikeStrength *= 1.0 + 0.32 * shimmer;
+        spikeSpread *= 1.0 + 0.22 * shimmer;
+    }
     vec2 local = corner * (halfSize + 0.5 * abs(motion)) + 0.5 * motion;
     o.position = vec4(ndcCenter + local * viewport.zw * 2.0, 0.5, 1.0);
     o.local = local;
@@ -444,6 +457,17 @@ vec3 StarSensorSample(vec2 p, vec3 color, vec3 shape, vec4 spikes, float halfSiz
         float wingLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
         vec3 wingTint = max(mix(vec3(wingLuma), color, 1.45), vec3(0.0));
         c += wingTint * (peak * spikes.y * 0.105 * flareWindow * flareWindow) * flare;
+
+        // A soft internal reflection sits on the optical-axis side of the star.
+        // The channel offsets follow the incident ray and converge at field center.
+        vec2 separation = incidence * min(0.45 * spikes.x / spikes.z, 27.0);
+        vec2 ghost = offset + separation * (0.86 + 0.14 * spikes.w);
+        vec2 fringe = separation * (0.074 * spikes.w);
+        vec2 red = ghost - fringe;
+        vec2 blue = ghost + fringe;
+        float width = 1.4 + 0.14 * length(separation);
+        vec3 reflection = exp(vec3(dot(red, red), dot(ghost, ghost), dot(blue, blue)) * (-0.5 / (width * width)));
+        c += color * reflection * (peak * spikes.y * flareWindow * 0.040 * dot(incidence, incidence));
     }
 
     return max(c, 0.0);

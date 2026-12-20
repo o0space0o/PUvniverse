@@ -54,6 +54,8 @@ namespace star
         HINSTANCE instance_ = nullptr;
         HWND window_ = nullptr;
         bool systemsReady_ = false;
+        bool openingStarted_ = false;
+        float openingProgress_ = 0.0f;
         bool running_ = true;
         bool inSizeMove_ = false;
         bool fullscreen_ = false;
@@ -73,7 +75,6 @@ namespace star
         Camera camera_;
         Universe universe_;
         Settings settings_;
-        RegionInfo region_;
 
         float universeTime_ = 0.0f;
         float smoothedFps_ = 60.0f;
