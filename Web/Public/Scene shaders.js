@@ -498,6 +498,176 @@ void main() {
 }
 `;
 
+const mergeCurrents = `
+// Colliding cloud currents. Rest-space lattice corners host pair events on a
+// long staggered cycle: two localized clumps condense, drift together along
+// their eased paths, fuse at the contact point and coast on with the combined
+// momentum and a shared spin. Only the displacement field is stored, so a
+// setting change or pause keeps every cloud in place.
+struct MergeFlow
+{
+    vec3 displacement;
+    float compress;
+    float condense;
+};
+const float kMergeChance = 0.90;
+const float kMergeStart = 0.04;
+const float kMergeIn = 0.02;
+const float kMergeInEnd = 0.10;
+const float kMergeCollide = 0.34;
+const float kMergeEnd = 0.54;
+const float kMergeFade = 0.50;
+const float kMergeGone = 0.68;
+const float kMergeCoast = 0.10;
+
+vec3 RotateAxis(vec3 v, vec3 axis, float angle)
+{
+    float s = sin(angle);
+    float c = cos(angle);
+    return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1.0 - c));
+}
+
+float MergeKernel(float d2, float invR2)
+{
+    float x = saturate(1.0 - d2 * invR2);
+    return x * x;
+}
+
+MergeFlow MergeCurrents(vec3 rest)
+{
+    vec3 pull = vec3(0.0);
+    float coverSum = 0.0;
+    float compress = 0.0;
+    vec3 q = rest / tuning.z;
+    float t = cloudCenter.w;
+    ivec3 base = ivec3(floor(q));
+    for (int i = 0; i < 8; i++)
+    {
+        vec3 nf = vec3(base + ivec3(i & 1, (i >> 1) & 1, i >> 2));
+        // Face and edge lattice anchors ring the observer from 700 to 990 units.
+        float anchor2 = dot(nf, nf);
+        if (anchor2 < 0.25 || anchor2 > 2.56) continue;
+        // Every kernel lies inside 0.90 cells of its anchor.
+        if (dot(q - nf, q - nf) > 0.90) continue;
+        vec3 ha = Hash33(nf * 0.917 + vec3(17.3, 41.9, 7.7));
+        if (ha.x >= kMergeChance) continue;
+        float period = mix(64.0, 112.0, ha.y);
+        float clock = t / period + ha.z;
+        float cycle = floor(clock);
+        float u = clock - cycle;
+        if (u <= kMergeIn || u >= kMergeGone) continue;
+
+        vec3 h1 = Hash33(nf * 1.37 + vec3(cycle * 3.17 + 5.1, cycle * 1.91 + 12.7, cycle * 2.53 + 3.3));
+        vec3 h2 = Hash33(nf * 2.11 + vec3(cycle * 2.70 + 9.4, cycle * 3.90 + 6.1, cycle * 1.30 + 14.8));
+        vec3 h3 = Hash33(nf * 3.53 + vec3(cycle * 1.90 + 21.3, cycle * 2.30 + 3.7, cycle * 4.10 + 8.9));
+
+        float za = 2.0 * h1.x - 1.0;
+        float ra = sqrt(max(1.0 - za * za, 0.0));
+        float pa = kTwoPi * h1.y;
+        vec3 uA = vec3(ra * cos(pa), za, ra * sin(pa));
+        // The two currents meet within 100 degrees of head-on.
+        float cosT = mix(-0.966, -0.20, h1.z);
+        float sinT = sqrt(max(1.0 - cosT * cosT, 0.0));
+        vec3 helper = abs(uA.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 p1 = normalize(cross(uA, helper));
+        vec3 p2 = cross(uA, p1);
+        float phiB = kTwoPi * h2.x;
+        vec3 uB = uA * cosT + (p1 * cos(phiB) + p2 * sin(phiB)) * sinT;
+
+        vec3 c = nf + (h1.zxy - 0.5) * 0.12;
+        float dA = mix(0.40, 0.52, h2.y);
+        float dB = mix(0.40, 0.52, h2.z);
+        vec3 a0 = c - uA * dA;
+        vec3 b0 = c - uB * dB;
+        float rA = mix(0.20, 0.27, h3.x);
+        float rB = mix(0.20, 0.27, h3.y);
+        float mA = rA * rA * rA;
+        float mB = rB * rB * rB;
+        float invM = 1.0 / (mA + mB);
+        float gain = 2.0 / (kMergeCollide - kMergeStart);
+        vec3 vM = ((c - a0) * mA + (c - b0) * mB) * (gain * invM);
+        vec3 cM = c + vM * kMergeCoast;
+        float rM = pow(mA + mB, 1.0 / 3.0);
+
+        // Keep both source kernels inside the seeded shell, the clumps clear
+        // of the camera and the merged drift inside the cloud volume.
+        float a2 = dot(a0, a0);
+        float b2 = dot(b0, b0);
+        float farA = 1.886 - rA;
+        float farB = 1.886 - rB;
+        if (a2 < (0.30 + rA) * (0.30 + rA) || a2 > farA * farA) continue;
+        if (b2 < (0.30 + rB) * (0.30 + rB) || b2 > farB * farB) continue;
+        float c2 = dot(c, c);
+        float projA = dot(c, uA);
+        float projB = dot(c, uB);
+        float sa = clamp(projA, 0.0, dA);
+        float sb = clamp(projB, 0.0, dB);
+        float nearA = 0.46 + rA;
+        float nearB = 0.46 + rB;
+        if (c2 - 2.0 * sa * projA + sa * sa < nearA * nearA) continue;
+        if (c2 - 2.0 * sb * projB + sb * sb < nearB * nearB) continue;
+        float v2 = dot(vM, vM);
+        float pm = dot(c, vM);
+        float sm = clamp(-pm / max(v2, 1.0e-6), 0.0, kMergeCoast);
+        float nearM = 0.46 + rM;
+        if (c2 + 2.0 * sm * pm + sm * sm * v2 < nearM * nearM) continue;
+        float farM = 1.886 - rM;
+        if (dot(cM, cM) > farM * farM) continue;
+
+        vec3 da = q - a0;
+        vec3 db = q - b0;
+        float wA = MergeKernel(dot(da, da), 1.0 / (rA * rA));
+        float wB = MergeKernel(dot(db, db), 1.0 / (rB * rB));
+        float wSum = wA + wB;
+        if (wSum <= 0.0) continue;
+
+        float p = saturate((u - kMergeStart) / (kMergeCollide - kMergeStart));
+        float ease = p * p;
+        float qm = saturate((u - kMergeCollide) / (kMergeEnd - kMergeCollide));
+        float turnM = qm * (2.0 - qm);
+        vec3 coast = vM * (kMergeCoast * turnM);
+        bool merged = u >= kMergeCollide;
+        vec3 centerA = merged ? c + coast : a0 + (c - a0) * ease;
+        vec3 centerB = merged ? c + coast : b0 + (c - b0) * ease;
+
+        float spinA = mix(-1.25, 1.25, h3.z);
+        float spinB = mix(-1.25, 1.25, fract(h3.x * 7.31 + h3.z * 3.17));
+        float spinM = (mA * spinA + mB * spinB) * invM + (h2.x - 0.5) * 1.1;
+        float zc = 2.0 * h2.y - 1.0;
+        float rc = sqrt(max(1.0 - zc * zc, 0.0));
+        float pc = kTwoPi * h2.z;
+        vec3 axis = vec3(rc * cos(pc), zc, rc * sin(pc));
+        float angleA = spinA * p + spinM * turnM;
+        float angleB = spinB * p + spinM * turnM;
+
+        float env = smoothstep(kMergeIn, kMergeInEnd, u) * (1.0 - smoothstep(kMergeFade, kMergeGone, u));
+        float swell = smoothstep(kMergeCollide, kMergeCollide + 0.10, u);
+        vec3 rotA = RotateAxis(da, axis, angleA) * mix(1.0, rM / rA, swell);
+        vec3 rotB = RotateAxis(db, axis, angleB) * mix(1.0, rM / rB, swell);
+        vec3 dispA = centerA + rotA - q;
+        vec3 dispB = centerB + rotB - q;
+        // Blend overlapping kernels so touching clumps read as one flow.
+        vec3 target = (wA * dispA + wB * dispB) / wSum;
+        float cover = env * min(wSum, 1.0);
+        pull += cover * target;
+        coverSum += cover;
+
+        // Leading faces compress where the clumps meet: the seam brightens and
+        // gathers dust, then coasts with the merged cloud.
+        float pulse = smoothstep(kMergeCollide - 0.03, kMergeCollide + 0.04, u) * (1.0 - smoothstep(0.44, kMergeGone, u));
+        float faceA = smoothstep(0.05, 0.75, dot(da, uA) / rA);
+        float faceB = smoothstep(0.05, 0.75, dot(db, uB) / rB);
+        compress += env * pulse * max(wA * faceA, wB * faceB) * 3.2;
+    }
+    // The displacement is returned in rest units, matching the seeded positions.
+    MergeFlow flow;
+    flow.displacement = pull / max(1.0, coverSum) * tuning.z;
+    flow.compress = min(compress, 1.0);
+    flow.condense = min(coverSum, 1.0);
+    return flow;
+}
+`;
+
 export const seedVertex = `#version 300 es
 precision highp float;
 precision highp int;
@@ -695,6 +865,7 @@ vec3 Transport(vec3 rest, CloudFrame frame)
     drift += 3.5 * sin(25.6 * p.yzx + 19.5 * p.zxy + t * vec3(0.73, 0.56, -0.68) + 3.1);
     return Turn(frame, rest + drift) + vec3(frame.x.w, frame.y.w, frame.z.w);
 }
+${mergeCurrents}
 layout(location=0) in vec4 previousGeometry;
 layout(location=1) in vec4 previousWeights;
 layout(location=2) in vec4 previousLight;
@@ -743,7 +914,9 @@ void main()
     // times the rest distance. Only replace material fully behind the eye.
     if (cloudOffset.w == 0.0)
     {
-        vec3 rel = Transport(rest, FrameAt(Stratum(distance)));
+        CloudFrame frame = FrameAt(Stratum(distance));
+        MergeFlow merge = MergeCurrents(rest);
+        vec3 rel = Transport(rest, frame) + Turn(frame, merge.displacement);
         if (dot(rel, camForward.xyz) >= -0.30 * distance) return;
     }
 
@@ -794,7 +967,8 @@ struct CloudSite
     vec4 geometry;  // xyz = rest position relative to the starting eye, w = radius
     vec4 weights;   // emission in the four palette colors
     vec4 light;     // white emission, dust optical depth, orientation, mask index
-};vec3 Turn(CloudFrame frame, vec3 v)
+};
+vec3 Turn(CloudFrame frame, vec3 v)
 {
     return vec3(dot(frame.x.xyz, v), dot(frame.y.xyz, v), dot(frame.z.xyz, v));
 }
@@ -815,6 +989,13 @@ vec3 Transport(vec3 rest, CloudFrame frame)
     drift += 3.5 * sin(25.6 * p.yzx + 19.5 * p.zxy + t * vec3(0.73, 0.56, -0.68) + 3.1);
     return Turn(frame, rest + drift) + vec3(frame.x.w, frame.y.w, frame.z.w);
 }
+vec3 Hash33(vec3 p)
+{
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.xxy + p.yxx) * p.zyx);
+}
+${mergeCurrents}
 struct GasVaryings
 {
     vec4 position;
@@ -844,13 +1025,15 @@ GasVaryings GasVS(uint vertexId)
     if (radius == 0.0) return o;
 
     vec3 rest = site.geometry.xyz;
-    CloudFrame frame = FrameAt(Stratum(length(rest)));
-    vec3 rel = Transport(rest, frame);
+    float distance = length(rest);
+    CloudFrame frame = FrameAt(Stratum(distance));
+    MergeFlow merge = MergeCurrents(rest);
+    vec3 rel = Transport(rest, frame) + Turn(frame, merge.displacement);
     vec3 view = ToView(rel);
     vec2 projection = vec2(camUp.w / camRight.w, camUp.w);
     // The two pairs of shears can move a texel by up to sqrt(2) * (0.052 + 0.023).
     // The mask ends at 0.985, so 1.10 includes all moving wisps at the corners.
-    float extent = 1.10 * radius;
+    float extent = 1.10 * radius * (1.0 + 0.22 * merge.condense + 0.12 * merge.compress);
     if (view.z < -extent || any(greaterThan(abs(view.xy) * projection, view.z + extent * sqrt(1.0 + projection * projection)))) return o;
 
     // Carry a material tangent with the site. Turning the camera projects the
@@ -870,7 +1053,14 @@ GasVaryings GasVS(uint vertexId)
     vec3 emission = palette[0].rgb * site.weights.x + palette[1].rgb * site.weights.y
                           + palette[2].rgb * site.weights.z + palette[3].rgb * site.weights.w
                           + vec3(0.78, 0.86, 1.0) * site.light.x;
-    o.color = vec4(emission, site.light.y) * quality.x;
+    // Condensing clumps carry a soft seed glow and gather dust so their meeting
+    // stays legible even against dark lanes.
+    vec3 glowTint = palette[0].rgb * 0.48 + palette[1].rgb * 0.24
+                  + palette[2].rgb * 0.19 + palette[3].rgb * 0.09;
+    float seedGlow = 0.050 * (merge.condense + 0.8 * merge.compress) * tuning.x * (32.0 / radius);
+    emission = emission * (1.0 + 1.00 * merge.condense + 0.75 * merge.compress) + glowTint * seedGlow;
+    float dustDepth = site.light.y * (1.0 + 2.00 * merge.condense + 1.00 * merge.compress);
+    o.color = vec4(emission, dustDepth) * quality.x;
     o.spriteChannel = uint(site.light.w);
     float seed = angle / kTwoPi;
     float t = cloudCenter.w * (0.78 + 0.46 * seed);

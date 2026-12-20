@@ -1,5 +1,7 @@
 # PUvniverse
 
+> The screenshots and recording may show an earlier build.
+
 ![PUvniverse Flight deck and universe controls on Windows](Media/PUvniverse%20Windows.png)
 
 [Download the flight recording (MP4)](Media/PUvniverse%20recording.mp4?raw=true)
@@ -84,6 +86,8 @@ The palette combines gold sodium, blue-green magnesium, cool iron, violet ionize
 The whole surrounding cloud field is present on the first frame. `SeedClouds` distributes particles on a jittered lattice spanning three 700-unit cells per axis. It stores each particle's rest position, radius, emission, dust content and texture in a graphics buffer. A particle keeps those properties as it travels. Brightness can still change when structures overlap, dust passes in front of stars or you change a setting.
 
 Seven depth ranges between 200 and 1,320 units give nearby gas more parallax than distant gas. Each range has a slow shared drift. Three intersecting currents with amplitudes of 17, 8 and 3.5 units carry nearby particles together. Inside each particle, four crossing currents move the wisps horizontally, vertically and along both diagonals. Each shear preserves area: `x′ = x + A × wave(fy + phase)` leaves `y` unchanged. The two larger currents use `A = 0.052` particle radii and the two finer ones use `A = 0.023`. The particle has a 10% margin so moving wisps can reach the edge of the texture without getting cut off.
+
+Cloud clumps can also collide and merge. The 18 face and edge lattice anchors around the observer each run staggered 64–112 s cycles, enabled at 90% probability. During a cycle two soft clumps condense, drift along eased paths to a contact point, brighten and gather dust along their leading faces, then coast onward with their combined momentum, shared spin and larger merged radius before fading back into the rest field. Events that would leave the seeded shell, crowd the camera or drift outside the cloud volume are skipped. The displacement is evaluated analytically from rest position and simulation time, so pausing freezes each merge in place, camera turns and flight show the same continuous flow, and quality changes or 4K stills reproduce the same geometry at the same simulation time.
 
 Long flights use a perspective approximation. As travel increases, translation approaches 26% of each layer's central radius, and the remaining travel turns that layer around the observer. This lets structures stay in view or cross a side or corner without a near or far fade. After about 1,400 units of travel, the renderer samples the new region only for particles fully behind the camera. Returning along a different route can therefore reveal different gas. Resetting the view or changing particle quality rebuilds the field.
 

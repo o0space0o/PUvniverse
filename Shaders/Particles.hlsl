@@ -658,6 +658,174 @@ float3 Transport(float3 rest, CloudFrame frame)
     return Turn(frame, rest + drift) + float3(frame.x.w, frame.y.w, frame.z.w);
 }
 
+// Colliding cloud currents. Rest-space lattice sites host pair events on a long
+// staggered cycle: two localized clumps condense, drift together along their
+// eased paths, fuse at the contact point and coast on with the combined
+// momentum and a shared spin. Only the displacement field is stored, so a
+// setting change or pause keeps every cloud in place.
+struct MergeFlow
+{
+    float3 displacement;
+    float compress;
+    float condense;
+};
+static const float kMergeChance = 0.90;
+static const float kMergeStart = 0.04;
+static const float kMergeIn = 0.02;
+static const float kMergeInEnd = 0.10;
+static const float kMergeCollide = 0.34;
+static const float kMergeEnd = 0.54;
+static const float kMergeFade = 0.50;
+static const float kMergeGone = 0.68;
+static const float kMergeCoast = 0.10;
+
+float3 RotateAxis(float3 v, float3 axis, float angle)
+{
+    const float s = sin(angle);
+    const float c = cos(angle);
+    return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1.0 - c));
+}
+
+float MergeKernel(float d2, float invR2)
+{
+    const float x = saturate(1.0 - d2 * invR2);
+    return x * x;
+}
+
+MergeFlow MergeCurrents(float3 rest)
+{
+    MergeFlow flow = (MergeFlow)0;
+    float3 pull = float3(0.0, 0.0, 0.0);
+    float coverSum = 0.0;
+    float compress = 0.0;
+    float3 q = rest / tuning.z;
+    const float t = cloudCenter.w;
+    const int3 base = (int3)floor(q);
+    for (int i = 0; i < 8; i++)
+    {
+        const float3 nf = float3(base + int3(i & 1, (i >> 1) & 1, i >> 2));
+        // Face and edge lattice anchors ring the observer from 700 to 990 units.
+        const float anchor2 = dot(nf, nf);
+        if (anchor2 < 0.25 || anchor2 > 2.56) continue;
+        // Every kernel lies inside 0.90 cells of its anchor.
+        if (dot(q - nf, q - nf) > 0.90) continue;
+        const float3 ha = Hash33(nf * 0.917 + float3(17.3, 41.9, 7.7));
+        if (ha.x >= kMergeChance) continue;
+        const float period = lerp(64.0, 112.0, ha.y);
+        const float clock = t / period + ha.z;
+        const float cycle = floor(clock);
+        const float u = clock - cycle;
+        if (u <= kMergeIn || u >= kMergeGone) continue;
+
+        const float3 h1 = Hash33(nf * 1.37 + float3(cycle * 3.17 + 5.1, cycle * 1.91 + 12.7, cycle * 2.53 + 3.3));
+        const float3 h2 = Hash33(nf * 2.11 + float3(cycle * 2.70 + 9.4, cycle * 3.90 + 6.1, cycle * 1.30 + 14.8));
+        const float3 h3 = Hash33(nf * 3.53 + float3(cycle * 1.90 + 21.3, cycle * 2.30 + 3.7, cycle * 4.10 + 8.9));
+
+        const float za = 2.0 * h1.x - 1.0;
+        const float ra = sqrt(max(1.0 - za * za, 0.0));
+        const float pa = kTwoPi * h1.y;
+        const float3 uA = float3(ra * cos(pa), za, ra * sin(pa));
+        // The two currents meet within 100 degrees of head-on.
+        const float cosT = lerp(-0.966, -0.20, h1.z);
+        const float sinT = sqrt(max(1.0 - cosT * cosT, 0.0));
+        const float3 helper = abs(uA.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+        const float3 p1 = normalize(cross(uA, helper));
+        const float3 p2 = cross(uA, p1);
+        const float phiB = kTwoPi * h2.x;
+        const float3 uB = uA * cosT + (p1 * cos(phiB) + p2 * sin(phiB)) * sinT;
+
+        const float3 c = nf + (h1.zxy - 0.5) * 0.12;
+        const float dA = lerp(0.40, 0.52, h2.y);
+        const float dB = lerp(0.40, 0.52, h2.z);
+        const float3 a0 = c - uA * dA;
+        const float3 b0 = c - uB * dB;
+        const float rA = lerp(0.20, 0.27, h3.x);
+        const float rB = lerp(0.20, 0.27, h3.y);
+        const float mA = rA * rA * rA;
+        const float mB = rB * rB * rB;
+        const float invM = 1.0 / (mA + mB);
+        const float gain = 2.0 / (kMergeCollide - kMergeStart);
+        const float3 vM = ((c - a0) * mA + (c - b0) * mB) * (gain * invM);
+        const float3 cM = c + vM * kMergeCoast;
+        const float rM = pow(mA + mB, 1.0 / 3.0);
+
+        // Keep both source kernels inside the seeded shell, the clumps clear
+        // of the camera and the merged drift inside the cloud volume.
+        const float a2 = dot(a0, a0);
+        const float b2 = dot(b0, b0);
+        const float farA = 1.886 - rA;
+        const float farB = 1.886 - rB;
+        if (a2 < (0.30 + rA) * (0.30 + rA) || a2 > farA * farA) continue;
+        if (b2 < (0.30 + rB) * (0.30 + rB) || b2 > farB * farB) continue;
+        const float c2 = dot(c, c);
+        const float projA = dot(c, uA);
+        const float projB = dot(c, uB);
+        const float sa = clamp(projA, 0.0, dA);
+        const float sb = clamp(projB, 0.0, dB);
+        const float nearA = 0.46 + rA;
+        const float nearB = 0.46 + rB;
+        if (c2 - 2.0 * sa * projA + sa * sa < nearA * nearA) continue;
+        if (c2 - 2.0 * sb * projB + sb * sb < nearB * nearB) continue;
+        const float v2 = dot(vM, vM);
+        const float pm = dot(c, vM);
+        const float sm = clamp(-pm / max(v2, 1.0e-6), 0.0, kMergeCoast);
+        const float nearM = 0.46 + rM;
+        if (c2 + 2.0 * sm * pm + sm * sm * v2 < nearM * nearM) continue;
+        const float farM = 1.886 - rM;
+        if (dot(cM, cM) > farM * farM) continue;
+
+        const float3 da = q - a0;
+        const float3 db = q - b0;
+        const float wA = MergeKernel(dot(da, da), 1.0 / (rA * rA));
+        const float wB = MergeKernel(dot(db, db), 1.0 / (rB * rB));
+        const float wSum = wA + wB;
+        if (wSum <= 0.0) continue;
+
+        const float p = saturate((u - kMergeStart) / (kMergeCollide - kMergeStart));
+        const float ease = p * p;
+        const float qm = saturate((u - kMergeCollide) / (kMergeEnd - kMergeCollide));
+        const float turnM = qm * (2.0 - qm);
+        const float3 coast = vM * (kMergeCoast * turnM);
+        const bool merged = u >= kMergeCollide;
+        const float3 centerA = merged ? c + coast : a0 + (c - a0) * ease;
+        const float3 centerB = merged ? c + coast : b0 + (c - b0) * ease;
+
+        const float spinA = lerp(-1.25, 1.25, h3.z);
+        const float spinB = lerp(-1.25, 1.25, frac(h3.x * 7.31 + h3.z * 3.17));
+        const float spinM = (mA * spinA + mB * spinB) * invM + (h2.x - 0.5) * 1.1;
+        const float zc = 2.0 * h2.y - 1.0;
+        const float rc = sqrt(max(1.0 - zc * zc, 0.0));
+        const float pc = kTwoPi * h2.z;
+        const float3 axis = float3(rc * cos(pc), zc, rc * sin(pc));
+        const float angleA = spinA * p + spinM * turnM;
+        const float angleB = spinB * p + spinM * turnM;
+
+        const float env = smoothstep(kMergeIn, kMergeInEnd, u) * (1.0 - smoothstep(kMergeFade, kMergeGone, u));
+        const float swell = smoothstep(kMergeCollide, kMergeCollide + 0.10, u);
+        const float3 rotA = RotateAxis(da, axis, angleA) * lerp(1.0, rM / rA, swell);
+        const float3 rotB = RotateAxis(db, axis, angleB) * lerp(1.0, rM / rB, swell);
+        const float3 dispA = centerA + rotA - q;
+        const float3 dispB = centerB + rotB - q;
+        // Blend overlapping kernels so touching clumps read as one flow.
+        const float3 target = (wA * dispA + wB * dispB) / wSum;
+        const float cover = env * min(wSum, 1.0);
+        pull += cover * target;
+        coverSum += cover;
+
+        // Leading faces compress where the clumps meet: the seam brightens and
+        // gathers dust, then coasts with the merged cloud.
+        const float pulse = smoothstep(kMergeCollide - 0.03, kMergeCollide + 0.04, u) * (1.0 - smoothstep(0.44, kMergeGone, u));
+        const float faceA = smoothstep(0.05, 0.75, dot(da, uA) / rA);
+        const float faceB = smoothstep(0.05, 0.75, dot(db, uB) / rB);
+        compress += env * pulse * max(wA * faceA, wB * faceB) * 3.2;
+    }
+    // The displacement is returned in rest units, matching the seeded positions.
+    flow.displacement = pull / max(1.0, coverSum) * tuning.z;
+    flow.compress = min(compress, 1.0);
+    flow.condense = min(coverSum, 1.0);
+    return flow;
+}
+
 [numthreads(64, 1, 1)]
 void SeedClouds(uint3 thread : SV_DispatchThreadID)
 {
@@ -693,7 +861,9 @@ void SeedClouds(uint3 thread : SV_DispatchThreadID)
     // times the rest distance. Only replace material fully behind the eye.
     if (cloudOffset.w == 0.0)
     {
-        const float3 rel = Transport(rest, cloudFrames[Stratum(distance)]);
+        const CloudFrame frame = cloudFrames[Stratum(distance)];
+        const MergeFlow merge = MergeCurrents(rest);
+        const float3 rel = Transport(rest, frame) + Turn(frame, merge.displacement);
         if (dot(rel, camForward.xyz) >= -0.30 * distance) return;
     }
 
@@ -746,12 +916,13 @@ GasVaryings GasVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 
     const float3 rest = site.geometry.xyz;
     const CloudFrame frame = cloudFrames[Stratum(length(rest))];
-    const float3 rel = Transport(rest, frame);
+    const MergeFlow merge = MergeCurrents(rest);
+    const float3 rel = Transport(rest, frame) + Turn(frame, merge.displacement);
     const float3 view = ToView(rel);
     const float2 projection = float2(camUp.w / camRight.w, camUp.w);
     // The two pairs of shears can move a texel by up to sqrt(2) * (0.052 + 0.023).
     // The mask ends at 0.985, so 1.10 includes all moving wisps at the corners.
-    const float extent = 1.10 * radius;
+    const float extent = 1.10 * radius * (1.0 + 0.22 * merge.condense + 0.12 * merge.compress);
     if (view.z < -extent || any(abs(view.xy) * projection > view.z + extent * sqrt(1.0 + projection * projection))) return o;
 
     // Carry a material tangent with the site. Turning the camera projects the
@@ -771,7 +942,14 @@ GasVaryings GasVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const float3 emission = palette[0].rgb * site.weights.x + palette[1].rgb * site.weights.y
                           + palette[2].rgb * site.weights.z + palette[3].rgb * site.weights.w
                           + float3(0.78, 0.86, 1.0) * site.light.x;
-    o.color = float4(emission, site.light.y) * quality.x;
+    // Condensing clumps carry a soft seed glow and gather dust so their meeting
+    // stays legible even against dark lanes.
+    const float3 glowTint = palette[0].rgb * 0.48 + palette[1].rgb * 0.24
+                          + palette[2].rgb * 0.19 + palette[3].rgb * 0.09;
+    const float seedGlow = 0.050 * (merge.condense + 0.8 * merge.compress) * tuning.x * (32.0 / radius);
+    const float3 mergedEmission = emission * (1.0 + 1.00 * merge.condense + 0.75 * merge.compress) + glowTint * seedGlow;
+    const float dustDepth = site.light.y * (1.0 + 2.00 * merge.condense + 1.00 * merge.compress);
+    o.color = float4(mergedEmission, dustDepth) * quality.x;
     o.spriteChannel = (uint)site.light.w;
     const float seed = angle / kTwoPi;
     const float t = cloudCenter.w * (0.78 + 0.46 * seed);
