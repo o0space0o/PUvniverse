@@ -64,6 +64,19 @@ h1, h2 { font: 600 14.5px "Segoe UI Variable Display", "Segoe UI", system-ui, sa
 
 .flight { inset-inline-start: var(--edge-inset); width: 292px; height: 568px; }
 .generator { inset-inline-end: var(--edge-inset); width: 308px; height: var(--universe-menu-height); }
+#chillzone {
+  position: absolute;
+  top: 8px;
+  right: 0;
+  width: min(434px, 100vw - 325px);
+  height: clamp(540px, 100dvh - 78px, 860px);
+  pointer-events: none;
+  overflow: clip;
+}
+#chillzone > div { pointer-events: auto; }
+@media (max-width: 1410px) {
+  #chillzone { height: clamp(540px, 100dvh - 120px, 860px); }
+}
 .panel-heading { display: flex; height: 32px; gap: 10px; align-items: center; }
 .panel-icon { flex: none; width: 30px; height: 30px; }
 .panel > :is(.region, .flight-toggles, .sliders, .hints, fieldset, #particle-caption, .panel-button) { position: absolute; inset-inline: 17px; }
@@ -150,6 +163,8 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
   .interface { scrollbar-gutter: stable both-edges; }
   .interface::-webkit-scrollbar { width: 7px; }
   .interface > * { pointer-events: auto; }
+}
+@media (max-width: 765px), (max-height: 714px) {
   .titlebar { gap: 5px; }
   .links { gap: 9px; padding-right: 3px; }
   .window-actions { gap: 0; }
@@ -168,8 +183,9 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
   .telemetry > span:nth-child(n + 3) { padding-left: 4px; }
   .toast { bottom: 16px; }
   .closed { bottom: 50%; }
+  #chillzone { position: relative; order: -1; width: min(434px, 100%); justify-self: end; top: 0; }
 }
-@media (max-width: 470px) {
+@media (max-width: 560px) {
   #observatory { --title-height: calc(var(--edge-inset) + var(--title-row-height) * 2 + 5px); }
   .titlebar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: repeat(2, var(--title-row-height)); }
   .links { grid-row: 2; grid-column: 1 / -1; padding-right: 0; }
@@ -177,3 +193,4 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
   .action { width: 24px; }
 }
 @media (max-width: 385px) { h1 { font-size: 13px; } }
+@media (max-width: 345px) { .action { width: 22px; } #mark { width: 24px; } }

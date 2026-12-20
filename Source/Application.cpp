@@ -151,7 +151,7 @@ namespace star
         if (cpuRendering) settings_.quality = Quality::high;
         if (!graphics_.Initialize(window_, width, height, cpuRendering, error)) return false;
         if (!renderer_.Initialize(graphics_, error)) return false;
-        if (!ui_.Initialize(graphics_, error)) return false;
+        if (!ui_.Initialize(window_, graphics_, error)) return false;
 
         camera_.Reset();
         universe_.Reset(settings_.palette, camera_.position);
@@ -230,7 +230,7 @@ namespace star
         }
 
         FlightInput input{};
-        if (active && GetForegroundWindow() == window_)
+        if (active && GetForegroundWindow() == window_ && !ui_.Typing())
         {
             auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
             input.forward = static_cast<float>(held('W') || held(VK_UP)) - static_cast<float>(held('S') || held(VK_DOWN));
@@ -546,6 +546,12 @@ namespace star
 
     LRESULT Application::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
     {
+        if (!lookDragging_ && !uiCaptured_ && (message == WM_MOUSEMOVE || message == WM_LBUTTONDOWN ||
+            message == WM_LBUTTONUP || message == WM_MOUSEWHEEL))
+        {
+            if (ui_.PanelMouse(message, wParam, lParam)) return 0;
+            if (message == WM_LBUTTONDOWN) SetFocus(window_);
+        }
         switch (message)
         {
         case WM_NCCALCSIZE:

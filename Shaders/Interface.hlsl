@@ -6,6 +6,9 @@ SamplerState LinearClamp : register(s0);
 cbuffer InterfaceFrame : register(b3)
 {
     float4 surface; // width, height, dpi scale, animation time
+    float4 menuBounds;
+    float4 dock; // title icon center in DIPs, progress and current panel
+    float4 videoBounds;
 };
 
 struct Vertex
@@ -24,6 +27,8 @@ float RandomCell(float2 position)
 float4 ParticleInterfacePS(Vertex vertex) : SV_Target
 {
     const float3 scene = Scene.SampleLevel(LinearClamp, vertex.uv, 0).rgb;
+    if (all(vertex.position.xy >= menuBounds.xy) && all(vertex.position.xy < menuBounds.zw))
+        return float4(scene, 1.0);
     const float pitch = max(1.55, 1.60 * surface.z);
     const float2 cell = floor(vertex.position.xy / pitch);
     const float2 anchor = (cell + 0.5) * pitch;
@@ -43,6 +48,11 @@ float4 ParticleInterfacePS(Vertex vertex) : SV_Target
     const float2 center = anchor + offset;
     const float distance = max(abs(vertex.position.x - center.x), abs(vertex.position.y - center.y));
     const float footprint = 1.0 - smoothstep(pitch * 0.29, pitch * 0.54, distance);
+    if (all(vertex.position.xy >= videoBounds.xy) && all(vertex.position.xy < videoBounds.zw))
+    {
+        // Preserve the feed's own colors, including faces and bright screen content.
+        return float4(lerp(pixel.rgb, sample.rgb, 0.24) * (0.87 + 0.16 * footprint), 1.0);
+    }
     float3 background = backdrop * (1.0 - darkBed.a) + darkBed.rgb;
     const float brightness = dot(background, luma);
     if (vertex.position.y < 48.0 * surface.z && pixel.a < 0.45)
@@ -76,4 +86,54 @@ float4 ParticleInterfacePS(Vertex vertex) : SV_Target
         fine * max(0.58 + 0.20 * edge, smoothstep(0.40, 0.68, brightness)));
     const float3 fineParticles = lerp(backdrop, pixelParticle, saturate(pixel.a));
     return float4(lerp(particles, fineParticles, saturate(0.24 + 0.39 * fine + 0.29 * edge)), 1.0);
+}
+
+struct MenuPoint
+{
+    float4 position : SV_Position;
+    float4 ink : COLOR;
+};
+
+float2 IconPoint(float k, float row)
+{
+    float a = k * 6.2831853;
+    if (dock.w < 0.5)
+    {
+        float bar = fmod(row, 3) - 1;
+        if (k < 0.78) return float2(k * 16 / 0.78 - 8, bar * 6);
+        return float2(bar == 0 ? 3 : -3, bar * 6) + float2(cos(a / 0.22), sin(a / 0.22)) * 1.65;
+    }
+    if (k < 0.1) return float2(floor(k * 30) * 4 - 4, -1);
+    if (k < 0.2) return lerp(float2(-6, 9), float2(k < 0.15 ? -4 : 1, 5), frac(k * 20));
+    a = (k - 0.2) * 7.853982;
+    float2 ring = float2(cos(a), sin(a));
+    return sign(ring) * pow(abs(ring), 0.63) * float2(9, 6) - float2(0, 1);
+}
+
+MenuPoint MenuVS(uint id : SV_VertexID)
+{
+    MenuPoint output;
+    uint columns = (uint)(menuBounds.z - menuBounds.x);
+    float2 cell = float2(id % columns, id / columns);
+    float2 origin = menuBounds.xy + cell + 0.5;
+    float seed = RandomCell(cell);
+    float t = smoothstep(0.19 * seed, 0.82 + 0.16 * seed, dock.z);
+    float4 ink = InterfaceMask.Load(int3(origin, 0));
+    output.ink = 0;
+    output.position = float4(2, 2, 0, 1);
+    if (ink.a < 0.01 || (t > 0.997 && seed > 0.006)) return output;
+    float k = frac(seed * 1831.77);
+    float2 outline = IconPoint(k, cell.y);
+    float2 arc = float2((dock.w > 0.5 ? -61 : 50) + 31 * (k - 0.5), -53 * seed);
+    float2 pos = lerp(origin, (dock.xy + outline) * surface.z, t) + arc * (4 * t * (1 - t)) * surface.z;
+    output.position = float4(pos / surface.xy * float2(2, -2) + float2(-1, 1), 0, 1);
+    float3 tint = dock.w > 0.5 ? float3(0.38, 0.93, 1) : float3(0.79, 0.62, 1);
+    ink.rgb = lerp(ink.rgb, tint * ink.a * (0.5 + 0.5 * k), t);
+    output.ink = ink * (1 - smoothstep(0.93, 1.0, dock.z));
+    return output;
+}
+
+float4 MenuPS(MenuPoint vertex) : SV_Target
+{
+    return vertex.ink;
 }

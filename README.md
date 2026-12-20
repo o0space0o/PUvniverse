@@ -6,7 +6,7 @@
 
 [Download the flight recording (MP4)](Media/PUvniverse%20recording.mp4?raw=true)
 
-Choose the build for your Windows 11 PC. Both executables contain the shaders, icon and manifest. They run offline with Direct3D 11 and the Windows imaging and text libraries. The default profile is Ultra.
+Choose the build for your Windows 11 PC. Both executables contain the shaders, icon and manifest. The universe runs offline with Direct3D 11 and the Windows imaging and text libraries. The default profile is Ultra. Optional Chillzone sessions use an internet connection and the Windows WebView2 Runtime.
 
 - [Download the Windows x64 build](https://github.com/o0space0o/PUvniverse/releases/latest/download/PUvniverse-x64.exe) for Intel and AMD PCs.
 - [Download the Windows ARM64 build](https://github.com/o0space0o/PUvniverse/releases/latest/download/PUvniverse-arm64.exe) for Arm PCs.
@@ -50,6 +50,14 @@ Drag a slider or turn the wheel over its track. Flight speed sets travel in worl
 Tiny, sharp particles form the title, controls, panel surfaces, labels, slider tracks and values, telemetry, and status messages. Opaque backings keep menu and telemetry lettering steady over bright stars. The transparent title bar uses localized contrast around lettering and symbols.
 
 **Experimental orbits** is off by default. Turn it on at the top of the right-hand menu to see clusters of particles travel with changes to slider values and selected segments. Switches and action buttons show brief localized orbits when used. Both versions respect the system’s reduced-motion preference.
+
+### Chillzone
+
+Select the speech bubble beside the universe settings button to join the public room. Each participant has a temporary particle symbol. Everyone in the room can read your messages and watch your public stream. Select a camera or screen under **Live now** to watch one feed at a time.
+
+**Join voice** shares your microphone. **Go live** shares your camera, and **Share screen** opens the screen picker. Confirm each source separately. Switch to universe settings or hide the interface to leave the room and stop sharing.
+
+Voice, camera and screen sharing connect directly over WebRTC. Peers in a call or stream can see one another's public IP addresses. Some networks block direct media connections. Chat stays available in that case. The room supports up to six people sharing voice and up to six viewers per source.
 
 ## Particle quality
 

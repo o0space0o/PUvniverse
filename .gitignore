@@ -5,3 +5,4 @@
 /Web/node_modules/
 /Web/.dev.vars*
 /Web/.env*
+/Web/Public/Shared/

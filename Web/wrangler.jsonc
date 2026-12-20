@@ -1,11 +1,19 @@
 {
   "name": "puvniverse",
+  "main": "Worker.js",
+  "build": { "command": "node Prepare.mjs", "watch_dir": "../Shared" },
+  "durable_objects": {
+    "bindings": [{ "name": "CHILLZONE", "class_name": "Chillzone" }]
+  },
+  "migrations": [{ "tag": "chillzone-v1", "new_sqlite_classes": ["Chillzone"] }],
   "compatibility_date": "2026-12-19",
   "workers_dev": true,
   "routes": [
     { "pattern": "o0space0o.app/*", "zone_name": "o0space0o.app" }
   ],
   "assets": {
-    "directory": "./Public"
+    "directory": "./Public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/chillzone"]
   }
 }

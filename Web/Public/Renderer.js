@@ -1,4 +1,5 @@
 import * as shader from "./Scene%20shaders.js";
+import { travelVertex, travelFragment } from "./Menu%20travel.js";
 import { initialPosition, profiles } from "./Universe.js";
 
 const periods = [8200, 4600, 2800];
@@ -296,7 +297,7 @@ export class Renderer {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   }
 
-  present(time, settings, scale = 0, inkTime = 0) {
+  present(time, settings, scale = 0, inkTime = 0, travel = null, video = null) {
     const gl = this.gl;
     const { final } = this.programs;
     const { width, height, scene, up } = this.targets;
@@ -308,7 +309,31 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, this.interfaceMask);
     gl.uniform1i(final.uniform.InterfaceMask, 2);
     gl.uniform2f(final.uniform.interfaceFrame, scale, inkTime);
+    if (video) gl.uniform4fv(final.uniform.videoBounds, video);
+    else gl.uniform4f(final.uniform.videoBounds, 0, 0, 0, 0);
+    if (travel) {
+      gl.uniform4f(final.uniform.menuBounds, scale * travel.x, scale * travel.y,
+        scale * (travel.x + travel.width), scale * (travel.y + travel.height));
+    } else gl.uniform4f(final.uniform.menuBounds, 0, 0, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (travel) this.drawTravel(travel, scale);
+  }
+
+  drawTravel(menu, scale) {
+    const gl = this.gl;
+    this.travel ??= program(gl, "Menu travel", travelVertex, travelFragment);
+    const { object, uniform } = this.travel;
+    gl.useProgram(object);
+    gl.uniform1i(uniform.mask, 2);
+    gl.uniform4f(uniform.surface, this.canvas.width, this.canvas.height, scale, menu.progress);
+    const step = Math.max(1, scale);
+    const columns = Math.ceil(menu.width * scale / step);
+    gl.uniform4f(uniform.source, menu.x * scale, menu.y * scale, columns, step);
+    gl.uniform3f(uniform.dock, menu.xEnd, menu.yEnd, Number(menu.zone));
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawArrays(gl.POINTS, 0, columns * Math.ceil(menu.height * scale / step));
+    gl.disable(gl.BLEND);
   }
 
   async still(camera, universe, time, settings) {

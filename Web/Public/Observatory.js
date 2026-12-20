@@ -164,6 +164,7 @@ function show(message) {
 }
 
 function setHidden(hidden) {
+  if (hidden) particleInterface.select("universe", true);
   settings.hidden = hidden;
   syncVisibility();
   if (hidden) show("Interface hidden · press Tab to show");
@@ -178,6 +179,7 @@ function setSwitch(key, enabled) {
 }
 
 function setClosed(value) {
+  if (value) particleInterface.select("universe", true);
   closed = value;
   keys.clear();
   byId("closed").hidden = !value;
@@ -226,7 +228,15 @@ function reset() {
   invalidate();
 }
 
+function selectMenu(name) {
+  if (settings.hidden) setHidden(false);
+  particleInterface.select(name, motion.matches);
+  invalidate();
+}
+
 const actions = {
+  chillzone: () => selectMenu("chillzone"),
+  universe: () => selectMenu("universe"),
   still: save, hide: () => setHidden(!settings.hidden), minimize: () => setHidden(true),
   fullscreen, close: () => setClosed(true), resume: () => setClosed(false),
   autoFlight: () => setSwitch("autoFlight", !settings.autoFlight),
@@ -268,7 +278,7 @@ function draw(now) {
     statisticsAt = now + 330;
   }
   if (!renderingStill && renderer.targets) {
-    if (now >= inkingAt || dirty) {
+    if (now >= inkingAt || dirty || particleInterface.transition) {
       controlOrbits.draw(now, settings.experimentalOrbits && !closed, motion.matches);
       const { width, height } = canvas;
       const orbits = controlOrbits.wasVisible ? controlOrbits.canvas : null;
@@ -276,7 +286,8 @@ function draw(now) {
       renderer.uploadInterface(mask);
       inkingAt = now + 32;
     }
-    renderer.present(time, settings, canvas.width / main.clientWidth, inkTime);
+    renderer.present(time, settings, canvas.width / main.clientWidth, inkTime, particleInterface.travel,
+      particleInterface.chillzone.videoBounds);
   }
   dirty = false;
   if (!document.hidden) frame = requestAnimationFrame(draw);
@@ -340,6 +351,8 @@ window.addEventListener("keydown", (event) => {
 });
 window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
 window.addEventListener("blur", () => { keys.clear(); pointerY = -100; releaseDrag(); });
+window.addEventListener("pagehide", () => particleInterface.select("universe", true));
+byId("chillzone").addEventListener("focusin", () => keys.clear());
 document.addEventListener("fullscreenchange", () => {
   const button = document.querySelector('[data-action="fullscreen"]');
   const label = document.fullscreenElement ? "Restore observatory" : "Maximize observatory";

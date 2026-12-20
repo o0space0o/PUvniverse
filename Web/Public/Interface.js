@@ -1,3 +1,5 @@
+import { Chillzone } from "./Shared/Chillzone.js";
+
 // Canvas supplies the same color and coverage mask as Windows Direct2D.
 // The DOM controls remain the input targets and accessibility surface.
 const box = (element) => element.getBoundingClientRect();
@@ -119,6 +121,19 @@ function focus(ctx, element) {
 }
 
 function titleIcon(ctx, action, x, y, color, hidden) {
+  if (action === "chillzone") {
+    rounded(ctx, x - 9, y - 7, 18, 12, 5, null, color);
+    line(ctx, color, 1.25, [x - 4, y + 5], [x - 6, y + 9], [x + 1, y + 5]);
+    for (const dx of [-4, 0, 4]) dot(ctx, x + dx, y - 1, 1.1, color);
+    return;
+  }
+  if (action === "universe") {
+    for (const dy of [-6, 0, 6]) {
+      line(ctx, color, 1.25, [x - 8, y + dy], [x + 8, y + dy]);
+      dot(ctx, x + (dy ? -3 : 3), y + dy, 2.2, color);
+    }
+    return;
+  }
   if (action === "still") {
     rounded(ctx, x - 8.5, y - 6.5, 17, 13, 2.8, null, color);
     ctx.fillStyle = color;
@@ -219,7 +234,73 @@ export class ParticleInterface {
     this.context = this.canvas.getContext("2d");
     this.title = main.querySelector(".titlebar");
     this.chrome = main.querySelector(".interface");
+    this.universe = main.querySelector("#generator");
+    this.zone = main.querySelector("#chillzone");
+    const url = new URL("/chillzone", location.href);
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    this.chillzone = new Chillzone(this.zone, url);
+    this.menu = "universe";
     this.positions = new Map();
+  }
+
+  select(menu, reduced) {
+    if (reduced) {
+      this.transition = null;
+      this.zone.inert = this.universe.inert = false;
+      if (this.menu !== menu) this.swap(menu);
+      return;
+    }
+    if (this.transition) {
+      if (this.transition.next !== menu) {
+        this.transition.next = menu;
+        this.transition.start = 2 * performance.now() - this.transition.start - 880;
+      }
+      return;
+    }
+    if (menu === this.menu) return;
+    this.transition = { start: performance.now(), next: menu };
+    this.zone.inert = this.universe.inert = true;
+  }
+
+  swap(menu) {
+    this.menu = menu;
+    this.zone.hidden = menu !== "chillzone";
+    this.universe.hidden = !this.zone.hidden;
+    this.zone.inert = this.universe.inert = false;
+    if (this.zone.hidden) this.chillzone.close();
+    else this.chillzone.open();
+    this.title.querySelector('[data-action="chillzone"]').setAttribute("aria-pressed", String(!this.zone.hidden));
+    this.title.querySelector('[data-action="universe"]').setAttribute("aria-pressed", String(this.zone.hidden));
+    if (this.main.clientWidth <= 670) {
+      this.chrome.scrollTop = this.zone.hidden ? this.universe.offsetTop - 12 : 0;
+    }
+  }
+
+  updateTransition(reduced) {
+    this.travel = null;
+    if (!this.transition) return;
+    const { start, next } = this.transition;
+    const elapsed = (performance.now() - start) / 440;
+    if (elapsed >= 1 || reduced || this.chrome.hidden) {
+      if (this.menu !== next) this.swap(next);
+      if (elapsed >= 2 || reduced || this.chrome.hidden) {
+        this.transition = null;
+        this.zone.inert = this.universe.inert = false;
+        return;
+      }
+    }
+    this.zone.inert = this.universe.inert = true;
+    const zone = this.menu === "chillzone";
+    const panel = box(zone ? this.zone : this.universe);
+    const button = box(this.title.querySelector('[data-action="' + this.menu + '"]'));
+    const clip = box(this.chrome);
+    const pad = zone ? 0 : 13;
+    const y = Math.max(clip.y, panel.y - pad);
+    const height = Math.min(clip.bottom, panel.bottom + pad) - y;
+    if (height <= 0) return;
+    this.travel = { x: panel.x - pad, y, width: panel.width + 2 * pad, height, zone,
+      xEnd: button.x + button.width / 2, yEnd: button.y + button.height / 2,
+      progress: Math.max(0, 1 - Math.abs(1 - elapsed)) };
   }
 
   move(element, target, dt) {
@@ -230,6 +311,8 @@ export class ParticleInterface {
   }
 
   draw(width, height, time, dt, reduced, orbits) {
+    this.chillzone.videoBounds = null;
+    this.updateTransition(reduced);
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
     const ctx = this.context;
@@ -244,7 +327,9 @@ export class ParticleInterface {
         const pressed = button.matches(":active");
         if (hot || pressed) rounded(ctx, x + 1, y + 1, width - 2, height - 2, 8, null, pressed ? "#7fe4ffed" : "#7fe4ffad");
         const hidden = this.chrome.hidden;
-        titleIcon(ctx, button.dataset.action, x + width / 2, y + height / 2, hot ? ink : "#f2f6ffc2", hidden);
+        const selected = button.getAttribute("aria-pressed") === "true";
+        const tint = button.dataset.action === "chillzone" ? cyan : "#d0a6ff";
+        titleIcon(ctx, button.dataset.action, x + width / 2, y + height / 2, selected ? tint : hot ? ink : "#f2f6ffc2", hidden);
         focus(ctx, button);
       }
       for (const link of this.title.querySelectorAll(".links a")) focus(ctx, link);
@@ -255,7 +340,14 @@ export class ParticleInterface {
       ctx.beginPath();
       ctx.rect(clip.x, clip.y, clip.width, clip.height);
       ctx.clip();
-      for (const panel of this.chrome.querySelectorAll(".panel")) this.panel(panel, reduced ? Infinity : dt);
+      for (const panel of this.chrome.querySelectorAll(".panel:not([hidden])")) this.panel(panel, reduced ? Infinity : dt);
+      if (visible(this.zone)) {
+        const rect = box(this.zone);
+        ctx.save();
+        ctx.translate(rect.x, rect.y);
+        this.chillzone.render(ctx, rect.width, rect.height, time);
+        ctx.restore();
+      }
       this.telemetry(this.chrome.querySelector(".telemetry"));
       ctx.restore();
       this.scrollbar(clip);

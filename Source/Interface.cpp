@@ -70,8 +70,9 @@ namespace star
         }
     }
 
-    bool Interface::Initialize(Graphics& graphics, std::wstring& error)
+    bool Interface::Initialize(HWND window, Graphics& graphics, std::wstring& error)
     {
+        window_ = window;
         BOOL animation = TRUE;
         if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animation, 0))
             particleMotion_ = animation != FALSE;
@@ -126,12 +127,14 @@ namespace star
 
     void Interface::ReleaseTarget()
     {
+        chillzone_.ReleaseTarget();
         brushes_.clear();
         cachedTarget_ = nullptr;
     }
 
     void Interface::Shutdown()
     {
+        chillzone_.Shutdown();
         ReleaseTarget();
         roundStroke_.Reset();
         brandFormat_.Reset();
@@ -255,7 +258,7 @@ namespace star
         {
             hotTitleId_ = 0;
         }
-        if (!titleBarVisible_ && hotId_ >= kIdClose && hotId_ <= kIdSupport)
+        if (!titleBarVisible_ && hotId_ >= kIdClose && hotId_ <= kIdUniverse)
         {
             hotId_ = 0;
         }
@@ -273,6 +276,13 @@ namespace star
         rt->SetTransform(D2D1::Matrix3x2F::Scale(dpiScale_, dpiScale_));
         rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
+        MenuTravel menu;
+        if (settings.hideInterface)
+        {
+            wantRoom_ = showingRoom_ = false;
+            menuPhase_ = 0;
+            chillzone_.Close();
+        }
         if (titleBarVisible_)
         {
             DrawTitleBar(rt, settings, deltaTime);
@@ -280,7 +290,45 @@ namespace star
         if (!settings.hideInterface)
         {
             DrawFlightPanel(graphics, rt, settings, deltaTime);
-            DrawUniversePanel(graphics, rt, settings, deltaTime);
+            const float step = particleMotion_ ? deltaTime / 0.44f : 1.0f;
+            const bool departing = wantRoom_ != showingRoom_;
+            if (departing)
+            {
+                menuPhase_ = std::min(1.0f, menuPhase_ + step);
+                if (menuPhase_ >= 1.0f)
+                {
+                    showingRoom_ = wantRoom_;
+                    if (!showingRoom_) chillzone_.Close();
+                }
+            }
+            const float roomHeight = std::min(860.0f, viewHeight_ - (viewWidth_ <= 1410.0f ? 120.0f : 78.0f));
+            const auto room = D2D1::RectF(viewWidth_ - 434.0f, 56.0f, viewWidth_, 56.0f + roomHeight);
+            bool waiting = false;
+            if (showingRoom_)
+            {
+                if (chillzone_.Draw(rt, room, dpiScale_)) menu.video = chillzone_.VideoBounds();
+                else
+                {
+                    waiting = !chillzone_.Failed();
+                    DrawText(rt, waiting ? L"Opening Chillzone…" : L"Chillzone requires WebView2",
+                        panelTitleFormat_.Get(), D2D1::RectF(room.left + 130, 80, room.right, 120), kCyan);
+                }
+            }
+            else
+            {
+                const size_t count = widgets_.size();
+                DrawUniversePanel(graphics, rt, settings, deltaTime);
+                if (menuPhase_ > 0) widgets_.resize(count);
+            }
+            if (!departing && !waiting) menuPhase_ = std::max(0.0f, menuPhase_ - step);
+            if (menuPhase_ > 0 && !waiting)
+            {
+                const auto* icon = FindWidget(showingRoom_ ? kIdChillzone : kIdUniverse);
+                menu.bounds = showingRoom_ ? room : D2D1::RectF(viewWidth_ - 337, 51, viewWidth_ - 3, 665);
+                menu.icon = D2D1::Point2F((icon->rect.left + icon->rect.right) * .5f, 32);
+                menu.progress = menuPhase_;
+                menu.chillzone = showingRoom_;
+            }
             DrawTelemetry(rt, settings, frame);
         }
         DrawToast(rt, deltaTime);
@@ -296,7 +344,7 @@ namespace star
         if (SUCCEEDED(hr))
         {
             if (particleMotion_) particleTime_ = std::fmod(particleTime_ + deltaTime, 4096.0f);
-            graphics.DrawParticleInterface(dpiScale_, particleTime_);
+            graphics.DrawParticleInterface(dpiScale_, particleTime_, menu);
         }
     }
 
@@ -405,7 +453,7 @@ namespace star
     bool Interface::IsTitleBarButtonAt(float x, float y) const
     {
         if (!titleBarVisible_ || y < 0.0f || y >= kTitleBarHeight) return false;
-        for (int id = kIdClose; id <= kIdSupport; ++id)
+        for (int id = kIdClose; id <= kIdUniverse; ++id)
         {
             const Widget* widget = FindWidget(id);
             if (widget && Contains(widget->rect, x, y)) return true;
@@ -769,14 +817,38 @@ namespace star
             DrawText(rt, label, tooltipFormat_.Get(), rect, hover > 0.5f ? kInk : kInkSoft, 0.95f);
             markHot(id, rect, tooltip);
         };
-        drawLink(kIdGitHub, 389.0f, L"GitHub", L"Windows app on GitHub");
-        drawLink(kIdSupport, 330.0f, L"Support", L"Email support");
-        const auto storeStatus = titleRect(controlsRight - 319.0f, controlsRight - 244.0f);
+        drawLink(kIdGitHub, 473.0f, L"GitHub", L"Windows app on GitHub");
+        drawLink(kIdSupport, 414.0f, L"Support", L"Email support");
+        const auto storeStatus = titleRect(controlsRight - 403.0f, controlsRight - 328.0f);
         DrawText(rt, L"Store pending", tooltipFormat_.Get(), storeStatus, kInkSoft, 0.95f);
         const D2D1_RECT_F eyeRect = titleRect(controlsRight - 186.0f, controlsRight - 150.0f);
-        const D2D1_RECT_F stillRect = titleRect(controlsRight - 228.0f, controlsRight - 192.0f);
-        rt->FillRectangle(D2D1::RectF(controlsRight - 240.0f, centerY - 9.0f,
-            controlsRight - 239.0f, centerY + 9.0f), ColorBrush(rt, 0xFFFFFF, 0.12f));
+        const D2D1_RECT_F stillRect = titleRect(controlsRight - 312.0f, controlsRight - 276.0f);
+        rt->FillRectangle(D2D1::RectF(controlsRight - 324.0f, centerY - 9.0f,
+            controlsRight - 323.0f, centerY + 9.0f), ColorBrush(rt, 0xFFFFFF, 0.12f));
+        for (int id : { kIdChillzone, kIdUniverse })
+        {
+            const bool room = id == kIdChillzone;
+            const float x = controlsRight - (room ? 252.0f : 210.0f);
+            const auto rect = titleRect(x - 18, x + 18);
+            AddWidget(id, WidgetType::button, rect);
+            const float hover = drawContour(id, rect);
+            const bool selected = (wantRoom_ == room) && !settings.hideInterface;
+            const auto color = Rgba(selected ? (room ? kCyan : kViolet) : kInk, selected ? 1 : .76f + .24f * hover);
+            const auto pen = Brush(rt, color);
+            markHot(id, rect, room ? L"Chillzone" : L"Universe settings");
+            if (room)
+            {
+                StrokeRounded(rt, D2D1::RectF(x - 9, centerY - 7, x + 9, centerY + 5), 5, color, 1.25f);
+                rt->DrawLine({ x - 4, centerY + 5 }, { x - 6, centerY + 9 }, pen, 1.25f);
+                rt->DrawLine({ x - 6, centerY + 9 }, { x + 1, centerY + 5 }, pen, 1.25f);
+                for (float dx : { -4.0f, 0.0f, 4.0f }) rt->FillEllipse({ { x + dx, centerY - 1 }, 1.1f, 1.1f }, pen);
+            }
+            else for (float dy : { -6.0f, 0.0f, 6.0f })
+            {
+                rt->DrawLine({ x - 8, centerY + dy }, { x + 8, centerY + dy }, pen, 1.25f);
+                rt->FillEllipse({ { x + (dy ? -3 : 3), centerY + dy }, 2.2f, 2.2f }, pen);
+            }
+        }
 
         {
             AddWidget(kIdTitleStill, WidgetType::button, D2D1::RectF(stillRect.left, stillRect.top - 2.0f, stillRect.right, stillRect.bottom));
@@ -1335,6 +1407,13 @@ namespace star
         case kIdTitleStill: pendingActions_ |= uiActionRenderStill; break;
         case kIdGitHub: pendingActions_ |= uiActionGitHub; break;
         case kIdSupport: pendingActions_ |= uiActionSupport; break;
+        case kIdUniverse:
+        case kIdChillzone:
+            settings.hideInterface = false;
+            wantRoom_ = id == kIdChillzone;
+            if (wantRoom_) chillzone_.Open(window_);
+            else if (!showingRoom_) chillzone_.Close();
+            break;
         case kIdMinimize: pendingActions_ |= uiActionMinimize; break;
         case kIdMaximize: pendingActions_ |= uiActionMaximize; break;
         case kIdClose: pendingActions_ |= uiActionClose; break;
@@ -1374,6 +1453,14 @@ namespace star
     // -----------------------------------------------------------------------
     // Pointer events
     // -----------------------------------------------------------------------
+    bool Interface::PanelMouse(UINT message, WPARAM keys, LPARAM coordinates)
+    {
+        if (!showingRoom_ || menuPhase_ > 0) return false;
+        if (!chillzone_.Mouse(message, keys, coordinates)) return false;
+        OnMouseLeave();
+        return true;
+    }
+
     void Interface::OnMouseMove(float x, float y, Settings& settings)
     {
         pointX_ = x;

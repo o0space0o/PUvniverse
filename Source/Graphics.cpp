@@ -3,6 +3,7 @@
 #include "Resources.h"
 
 #include <d2d1helper.h>
+#include <cmath>
 #include <type_traits>
 #include <vector>
 
@@ -139,9 +140,11 @@ namespace star
         if (!LoadShader(IDR_SHADER_ATLAS_CS, L"AtlasCS", atlasCS_, error)) return false;
         if (!LoadShader(IDR_SHADER_CLOUDS_CS, L"SeedClouds", cloudsCS_, error)) return false;
         if (!LoadShader(IDR_SHADER_PARTICLE_INTERFACE_PS, L"ParticleInterfacePS", particleInterfacePS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_MENU_VS, L"MenuVS", menuVS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_MENU_PS, L"MenuPS", menuPS_, error)) return false;
 
         D3D11_BUFFER_DESC interfaceDesc{};
-        interfaceDesc.ByteWidth = 4 * sizeof(float);
+        interfaceDesc.ByteWidth = 16 * sizeof(float);
         interfaceDesc.Usage = D3D11_USAGE_DEFAULT;
         interfaceDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         hr = device_->CreateBuffer(&interfaceDesc, nullptr, &interfaceConstants_);
@@ -158,6 +161,10 @@ namespace star
         blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
         hr = device_->CreateBlendState(&blendDesc, &additiveBlend_);
         if (FAILED(hr)) { error = FormatError(L"Blend state creation", hr); return false; }
+        blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        hr = device_->CreateBlendState(&blendDesc, &menuBlend_);
+        if (FAILED(hr)) { error = FormatError(L"Menu particle blending", hr); return false; }
 
         D3D11_RASTERIZER_DESC rasterDesc{};
         rasterDesc.FillMode = D3D11_FILL_SOLID;
@@ -249,10 +256,14 @@ namespace star
         swapChain_->Present(vsync ? 1 : 0, 0);
     }
 
-    void Graphics::DrawParticleInterface(float dpi, float time)
+    void Graphics::DrawParticleInterface(float dpi, float time, const MenuTravel& menu)
     {
-        const float constants[4] = {
-            static_cast<float>(width_), static_cast<float>(height_), dpi, time
+        const float constants[16] = {
+            static_cast<float>(width_), static_cast<float>(height_), dpi, time,
+            std::round(menu.bounds.left * dpi), std::round(menu.bounds.top * dpi),
+            std::round(menu.bounds.right * dpi), std::round(menu.bounds.bottom * dpi),
+            menu.icon.x, menu.icon.y, menu.progress, menu.chillzone ? 1.0f : 0.0f,
+            menu.video.left, menu.video.top, menu.video.right, menu.video.bottom
         };
         context_->CopyResource(sceneCopy_.Get(), backBuffer_.Get());
         context_->UpdateSubresource(interfaceConstants_.Get(), 0, nullptr, constants, 0, 0);
@@ -275,12 +286,27 @@ namespace star
         context_->Draw(3, 0);
 
         ID3D11ShaderResourceView* nullSources[2]{};
+        if (menu.progress > 0.0f)
+        {
+            context_->OMSetBlendState(menuBlend_.Get(), nullptr, 0xffffffff);
+            context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+            context_->VSSetShader(menuVS_.Get(), nullptr, 0);
+            context_->VSSetShaderResources(0, 1, sources);
+            context_->VSSetConstantBuffers(3, 1, &buffer);
+            context_->PSSetShader(menuPS_.Get(), nullptr, 0);
+            context_->Draw(static_cast<UINT>((constants[6] - constants[4]) * (constants[7] - constants[5])), 0);
+            context_->VSSetShaderResources(0, 1, nullSources);
+            context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        }
         context_->PSSetShaderResources(0, 2, nullSources);
         context_->OMSetRenderTargets(0, nullptr, nullptr);
     }
 
     void Graphics::Shutdown()
     {
+        menuBlend_.Reset();
+        menuPS_.Reset();
+        menuVS_.Reset();
         d2dTarget_.Reset();
         interfaceView_.Reset();
         interfaceConstants_.Reset();

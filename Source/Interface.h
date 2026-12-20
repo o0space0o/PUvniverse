@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Graphics.h"
+#include "Chillzone.h"
 #include "Settings.h"
 #include "Universe.h"
 
@@ -42,7 +43,9 @@ namespace star
     class Interface
     {
     public:
-        bool Initialize(Graphics& graphics, std::wstring& error);
+        bool Initialize(HWND window, Graphics& graphics, std::wstring& error);
+        bool Typing() const { return chillzone_.Typing(); }
+        bool PanelMouse(UINT message, WPARAM keys, LPARAM coordinates);
         void ReleaseTarget();
         void Shutdown();
 
@@ -89,6 +92,8 @@ namespace star
         static constexpr int kIdTitleStill = 5;
         static constexpr int kIdGitHub = 6;
         static constexpr int kIdSupport = 7;
+        static constexpr int kIdChillzone = 8;
+        static constexpr int kIdUniverse = 9;
         static constexpr int kIdAutoFlight = 10;
         static constexpr int kIdPause = 11;
         static constexpr int kIdResetView = 12;
@@ -160,6 +165,11 @@ namespace star
         void DrawEyeIcon(ID2D1RenderTarget* rt, float cx, float cy, bool open, const D2D1_COLOR_F& color);
 
         // State
+        HWND window_ = nullptr;
+        Chillzone chillzone_;
+        bool showingRoom_ = false;
+        bool wantRoom_ = false;
+        float menuPhase_ = 0.0f;
         Graphics* graphics_ = nullptr;
         ID2D1RenderTarget* cachedTarget_ = nullptr;
         std::unordered_map<uint32_t, Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>> brushes_;

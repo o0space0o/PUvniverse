@@ -1323,6 +1323,8 @@ out vec4 outputColor;
 uniform vec4 target, postParams, extras, bloomParams;
 uniform sampler2D SourceA, SourceB, InterfaceMask;
 uniform vec2 interfaceFrame; // CSS pixel scale and animation time
+uniform vec4 menuBounds;
+uniform vec4 videoBounds;
 struct FullscreenVaryings { vec2 uv; };
 vec3 LinearToSrgb(vec3 c)
 {
@@ -1390,6 +1392,7 @@ vec4 InterfaceAt(vec2 position)
 vec3 ParticleInterface(vec3 scene)
 {
     vec2 position = vec2(gl_FragCoord.x, target.y - gl_FragCoord.y);
+    if (all(greaterThanEqual(position, menuBounds.xy)) && all(lessThan(position, menuBounds.zw))) return scene;
     float pitch = max(1.55, 1.60 * interfaceFrame.x);
     vec2 cell = floor(position / pitch);
     vec2 anchor = (cell + 0.5) * pitch;
@@ -1408,6 +1411,9 @@ vec3 ParticleInterface(vec3 scene)
     vec4 darkBed = pixel * (1.0 - smoothstep(0.20, 0.45, pixelInk)) * 0.86;
     vec2 distanceFromCenter = abs(position - anchor - offset);
     float footprint = 1.0 - smoothstep(pitch * 0.29, pitch * 0.54, max(distanceFromCenter.x, distanceFromCenter.y));
+    if (all(greaterThanEqual(position, videoBounds.xy)) && all(lessThan(position, videoBounds.zw))) {
+        return mix(pixel.rgb, inkSample.rgb, .24) * (.87 + .16 * footprint);
+    }
     vec3 background = backdrop * (1.0 - darkBed.a) + darkBed.rgb;
     float brightness = dot(background, luma);
     if (position.y < 48.0 * interfaceFrame.x && pixel.a < 0.45) {

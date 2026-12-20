@@ -11,6 +11,15 @@
 
 namespace star
 {
+    struct MenuTravel
+    {
+        D2D1_RECT_F bounds{};
+        D2D1_RECT_F video{};
+        D2D1_POINT_2F icon{};
+        float progress = 0;
+        bool chillzone = false;
+    };
+
     class Graphics
     {
     public:
@@ -18,7 +27,7 @@ namespace star
         void Shutdown();
         bool Resize(uint32_t width, uint32_t height);
         void Present(bool vsync);
-        void DrawParticleInterface(float dpi, float time);
+        void DrawParticleInterface(float dpi, float time, const MenuTravel& menu);
 
         ID3D11Device* Device() const { return device_.Get(); }
         ID3D11DeviceContext* Context() const { return context_.Get(); }
@@ -68,6 +77,9 @@ namespace star
         Microsoft::WRL::ComPtr<ID3D11PixelShader> bloomUpPS_;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> finalPS_;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> particleInterfacePS_;
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> menuVS_;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> menuPS_;
+        Microsoft::WRL::ComPtr<ID3D11BlendState> menuBlend_;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> atlasCS_;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> cloudsCS_;
 
