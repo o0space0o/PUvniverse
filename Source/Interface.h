@@ -26,6 +26,8 @@ namespace star
         uiActionClose = 1u << 4,
         uiActionGitHub = 1u << 5,
         uiActionSupport = 1u << 6,
+        uiActionBinaryStar = 1u << 7,
+        uiActionBlackHole = 1u << 8,
     };
 
     struct UiFrame
@@ -98,6 +100,8 @@ namespace star
         static constexpr int kIdAutoFlight = 10;
         static constexpr int kIdPause = 11;
         static constexpr int kIdResetView = 12;
+        static constexpr int kIdBinaryStar = 13;
+        static constexpr int kIdBlackHole = 14;
         static constexpr int kIdPalette = 20;
         static constexpr int kIdQuality = 21;
         static constexpr int kIdSpeed = 30;
@@ -182,6 +186,7 @@ namespace star
         float musicScrub_ = 0.0f;
         double musicTime_ = 0.0;
         double electronFlow_ = 0.0;
+        double electronTurn_ = 0.0;
         float electronBeat_ = 0.0f;
         std::array<float, 6> electronSoft_{}; // bass, mids, treble, level, brightness, stereo width
         std::array<float, 12> electronFrame_{};

@@ -32,6 +32,7 @@ namespace star
         void ToggleFullscreen();
         void SetFullscreen(bool enable);
         void ResetView();
+        void PointToSystem(SystemKind kind);
 
         void OnMouseMove(LPARAM lParam);
         void OnNonClientMouseMove(LPARAM lParam);

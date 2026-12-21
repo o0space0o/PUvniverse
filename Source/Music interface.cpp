@@ -52,10 +52,11 @@ namespace star
         if (particleMotion_)
         {
             musicTime_ += delta;
-            electronFlow_ += delta * (0.60f + 2.85f * drive + 1.65f * electronBeat_);
+            electronFlow_ += delta * (0.42f + 3.65f * drive + 2.20f * electronBeat_);
+            electronTurn_ += delta * (0.075f + 0.30f * swell + 0.37f * electronBeat_);
         }
         electronFrame_ = { static_cast<float>(electronFlow_), electronBeat_, drive, swell, sBass, sMids, sTreble, sBright,
-            spread, static_cast<float>(musicTime_), onset, age };
+            spread, static_cast<float>(musicTime_), static_cast<float>(electronTurn_), envelope };
     }
 
     float Interface::MusicOrbitSize(float height)

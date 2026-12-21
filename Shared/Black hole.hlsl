@@ -205,13 +205,33 @@ float3 LensSky(float2 uv)
 {
     float3 scene = SampleEnvironment(uv);
     float2 metric = float2(target.x * target.w, lensY);
-    for (int i = 0; i < int(extras.w); ++i)
+    // The survey is nearest first. Composite the nearest lens last.
+    for (int i = int(extras.w) - 1; i >= 0; --i)
     {
         float4 hole = shadows[i];
         float2 center = (hole.xy - 0.5) * float2(1.0, lensY) + 0.5;
-        float2 q = (uv - center) * metric / hole.z;
+        float2 separation = (uv - center) * metric;
+        float2 q = separation / hole.z;
         float r2 = dot(q, q);
-        if (r2 >= 27.04) continue;
+        float radiusPixels = hole.z * target.y;
+        if (r2 >= 27.04 && dot(separation, separation) > 4.0 * target.w * target.w) continue;
+
+        // A distant disk covers only a fraction of a detector pixel. Integrate
+        // its light over the sensor footprint so a shifting subpixel shadow
+        // cannot blink or briefly cover a full star.
+        float3 unresolved = scene;
+        if (radiusPixels < 1.2)
+        {
+            float variance = 0.26 + radiusPixels * radiusPixels;
+            float2 sensor = separation * target.y;
+            float energy = radiusPixels * radiusPixels / variance * exp(-0.5 * dot(sensor, sensor) / variance);
+            unresolved += BlackHoleColorMap(0.98, disks[i].x) * energy * disks[i].z;
+            if (radiusPixels <= 0.45 || r2 >= 27.04)
+            {
+                scene = unresolved;
+                continue;
+            }
+        }
 
         // Taper the deflection, not two copies of the stars. A single image
         // folds into the secondary arc inside the local Einstein radius.
@@ -230,7 +250,7 @@ float3 LensSky(float2 uv)
         if (r < 3.95)
         {
             float2 tile = q * 0.125 + 0.5;
-            float2 beam = ReadBeam(float2((float(i) + tile.x) * 0.125, tile.y));
+            float2 beam = ReadBeam(float2((float(i) + tile.x) / 32.0, tile.y));
             // Compress the brightest knots before the scene's exposure and
             // bloom. Optical depth is accumulated separately from radiance.
             float light = max(beam.x, 0.0);
@@ -266,7 +286,7 @@ float3 LensSky(float2 uv)
             float3 matter = (grains + tint * energy) / (0.6 + 4.0 * energy);
             sky += matter * (stream * (0.11 + 0.48 * density * density));
         }
-        scene = lerp(scene, sky, hole.w);
+        scene = lerp(unresolved, sky, smoothstep(0.45, 1.2, radiusPixels));
     }
     return scene;
 }

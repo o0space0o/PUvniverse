@@ -2,6 +2,8 @@
 
 #include "Camera.h"
 
+#include <vector>
+
 namespace star
 {
     struct PaletteSet
@@ -12,14 +14,23 @@ namespace star
         Vec3 accent;
     };
 
-    // The eight corners of the enclosing lattice cell bound the complete field.
-    inline constexpr int kHoleSlots = 8;
+    // GPU capacity for both sets of surrounding sites and player discoveries.
+    inline constexpr int kSystemSlots = 32;
+    enum class SystemKind { binaryStar, blackHole };
+
+    struct NearbySystem
+    {
+        Vec3 offset{};
+        float distance = 0.0f;
+        uint32_t key = 0;
+    };
+
     struct HoleField
     {
-        float shadows[kHoleSlots][4]; // center (y up), projected radius and visibility
-        float poles[kHoleSlots][4];   // spin direction in the local sky frame, orbital clock
-        float axes[kHoleSlots][4];    // reference longitude and phase
-        float disks[kHoleSlots][4];   // temperature, thickness, feeding rate and radial extent
+        float shadows[kSystemSlots][4]; // center (y up), projected radius
+        float poles[kSystemSlots][4];   // spin direction in the local sky frame, orbital clock
+        float axes[kSystemSlots][4];    // reference longitude and phase
+        float disks[kSystemSlots][4];   // temperature, thickness, feeding rate and radial extent
     };
 
     class Universe
@@ -29,6 +40,8 @@ namespace star
 
         void Reset(Palette palette, WorldPosition position);
         void Update(float deltaTime, Palette palette, WorldPosition position);
+        std::vector<NearbySystem> Survey(WorldPosition position, float time, SystemKind kind) const;
+        Vec3 FindTarget(const Camera& camera, float time, SystemKind kind);
         int ProjectHoles(const Camera& camera, float projection, float aspect, float time, HoleField& field) const;
 
         const PaletteSet& ActivePalette() const { return active_; }
@@ -38,6 +51,13 @@ namespace star
     private:
         void UpdateActive();
         int BiomeForSector(int sx, int sy, int sz) const;
+        struct Discovery
+        {
+            WorldPosition center;
+            uint32_t key;
+            SystemKind kind;
+        };
+        std::vector<Discovery> discoveries_;
         int particleSeed_;
         uint32_t regionSeed_;
         Vec3 cloudOrigin_;

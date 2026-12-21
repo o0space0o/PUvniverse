@@ -13,7 +13,7 @@ cbuffer InterfaceFrame : register(b3)
     float4 electronBounds;
     float4 electronDrive; // flow, pulse, drive, swell
     float4 electronTone;  // bass, mids, treble, brightness
-    float4 electronState; // spread, time, onset, age
+    float4 electronState; // spread, time, tumble phase, attack envelope
 };
 
 #include "../Shared/Electron.hlsl"

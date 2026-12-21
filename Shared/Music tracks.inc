@@ -1,0 +1,6 @@
+PUV_TRACK(IDR_MUSIC_RETURN, "Return to my name", "Media/Return to My Name.mp3")
+PUV_TRACK(IDR_MUSIC_SPACE, "Verdwaald in de ruimte", "Media/Verdwaald in de Ruimte.mp3")
+PUV_TRACK(IDR_MUSIC_SPACE_0, "Verdwaald in de ruimte (0)", "Media/Verdwaald in de Ruimte (0).mp3")
+PUV_TRACK(IDR_MUSIC_SPACE_1, "Verdwaald in de ruimte (1)", "Media/Verdwaald in de Ruimte (1).mp3")
+PUV_TRACK(IDR_MUSIC_SPACE_2, "Verdwaald in de ruimte (2)", "Media/Verdwaald in de Ruimte (2).mp3")
+PUV_TRACK(IDR_MUSIC_FAR_FROM_HERE, "Ver van hier", "Media/Ver van hier.mp3")

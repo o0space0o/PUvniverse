@@ -280,6 +280,8 @@ namespace star
     void Application::ProcessActions(uint32_t actions)
     {
         if (actions & uiActionResetView) ResetView();
+        if (actions & uiActionBinaryStar) PointToSystem(SystemKind::binaryStar);
+        if (actions & uiActionBlackHole) PointToSystem(SystemKind::blackHole);
         if (actions & uiActionRenderStill) RequestStill();
         if (actions & uiActionGitHub)
             ShellExecuteW(window_, L"open", L"https://github.com/o0space0o/PUvniverse", nullptr, nullptr, SW_SHOWNORMAL);
@@ -318,6 +320,14 @@ namespace star
         {
             ui_.ShowToast(L"4K still failed · " + error, false);
         }
+    }
+
+    void Application::PointToSystem(SystemKind kind)
+    {
+        const bool pair = kind == SystemKind::binaryStar;
+        const Vec3 offset = universe_.FindTarget(camera_, static_cast<float>(universeTime_), kind);
+        camera_.PointAt(offset);
+        ui_.ShowToast(pair ? L"Pointing at a binary star" : L"Pointing at a black hole", true);
     }
 
     void Application::ResetView()

@@ -25,48 +25,51 @@ function biome([x, y, z], selected, regionSeed) {
   return selected === 3 ? randomInt(Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ regionSeed, 7) % 3 : selected;
 }
 
-// The fixed survey basis is independent of the camera heading. Jitter plus
-// travel is <= .215 cell per axis, so eight corners cover the .77-cell survey.
-export const holeSlots = 8;
-const east = [0.935896824, 0, -0.352274233];
-const north = [-0.076876673, 0.975897449, -0.204240411];
-const along = [0.343783526, 0.218229623, 0.913339323];
+// GPU capacity for both sets of surrounding sites and player discoveries.
+export const systemSlots = 32;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const tau = 6.2831853;
+const spacing = hole => hole ? 6900 : 8050;
+const reach = hole => .77 * spacing(hole);
+const sample = (key, salt) => (randomInt(key, salt) & 65535) / 65535;
 
-export function projectHoles(camera, projection, aspect, time, field, regionSeed) {
-  const cell = 3200, tau = 6.2831853;
-  const { position, forward, right, up } = camera;
-  const relative = position.map((n, i) => n - initialPosition[i]);
-  const px = dot(relative, east) / cell, py = dot(relative, north) / cell, pz = dot(relative, along) / cell - .54;
-  const cx = Math.floor(px), cy = Math.floor(py), cz = Math.floor(pz);
-  let count = 0;
-  for (let corner = 0; corner < holeSlots; ++corner) {
-    const x = cx + (corner & 1), y = cy + ((corner >> 1) & 1), z = cz + (corner >> 2);
-    const key = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ regionSeed;
-    const home = x === 0 && y === 0 && z === 0;
-    const pick = salt => (randomInt(key, salt) & 65535) / 65535;
-    const jitter = salt => (home ? .046 : .19) * (pick(salt) - .5);
-    let ax = x - px + jitter(11), ay = y - py + jitter(12), az = z - pz + jitter(13);
-    if (ax * ax + ay * ay + az * az > .89 * .89) continue;
-
-    const phase = tau * pick(18);
-    const roll = (home ? 2.4 : tau) * (pick(19) - .5);
-    const span = .070 + .050 * pick(20);
-    const travel = time * (.067 + .068 * pick(21)) + (home ? 1.12 + .9 * pick(22) : tau * pick(22));
+// Map the fixed center into the far field before adding the orbit, so an
+// orbit cannot move its own system across a streaming boundary.
+function locate(center, reach, key, time, hole) {
+  const r2 = dot(center, center) / (reach * reach);
+  if (r2 >= 1) return;
+  const offset = center.map(x => x / (1 - r2 * r2 * r2));
+  if (hole) {
+    const pick = salt => sample(key, salt);
+    const roll = tau * pick(19);
+    const span = 308 + 220 * pick(20);
+    const travel = time * (.067 + .068 * pick(21)) + tau * pick(22);
     const slope = (pick(23) < .5 ? -1 : 1) * (.46 + .5 * pick(24));
     const a = -span * Math.sin(travel), b = span * Math.cos(travel);
-    ax += a * Math.cos(roll) - b * slope * Math.sin(roll);
-    ay += a * Math.sin(roll) + b * slope * Math.cos(roll);
-    az += b * Math.sqrt(1 - slope * slope);
-    const offset = east.map((v, i) => cell * (v * ax + north[i] * ay + along[i] * az));
-    const distance = Math.hypot(...offset), depth = dot(offset, forward);
-    if (depth <= .001 || distance >= .77 * cell) continue;
+    offset[0] += a * Math.cos(roll) - b * slope * Math.sin(roll);
+    offset[1] += a * Math.sin(roll) + b * slope * Math.cos(roll);
+    offset[2] += b * Math.sqrt(1 - slope * slope);
+  }
+  const length = Math.hypot(...offset);
+  const distance = Math.hypot(length, hole ? 616 : 1092);
+  const direction = length > 1e-6 ? offset.map(x => x * distance / length) : [0, 0, distance];
+  return { key, offset: direction, distance };
+}
 
-    const size = home ? 39 + 31 * pick(14) : 18 + 55 * pick(14);
-    const apparent = .5 * projection * size / distance;
+export function projectHoles(camera, projection, aspect, time, field, universe) {
+  const { position, forward, right, up } = camera;
+  let count = 0;
+  for (const { key, offset, distance } of universe.survey(position, time, "blackHole")) {
+    if (count === systemSlots) break;
+    const divisor = distance + dot(offset, forward);
+    if (divisor <= .00001 * distance) continue;
+    const pick = salt => (randomInt(key, salt) & 65535) / 65535;
+    const phase = tau * pick(18);
+    const size = 27 + 58 * pick(14);
+    const apparent = .25 * projection * size / distance;
     const limit = .0083 * Math.min(aspect, 1);
     const radius = limit * apparent / Math.hypot(apparent, limit);
-    const focal = .5 * projection / depth;
+    const focal = .5 * projection / divisor;
     const sx = dot(offset, right) * focal / aspect, sy = dot(offset, up) * focal;
     if (Math.abs(sx) > .5 + 5.2 * radius / aspect || Math.abs(sy) > .5 + 5.2 * radius) continue;
 
@@ -77,11 +80,10 @@ export function projectHoles(camera, projection, aspect, time, field, regionSeed
     const pole = [Math.sin(tilt) * Math.cos(azimuth), Math.sin(tilt) * Math.sin(azimuth), Math.cos(tilt)];
     const axis = [-Math.sin(azimuth), Math.cos(azimuth), 0];
     const view = offset.map(n => n / distance);
-    const transport = view.map((n, i) => (n + forward[i]) / (1 + dot(forward, view)));
+    const transport = view.map((n, i) => (n + forward[i]) * (distance / divisor));
     const local = v => [dot(v, right) - dot(v, transport) * dot(right, view),
       dot(v, up) - dot(v, transport) * dot(up, view), -dot(v, view)];
-    const visibility = Math.min(1, (.77 * cell - distance) / (.21 * cell));
-    field.shadows.set([sx + .5, sy + .5, radius, visibility * visibility * (3 - 2 * visibility)], count * 4);
+    field.shadows.set([sx + .5, sy + .5, radius, 0], count * 4);
     field.poles.set([...local(pole), time * (58 / size)], count * 4);
     field.axes.set([...local(axis), phase], count * 4);
     field.disks.set([pick(25), .55 + .85 * pick(26), .80 + .70 * pick(27), pick(28)], count * 4);
@@ -96,10 +98,63 @@ export class Universe {
     const [particles, regions] = crypto.getRandomValues(new Uint32Array(2));
     this.particleSeed = particles & 0x7fffffff;
     this.regionSeed = regions;
+    this.discoveries = [];
     this.cloudOrigin = [(regions & 1023) / 16 - 32, ((regions >>> 10) & 2047) / 32 - 32, (regions >>> 21) / 32 - 32];
     this.weights = [1, 0, 0];
     this.palette = new Float32Array(16);
     this.reset(initialPosition, palette);
+  }
+
+  survey(position, time, kind) {
+    const hole = kind === "blackHole";
+    const cell = spacing(hole);
+    const base = hole ? this.regionSeed : randomInt(this.regionSeed, 41);
+    const systems = [];
+    const add = (center, key) => {
+      const system = locate(center, reach(hole), key, time, hole);
+      if (system) systems.push(system);
+    };
+    const sites = (seed, density) => {
+      const [px, py, pz] = position.map((n, axis) => n / cell + (randomInt(seed, 3 + axis) & 65535) / 65536);
+      const cx = Math.floor(px), cy = Math.floor(py), cz = Math.floor(pz);
+      // Jitter stays within .18 cell, so no other site can enter the .77-cell sphere.
+      for (let corner = 0; corner < 8; ++corner) {
+        const x = cx + (corner & 1), y = cy + ((corner >> 1) & 1), z = cz + (corner >> 2);
+        const key = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ seed;
+        if (sample(key, 10) >= density) continue;
+        const jitter = salt => .36 * (sample(key, salt) - .5);
+        add([(x - px + jitter(11)) * cell, (y - py + jitter(12)) * cell, (z - pz + jitter(13)) * cell], key);
+      }
+    };
+    const abundance = sample(this.regionSeed, 42);
+    sites(base, .22 + .50 * abundance + (hole ? 0 : .25));
+    // Rich skies have an independent second set of sites, offset in all axes.
+    if (abundance > .72) sites(randomInt(base, 43), (abundance - .72) * 2.5);
+    for (const entry of this.discoveries) {
+      if (entry.kind === kind) add(entry.center.map((x, i) => x - position[i]), entry.key);
+    }
+    return systems.sort((a, b) => a.distance - b.distance);
+  }
+
+  findTarget(camera, time, kind) {
+    const { position, forward, right, up } = camera;
+    const hole = kind === "blackHole";
+    const [nearest] = this.survey(position, time, kind);
+    if (nearest && nearest.distance <= (hole ? 11500 : 9200)) return nearest.offset;
+
+    // Create a persistent world anchor behind the current camera. The entire
+    // orbit fits into this rear cone, even before the camera turns.
+    const seed = hole ? this.regionSeed : randomInt(this.regionSeed, 41);
+    const key = randomInt(seed, 100 + this.discoveries.length);
+    const azimuth = tau * sample(key, 30);
+    const rear = .88 + .10 * sample(key, 31);
+    const distance = (hole ? 1950 : 2400) + 1150 * sample(key, 32);
+    const center = forward.map((n, i) => {
+      const lateral = right[i] * Math.cos(azimuth) + up[i] * Math.sin(azimuth);
+      return (lateral * Math.sqrt(1 - rear * rear) - n * rear) * distance;
+    });
+    this.discoveries.push({ center: center.map((x, i) => x + position[i]), key, kind });
+    return locate(center, reach(hole), key, time, hole).offset;
   }
 
   update(position, selected, dt) {
@@ -136,6 +191,16 @@ export class Camera {
     this.shutterRotation = [0, 0, 0];
     this.shutterTravel = [0, 0, 0];
     this.updateBasis();
+  }
+
+  pointAt([x, y, z]) {
+    const local = [this.right, this.up, this.forward].map(axis => dot(this.velocity, axis));
+    this.previousYaw = this.yaw = Math.atan2(x, z);
+    this.previousPitch = this.pitch = Math.atan2(y, Math.hypot(x, z));
+    this.shutterRotation.fill(0);
+    this.shutterTravel.fill(0);
+    this.updateBasis();
+    this.velocity = this.forward.map((n, i) => this.right[i] * local[0] + this.up[i] * local[1] + n * local[2]);
   }
 
   look(x, y) {

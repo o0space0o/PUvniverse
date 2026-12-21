@@ -52,6 +52,7 @@ namespace star
         Camera();
 
         void Reset();
+        void PointAt(Vec3 offset);
         void Look(float deltaX, float deltaY);
         void Update(float deltaTime, const Settings& settings, const FlightInput& input);
 

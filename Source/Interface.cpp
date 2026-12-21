@@ -1062,9 +1062,13 @@ namespace star
         {
             FillRounded(rt, shifted, 10.0f, Rgba(0xFFFFFF, (0.040f + 0.055f * hover + (pressed ? 0.025f : 0.0f)) * opacity));
             StrokeRounded(rt, Inset(shifted, 0.5f, 0.5f), 10.0f, Rgba(0xFFFFFF, 0.085f + 0.10f * hover), 1.0f);
-            const float iconX = cx - textWidth * 0.5f - 12.0f;
-            DrawActionIcon(rt, icon, iconX, cy + offsetY, Rgba(kInkSoft, 0.78f + 0.20f * hover));
-            DrawText(rt, label, format, D2D1::RectF(cx - textWidth * 0.5f + 2.0f, shifted.top, cx + textWidth * 0.5f + 12.0f, shifted.bottom), kInk, 0.86f + 0.12f * hover);
+            auto textRect = shifted;
+            if (icon)
+            {
+                textRect.left += 24.0f;
+                DrawActionIcon(rt, icon, cx - textWidth * 0.5f - 4.0f, cy + offsetY, Rgba(kInkSoft, 0.78f + 0.20f * hover));
+            }
+            DrawText(rt, label, format, textRect, kInk, 0.86f + 0.12f * hover);
         }
     }
 
@@ -1106,8 +1110,9 @@ namespace star
         const float sliderTop = top + 113.5f;
         DrawSlider(graphics, rt, settings, kIdSpeed, innerX, sliderTop, innerWidth, L"Flight speed",
             FormatNumber(L"%.0f u/s", settings.flightSpeed), GetSliderNormalized(kIdSpeed, settings), false);
+        const float fov = GetSliderNormalized(kIdFieldOfView, settings);
         DrawSlider(graphics, rt, settings, kIdFieldOfView, innerX, sliderTop + kSliderRowStride, innerWidth, L"Field of view",
-            FormatNumber(L"%.0f°", settings.fieldOfView), GetSliderNormalized(kIdFieldOfView, settings), false);
+            FormatNumber(L"%.0f%%", fov * 100.0f), fov, false);
         DrawSlider(graphics, rt, settings, kIdMotion, innerX, sliderTop + 2.0f * kSliderRowStride, innerWidth, L"Motion speed",
             FormatNumber(L"%.2f×", settings.motionSpeed), GetSliderNormalized(kIdMotion, settings), true);
 
@@ -1116,8 +1121,13 @@ namespace star
 
         DrawFlightGuide(rt, innerX, top + 305.0f + kSliderRowStride, innerWidth, frame, settings.overlayOpacity);
 
-        const D2D1_RECT_F resetRect = D2D1::RectF(innerX, top + 488.0f + kSliderRowStride, innerX + innerWidth, top + 522.0f + kSliderRowStride);
-        DrawButton(graphics, rt, kIdResetView, resetRect, L"Reset view", false, 2, settings.overlayOpacity);
+        const float y = top + 488.0f + kSliderRowStride;
+        const float middle = innerX + 100.0f;
+        const float end = innerX + innerWidth;
+        const float divider = (middle + end) * 0.5f;
+        DrawButton(graphics, rt, kIdResetView, D2D1::RectF(innerX, y, middle - 6, y + 34), L"Reset view", false, 2, settings.overlayOpacity);
+        DrawButton(graphics, rt, kIdBinaryStar, D2D1::RectF(middle, y, divider - 3, y + 34), L"Binary star", false, 0, settings.overlayOpacity);
+        DrawButton(graphics, rt, kIdBlackHole, D2D1::RectF(divider + 3, y, end, y + 34), L"Black hole", false, 0, settings.overlayOpacity);
     }
 
     void Interface::DrawFlightGuide(ID2D1RenderTarget* rt, float x, float y, float width, const UiFrame& frame, float opacity)
@@ -1254,7 +1264,7 @@ namespace star
         switch (id)
         {
         case kIdSpeed: settings.flightSpeed = NormalizedToSpeed(t); break;
-        case kIdFieldOfView: settings.fieldOfView = kFovMin + t * (kFovMax - kFovMin); break;
+        case kIdFieldOfView: settings.fieldOfView = kFovMin + std::round(t * 100.0f) * (kFovMax - kFovMin) / 100.0f; break;
         case kIdMotion: settings.motionSpeed = kMotionMin + t * (kMotionMax - kMotionMin); break;
         case kIdOverlayOpacity: settings.overlayOpacity = kOverlayOpacityMin + t * (kOverlayOpacityMax - kOverlayOpacityMin); break;
         case kIdDensity: settings.density = kDensityMin + t * (kDensityMax - kDensityMin); break;
@@ -1307,6 +1317,8 @@ namespace star
         case kIdMusicMute: music_.ToggleMute(); break;
         case kIdMusicRepeat: music_.CycleRepeat(); break;
         case kIdResetView: pendingActions_ |= uiActionResetView; break;
+        case kIdBinaryStar: pendingActions_ |= uiActionBinaryStar; break;
+        case kIdBlackHole: pendingActions_ |= uiActionBlackHole; break;
         case kIdRenderStill:
         case kIdTitleStill: pendingActions_ |= uiActionRenderStill; break;
         case kIdGitHub: pendingActions_ |= uiActionGitHub; break;
@@ -1438,7 +1450,11 @@ namespace star
             const float current = capturedId_ ? musicScrub_ : GetSliderNormalized(widget->id, settings);
             MoveSlider(*widget, current + notches * seconds / music_.Duration(), settings);
         }
-        else MoveSlider(*widget, GetSliderNormalized(widget->id, settings) + notches * 0.035f, settings);
+        else
+        {
+            const float step = widget->id == kIdFieldOfView ? 0.04f : 0.035f;
+            MoveSlider(*widget, GetSliderNormalized(widget->id, settings) + notches * step, settings);
+        }
         return true;
     }
 }

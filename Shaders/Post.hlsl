@@ -6,10 +6,10 @@ cbuffer Post : register(b1)
     float4 volumeTarget; // xy = volume size px, zw = inverse size
     float4 postParams;   // x = exposure EV, y = bloom strength, z = sharpen, w = vignette
     float4 extras;       // x = time, y = volume exposure, z = dust absorption, w = visible source count
-    float4 shadows[8];  // projected center (y up), radius, visibility
-    float4 poles[8];    // spin axis and orbital clock
-    float4 axes[8];     // material longitude and phase
-    float4 disks[8];    // temperature, thickness, feeding rate and radial extent
+    float4 shadows[32];  // projected center (y up), radius
+    float4 poles[32];    // spin axis and orbital clock
+    float4 axes[32];     // material longitude and phase
+    float4 disks[32];    // temperature, thickness, feeding rate and radial extent
     float4 holeBlur;     // xy = blur step in uv, z = Gaussian width in steps
 };
 
@@ -98,9 +98,9 @@ float4 BlackHoleBlurPS(FullscreenVaryings i) : SV_Target
     {
         const float w = exp(-0.5 * float(k * k) / (sigma * sigma));
         const float2 uv = i.uv * float2(holeBlur.w, 1.0);
-        const float start = floor(uv.x * 8.0) / 8.0;
+        const float start = floor(uv.x * 32.0) / 32.0;
         float2 tap = uv + holeBlur.xy * float(k);
-        tap.x = clamp(tap.x, start + 0.001, start + 0.124);
+        tap.x = clamp(tap.x, start + 0.5 / 2048.0, start + 1.0 / 32.0 - 0.5 / 2048.0);
         sum += SourceA.SampleLevel(LinearClamp, tap, 0) * w;
         total += w;
     }

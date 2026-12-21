@@ -19,8 +19,16 @@ namespace star
 
     namespace
     {
-        constexpr const wchar_t* titles[] = { L"Lost and found", L"Finding yourself in the void" };
-        constexpr int resources[] = { IDR_MUSIC_LOST_AND_FOUND, IDR_MUSIC_VOID };
+        struct Track
+        {
+            int resource;
+            const wchar_t* title;
+        };
+        constexpr Track playlist[] = {
+#define PUV_TRACK(resource, title, file) { resource, L ## title },
+#include "../Shared/Music tracks.inc"
+#undef PUV_TRACK
+        };
         constexpr float tau = 2.0f * std::numbers::pi_v<float>;
         constexpr std::array<float, 4> cuts{ 45.0f, 260.0f, 2400.0f, 12000.0f };
     }
@@ -108,7 +116,7 @@ namespace star
         return audio;
     }
 
-    const wchar_t* Music::Title() const { return titles[track_]; }
+    const wchar_t* Music::Title() const { return playlist[track_].title; }
 
     const wchar_t* Music::Status() const
     {
@@ -126,7 +134,7 @@ namespace star
     void Music::Prepare()
     {
         if (loading_[track_].valid() || !tracks_[track_].samples.empty()) return;
-        try { loading_[track_] = std::async(std::launch::async, Decode, resources[track_]); }
+        try { loading_[track_] = std::async(std::launch::async, Decode, playlist[track_].resource); }
         catch (const std::exception&)
         {
             error_ = L"Could not load music";

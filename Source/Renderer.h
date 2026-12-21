@@ -42,6 +42,8 @@ namespace star
             float cloudFrames[7][3][4];
             float shutterRotation[4];
             float shutterTravel[4];
+            float binaryCenters[kSystemSlots][4];
+            float binaryKeys[kSystemSlots / 4][4];
         };
 
         struct alignas(16) PostConstants

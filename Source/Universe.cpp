@@ -24,6 +24,42 @@ namespace star
             return static_cast<uint32_t>(sx) * 73856093u ^ static_cast<uint32_t>(sy) * 19349663u ^
                 static_cast<uint32_t>(sz) * 83492791u;
         }
+
+        float Pick(uint32_t key, int salt)
+        {
+            return float(RandomInt(key, salt) & 65535) / 65535.0f;
+        }
+
+        constexpr float tau = 6.2831853f;
+
+        constexpr float Spacing(bool hole) { return hole ? 6900.0f : 8050.0f; }
+        constexpr float Reach(bool hole) { return 0.77f * Spacing(hole); }
+
+        // Compress the infinite far field into a finite survey. Map the fixed
+        // center first, so the orbit itself can never cross the survey boundary.
+        NearbySystem Locate(Vec3 center, float reach, uint32_t key, float time, bool hole)
+        {
+            const float r2 = Dot(center, center) / (reach * reach);
+            if (r2 >= 1.0f) return {};
+            Vec3 offset = center * (1.0f / (1.0f - r2 * r2 * r2));
+            if (hole)
+            {
+                const auto pick = [key](int salt) { return Pick(key, salt); };
+                const float roll = tau * pick(19);
+                const float span = 308.0f + 220.0f * pick(20);
+                const float travel = time * (0.067f + 0.068f * pick(21)) + tau * pick(22);
+                const float slope = (pick(23) < 0.5f ? -1.0f : 1.0f) * (0.46f + 0.5f * pick(24));
+                const float a = -span * std::sin(travel), b = span * std::cos(travel);
+                offset.x += a * std::cos(roll) - b * slope * std::sin(roll);
+                offset.y += a * std::sin(roll) + b * slope * std::cos(roll);
+                offset.z += b * std::sqrt(1.0f - slope * slope);
+            }
+
+            // Hold the previous inner distances without changing opacity.
+            const float minimum = hole ? 616.0f : 1092.0f;
+            const float distance = std::hypot(Length(offset), minimum);
+            return { Normalize(offset) * distance, distance, key };
+        }
     }
 
     Universe::Universe()
@@ -71,71 +107,104 @@ namespace star
         UpdateActive();
     }
 
-    // The survey follows a fixed oblique axis through space. Even at the
-    // extremes of each orbit, jitter + travel <= .215 cell on any axis.
-    // No source outside these eight corners can enter the .77-cell survey.
+    // Each site moves at most .18 cell per axis from its corner. A .77-cell
+    // radius therefore covers each set of sites in eight lookups.
+    std::vector<NearbySystem> Universe::Survey(WorldPosition p, float time, SystemKind kind) const
+    {
+        const bool hole = kind == SystemKind::blackHole;
+        const double cell = Spacing(hole);
+        const uint32_t base = hole ? regionSeed_ : uint32_t(RandomInt(regionSeed_, 41));
+        std::vector<NearbySystem> systems;
+        systems.reserve(8);
+        const auto add = [&](Vec3 center, uint32_t key)
+        {
+            const auto system = Locate(center, Reach(hole), key, time, hole);
+            if (system.distance > 0) systems.push_back(system);
+        };
+        const auto sites = [&](uint32_t seed, float density)
+        {
+            const auto gridOffset = [&](int salt) { return (RandomInt(seed, salt) & 65535) / 65536.0; };
+            const double px = p.x / cell + gridOffset(3), py = p.y / cell + gridOffset(4), pz = p.z / cell + gridOffset(5);
+            const int cx = int(std::floor(px)), cy = int(std::floor(py)), cz = int(std::floor(pz));
+            for (int corner = 0; corner < 8; ++corner)
+            {
+                const int x = cx + (corner & 1), y = cy + ((corner >> 1) & 1), z = cz + (corner >> 2);
+                const uint32_t key = SectorKey(x, y, z) ^ seed;
+                if (Pick(key, 10) >= density) continue;
+                const auto jitter = [key](int salt) { return 0.36f * (Pick(key, salt) - 0.5f); };
+                add(Vec3{ float(x - px) + jitter(11), float(y - py) + jitter(12), float(z - pz) + jitter(13) } * float(cell), key);
+            }
+        };
+        const float abundance = Pick(regionSeed_, 42);
+        sites(base, 0.22f + 0.50f * abundance + (hole ? 0.0f : 0.25f));
+        // Rich skies have an independent second set of sites, offset in all axes.
+        if (abundance > 0.72f) sites(RandomInt(base, 43), (abundance - 0.72f) * 2.5f);
+        for (const auto& entry : discoveries_)
+        {
+            if (entry.kind != kind) continue;
+            add({ float(entry.center.x - p.x), float(entry.center.y - p.y), float(entry.center.z - p.z) }, entry.key);
+        }
+        std::sort(systems.begin(), systems.end(), [](const NearbySystem& a, const NearbySystem& b) {
+            return a.distance < b.distance;
+        });
+        return systems;
+    }
+
+    Vec3 Universe::FindTarget(const Camera& camera, float time, SystemKind kind)
+    {
+        const auto p = camera.position;
+        const auto systems = Survey(p, time, kind);
+        // Keep faint distant systems in the sky even when they are too small
+        // to resolve as a pair or a shadow at the default field of view.
+        const bool hole = kind == SystemKind::blackHole;
+        if (!systems.empty() && systems.front().distance <= (hole ? 11500.0f : 9200.0f))
+            return systems.front().offset;
+
+        // Sample a cone behind the current view, allowing room for the entire
+        // orbit. Store the anchor in world space across turns, resets and stills.
+        const uint32_t seed = hole ? regionSeed_ : uint32_t(RandomInt(regionSeed_, 41));
+        const uint32_t key = uint32_t(RandomInt(seed, 100 + uint32_t(discoveries_.size())));
+        const float azimuth = tau * Pick(key, 30);
+        const float rear = 0.88f + 0.10f * Pick(key, 31);
+        const float distance = (hole ? 1950.0f : 2400.0f) + 1150.0f * Pick(key, 32);
+        const Vec3 lateral = camera.right * std::cos(azimuth) + camera.up * std::sin(azimuth);
+        const Vec3 center = (lateral * std::sqrt(1.0f - rear * rear) - camera.forward * rear) * distance;
+        discoveries_.push_back({ { p.x + center.x, p.y + center.y, p.z + center.z }, key, kind });
+        return Locate(center, Reach(hole), key, time, hole).offset;
+    }
+
     int Universe::ProjectHoles(const Camera& camera, float projection, float aspect, float time, HoleField& field) const
     {
-        constexpr double cell = 3200.0;
-        constexpr float tau = 6.2831853f;
-        constexpr Vec3 east{ 0.935896824f, 0, -0.352274233f };
-        constexpr Vec3 north{ -0.076876673f, 0.975897449f, -0.204240411f };
-        constexpr Vec3 along{ 0.343783526f, 0.218229623f, 0.913339323f };
-        const auto& p = camera.position;
-        const auto relative = [&](Vec3 axis) {
-            return ((p.x - kStartPosition.x) * axis.x + (p.y - kStartPosition.y) * axis.y +
-                    (p.z - kStartPosition.z) * axis.z) / cell;
-        };
-        const double px = relative(east), py = relative(north), pz = relative(along) - 0.54;
-        const int cx = int(std::floor(px)), cy = int(std::floor(py)), cz = int(std::floor(pz));
         int count = 0;
-        for (int corner = 0; corner < kHoleSlots; ++corner)
+        for (const NearbySystem& system : Survey(camera.position, time, SystemKind::blackHole))
         {
-            const int x = cx + (corner & 1), y = cy + ((corner >> 1) & 1), z = cz + (corner >> 2);
-            const uint32_t key = SectorKey(x, y, z) ^ regionSeed_;
-            const bool home = x == 0 && y == 0 && z == 0;
-            const auto pick = [key](int salt) { return float(RandomInt(key, salt) & 65535) / 65535.0f; };
-            const auto jitter = [&](int salt) { return (home ? 0.046f : 0.19f) * (pick(salt) - 0.5f); };
-            Vec3 anchor{ float(x - px) + jitter(11), float(y - py) + jitter(12), float(z - pz) + jitter(13) };
-            if (Dot(anchor, anchor) > 0.89f * 0.89f) continue;
+            if (count == kSystemSlots) break;
+            const Vec3 offset = system.offset;
+            const float distance = system.distance;
+            const float divisor = distance + Dot(offset, camera.forward);
+            if (divisor <= 0.00001f * distance) continue;
+            const auto pick = [&](int salt) { return Pick(system.key, salt); };
 
-            // Inclined circular paths give a transverse sweep and changing depth.
-            // The first pass opens on the inner side of its orbit.
-            const float phase = tau * pick(18);
-            const float roll = (home ? 2.4f : tau) * (pick(19) - 0.5f);
-            const float span = 0.070f + 0.050f * pick(20);
-            const float travel = time * (0.067f + 0.068f * pick(21)) +
-                (home ? 1.12f + 0.9f * pick(22) : tau * pick(22));
-            const float slope = (pick(23) < 0.5f ? -1.0f : 1.0f) * (0.46f + 0.5f * pick(24));
-            const float a = -span * std::sin(travel), b = span * std::cos(travel);
-            anchor.x += a * std::cos(roll) - b * slope * std::sin(roll);
-            anchor.y += a * std::sin(roll) + b * slope * std::cos(roll);
-            anchor.z += b * std::sqrt(1.0f - slope * slope);
-            const Vec3 offset = (east * anchor.x + north * anchor.y + along * anchor.z) * float(cell);
-            const float distance = Length(offset);
-            const float depth = Dot(offset, camera.forward);
-            if (depth <= 0.001f || distance >= 0.77f * cell) continue;
-
-            // Perspective at range. A soft angular limit keeps even a direct
-            // approach small without dissolving the object in front of the lens.
-            const float size = (home ? 39.0f : 18.0f) + (home ? 31.0f : 55.0f) * pick(14);
-            const float apparent = 0.5f * projection * size / distance;
+            // A soft angular limit keeps the apparent shadow distant.
+            const float size = 27.0f + 58.0f * pick(14);
+            const float apparent = 0.25f * projection * size / distance;
             const float limit = 0.0083f * std::min(aspect, 1.0f);
             const float radius = limit * apparent / std::hypot(apparent, limit);
-            const float focal = 0.5f * projection / depth;
+            const float focal = 0.5f * projection / divisor;
             const float sx = Dot(offset, camera.right) * focal / aspect;
             const float sy = Dot(offset, camera.up) * focal;
             if (std::abs(sx) > 0.5f + 5.2f * radius / aspect || std::abs(sy) > 0.5f + 5.2f * radius) continue;
 
             // The plane and its material longitude are fixed in the world.
             // Transport the camera basis to the ray, including at a pole-on view.
+            const float phase = tau * pick(18);
             const float precession = time * (0.038f + 0.059f * pick(17)) + phase;
             const float azimuth = tau * pick(15) + 0.32f * std::cos(precession);
             const float tilt = std::acos(2.0f * pick(16) - 1.0f) + 0.18f * std::sin(precession);
             const Vec3 pole{ std::sin(tilt) * std::cos(azimuth), std::sin(tilt) * std::sin(azimuth), std::cos(tilt) };
             const Vec3 axis{ -std::sin(azimuth), std::cos(azimuth), 0.0f };
             const Vec3 view = offset * (1.0f / distance);
-            const Vec3 transport = (camera.forward + view) * (1.0f / (1.0f + Dot(camera.forward, view)));
+            const Vec3 transport = (camera.forward + view) * (distance / divisor);
             const Vec3 right = camera.right - transport * Dot(camera.right, view);
             const Vec3 up = camera.up - transport * Dot(camera.up, view);
             const auto write = [&](float* output, Vec3 v, float w)
@@ -145,12 +214,11 @@ namespace star
                 output[2] = -Dot(v, view);
                 output[3] = w;
             };
-            const float visibility = std::clamp(float((0.77 * cell - distance) / (0.21 * cell)), 0.0f, 1.0f);
             auto& shadow = field.shadows[count];
             shadow[0] = sx + 0.5f;
             shadow[1] = sy + 0.5f;
             shadow[2] = radius;
-            shadow[3] = visibility * visibility * (3.0f - 2.0f * visibility);
+            shadow[3] = 0.0f;
             write(field.poles[count], pole, time * (58.0f / size));
             write(field.axes[count], axis, phase);
             auto& disk = field.disks[count];

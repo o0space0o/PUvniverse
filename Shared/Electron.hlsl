@@ -66,7 +66,7 @@ float4 ElectronField(float2 qScreen, float2 px, float4 drive, float4 tone, float
 {
     float flow = drive.x, beat = drive.y, driver = drive.z, swell = drive.w;
     float bass = tone.x, mids = tone.y, treble = tone.z, brightness = tone.w;
-    float spread = state.x, time = state.y;
+    float spread = state.x, time = state.y, turn = state.z, attack = state.w;
 
     // The projected centre floats a few pixels in each direction while the
     // distance changes. The cloud has room to swell even at maximum drive.
@@ -76,16 +76,18 @@ float4 ElectronField(float2 qScreen, float2 px, float4 drive, float4 tone, float
         0.061 * sin(time * 0.193 + 0.4) + 0.020 * sin(time * 0.337 + 1.9),
         0.066 * sin(time * 0.229 + 1.6) + 0.019 * sin(time * 0.293 + 0.7));
     float roll = 0.23 * sin(time * 0.127 + 0.4) + 0.11 * sin(time * 0.217 + 2.0) + 0.10 * spread;
-    float2 q = qScreen - drift * (focal / depth);
+    float2 q = ElectronRotate(qScreen - drift * (focal / depth), -roll);
     float r = length(q);
     if (r >= 0.86) return float4(0.0, 0.0, 0.0, 0.0);
     float pixel = max(px.x, px.y);
     float3 color = float3(0.0, 0.0, 0.0);
 
-    // Three intersecting outer arms, three softer crossing filaments and
-    // three smaller coils wrapped around the nucleus. Each has a permanent
-    // local coordinate frame. The projected minor axis stays open for every
-    // combination of audio inputs, so no arm can disappear edge-on.
+    // A Dzhanibekov-inspired tumble. The long axis lingers near +/-X, then
+    // sweeps through a half turn in the spinning frame. Integrating the two
+    // speeds in the player keeps the pose continuous through beat changes.
+    float2 flip = normalize(float2(cos(turn), 0.145 * sin(turn)));
+    float spin = time * 0.083 + flow * 0.271;
+    float2 spindle = float2(cos(spin), sin(spin));
 #ifndef GL_ES
     [loop]
 #endif
@@ -97,36 +99,67 @@ float4 ElectronField(float2 qScreen, float2 px, float4 drive, float4 tone, float
         float seed = frac(fk * 0.618034 + 0.19);
         float seed2 = frac(fk * 0.414214 + 0.67);
         float dir = (k == 1 || k == 3 || k == 5 || k == 7) ? -1.0 : 1.0;
-        float angle = arm * 1.047198 + layer * 0.42 + roll - 0.18
+        float angle = arm * 1.047198 + layer * 0.42 - 0.18
                     + 0.101 * sin(time * (0.117 + 0.036 * seed) + 4.7 * fk)
                     + 0.069 * spread * dir;
-        float tilt = 0.397 + 0.165 * layer + 0.035 * seed
+        float inclination = 0.397 + 0.165 * layer + 0.035 * seed
                    + 0.063 * sin(time * (0.153 + 0.053 * seed2) + fk * 2.5)
-                   + 0.039 * spread * dir;
-        float lift = dir * sqrt(1.0 - tilt * tilt);
+                   + (0.063 * spread + 0.036 * mids) * dir;
+        float2 axis = ElectronRotate(flip, angle);
+        float rise = dir * sqrt(max(0.0, 1.0 - inclination * inclination));
+        float3 uAxis = float3(axis.x, axis.y * spindle);
+        float3 vAxis = float3(-axis.y * inclination,
+            axis.x * inclination * spindle + rise * float2(-spindle.y, spindle.x));
+        float3 normal = cross(uAxis, vAxis);
+        float tilt = normal.z;
+        float lift = length(normal.xy);
+        float2 node = lift > 0.00001 ? float2(-normal.y, normal.x) / lift : uAxis.xy;
+        float2 basis = float2(dot(node, uAxis.xy), dot(node, vAxis.xy));
+        float2 screen = float2(dot(q, node), dot(q, float2(-node.y, node.x)));
+        float radius = 0.591 - 0.123 * layer + 0.021 * seed2 + 0.049 * swell
+                     + 0.017 * beat + 0.012 * attack + 0.009 * sin(time * 0.277 + fk);
+
+        // A grazing ray cannot reliably intersect the plane. Resolve the
+        // front and back arcs from their projected x coordinate instead.
+        float planar = smoothstep(0.048, 0.155, abs(tilt));
+        if (planar < 1.0 && abs(screen.y) < 0.19)
+        {
+            float a = screen.x * depth / (focal * radius);
+            float b = screen.x * lift / focal;
+            float chord = sqrt(max(0.0, 1.0 + b * b - a * a));
+            float2 arc = (a * b + float2(chord, -chord)) / (1.0 + b * b);
+            float2 y = focal * radius * tilt * arc / (depth - radius * lift * arc);
+            float2 d = (screen.y - y) / max(0.70 * pixel, 0.006);
+            float2 arcLight = exp(-d * d) + 0.20 * exp(-0.08 * d * d);
+            float edge = 1.0 - smoothstep(0.96, 1.06, abs(a));
+            float knots = ElectronNoise(float2(a * 12.0 + dir * flow, fk));
+            float3 hue = ElectronPalette(0.096 + 0.304 * arm + layer * 0.091 + 0.056 * brightness);
+            color += hue * (1.0 - planar) * edge * (0.28 + 1.1 * knots * knots)
+                   * (arcLight.x + 0.52 * arcLight.y) * (1.0 + 0.53 * attack);
+        }
+        if (planar <= 0.0) continue;
 
         // Analytic ray/plane intersection. The same inverse projection gives
         // the radial footprint of one pixel, including foreshortening.
-        float2 screen = ElectronRotate(q, -angle);
         float denom = focal * tilt + screen.y * lift;
+        if (denom * tilt <= 0.0) continue;
         float invScale = depth * tilt / denom;
         float2 xy = float2(screen.x, screen.y / tilt) * invScale;
         float rho = length(xy);
-        float radius = 0.602 - 0.123 * layer + 0.021 * seed2 + 0.026 * swell
-                     + 0.007 * beat + 0.009 * sin(time * 0.277 + fk);
         if (abs(rho - radius) > 0.207) continue;
 
         // Advect the material around the unit circle. All noise uses these
         // closed coordinates, so a strand never changes at the polar seam.
         float2 radial = xy / rho;
-        float2 material = ElectronRotate(radial, fk * 2.2 - dir *
+        float2 localRay = radial.x * basis + radial.y * float2(-basis.y, basis.x);
+        float2 material = ElectronRotate(localRay, fk * 2.2 - dir *
             (time * (0.139 + seed * 0.072) + flow * (0.095 + 0.049 * seed2)));
         float2 local = material * 2.55 + float2(fk * 4.3, seed * 7.1);
         float wave = ElectronNoise(local);
         float fine = ElectronNoise(local * 3.31 + material.yx * 0.8);
         float braid = ElectronNoise(local * 6.35 + wave);
         float warp = (0.059 * (wave - 0.5) + 0.025 * (fine - 0.5) + 0.011 * (braid - 0.5))
-                   * (0.82 + 0.23 * driver + 0.13 * bass);
+                   * (0.76 + 0.27 * driver + 0.20 * bass + 0.17 * attack);
         float span = rho - radius - warp;
         float window = 1.0 - smoothstep(0.082, 0.145, abs(span));
         if (window <= 0.0) continue;
@@ -156,7 +189,7 @@ float4 ElectronField(float2 qScreen, float2 px, float4 drive, float4 tone, float
         float flecks = 0.22 + 1.75 * grain * grain;
         float wisp = (0.083 + 0.83 * pow(clamp(vein, 0.0, 1.0), 5.0)) * ribbon;
         float cloud = ElectronGaussian(span / 0.065) * (0.029 + 0.174 * veil);
-        float gain = (0.56 + 0.72 * front) * (1.0 + 0.18 * driver + 0.22 * mids + 0.12 * beat)
+        float gain = planar * (0.56 + 0.72 * front) * (0.91 + 0.24 * driver + 0.24 * mids + 0.24 * beat)
                    * (1.0 - 0.176 * layer) * window;
         float light = (0.36 + 1.54 * knot) * flecks;
         color += gain * (tint * (cloud + (wisp + 0.30 * fibres) * light)
@@ -165,7 +198,7 @@ float4 ElectronField(float2 qScreen, float2 px, float4 drive, float4 tone, float
         // Invert the angular motion to find the one spark near this pixel
         // instead of projecting all ten for every sample. Particle IDs wrap
         // exactly once around each loop. The short wake follows the same bend.
-        float2 rotor = ElectronRotate(radial, 5.3 * seed - dir *
+        float2 rotor = ElectronRotate(localRay, 5.3 * seed - dir *
             (time * (0.32 + seed * 0.24) + flow * (0.21 + 0.13 * seed2)));
         float cycle = atan2(rotor.y, rotor.x) * 1.59154943 + 5.0;
         float id = floor(cycle);
@@ -183,7 +216,7 @@ float4 ElectronField(float2 qScreen, float2 px, float4 drive, float4 tone, float
         float head = exp(-a * a - d * d);
         float glow = exp((-a * a - d * d) * 0.094);
         float tail = ElectronGaussian(d) * ElectronGaussian(min(a, 0.0) * 0.21 + max(a, 0.0));
-        float energy = (0.58 + 1.10 * power) * (1.0 + 0.54 * treble + 0.42 * beat);
+        float energy = (0.58 + 1.10 * power) * (0.90 + 0.85 * treble + 0.50 * beat + 0.74 * attack);
         color += gain * energy * (1.0 - smoothstep(0.35, 0.50, abs(u)))
                * (hot * (1.43 * head + 0.35 * tail) + tint * 0.19 * glow);
     }
@@ -192,7 +225,7 @@ float4 ElectronField(float2 qScreen, float2 px, float4 drive, float4 tone, float
     // rotation winds the inner strands faster than the surrounding plasma.
     float2 mid = q * (depth / focal);
     float cr = length(mid);
-    float2 core = ElectronRotate(mid, time * 0.18 + flow * 0.169 + roll);
+    float2 core = ElectronRotate(float2(dot(mid, flip), dot(mid, float2(-flip.y, flip.x))), time * 0.18 + flow * 0.169);
     float2 curl = ElectronRotate(core, 0.74 * log(cr + 0.085));
     float n1 = ElectronFbm(curl * 6.7 + float2(time * 0.09, flow * 0.035));
     float n2 = ElectronFbm(curl * 16.3 + n1 * 2.1 + float2(4.5, -time * 0.15));
@@ -214,7 +247,7 @@ float4 ElectronField(float2 qScreen, float2 px, float4 drive, float4 tone, float
            * (1.0 - smoothstep(0.10, 0.399, cr)) * (0.70 + 0.31 * mids);
     float fog = (1.0 - smoothstep(0.06, 0.54, cr)) * (0.21 + 0.43 * n1 * n2 + 0.12 * swell);
     color += cold * fog;
-    float nucleus = 0.039 + 0.008 * swell + 0.009 * beat;
+    float nucleus = 0.036 + 0.014 * swell + 0.012 * beat + 0.011 * attack;
     color += float3(0.40, 0.70, 1.00) * ElectronGaussian(cr / 0.155) * (0.54 + 0.28 * driver);
     color += float3(1.0, 0.99, 0.98) * ElectronGaussian(cr / nucleus) * (5.4 + 0.66 * beat);
 

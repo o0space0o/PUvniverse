@@ -58,8 +58,13 @@ namespace star
         void Measure(const Audio& audio);
         void ResetSpectrum();
 
-        std::array<Audio, 2> tracks_;
-        std::array<std::future<Audio>, 2> loading_;
+        static constexpr size_t trackCount =
+#define PUV_TRACK(resource, title, file) 1 +
+#include "../Shared/Music tracks.inc"
+#undef PUV_TRACK
+            0;
+        std::array<Audio, trackCount> tracks_;
+        std::array<std::future<Audio>, trackCount> loading_;
         Microsoft::WRL::ComPtr<IXAudio2> engine_;
         IXAudio2MasteringVoice* output_ = nullptr;
         IXAudio2SourceVoice* voice_ = nullptr;

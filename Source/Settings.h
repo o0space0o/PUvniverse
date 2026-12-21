@@ -39,8 +39,8 @@ namespace star
 
     inline constexpr float kSpeedMin = 4.0f;
     inline constexpr float kSpeedMax = 160.0f;
-    inline constexpr float kFovMin = 40.0f;
-    inline constexpr float kFovMax = 120.0f;
+    inline constexpr float kFovMin = 80.0f;
+    inline constexpr float kFovMax = 1.5f * kFovMin;
     inline constexpr float kMotionMin = 0.0f;
     inline constexpr float kMotionMax = 2.5f;
     inline constexpr float kOverlayOpacityMin = 0.20f;
@@ -70,7 +70,7 @@ namespace star
         Palette palette = Palette::adaptive;
 
         float flightSpeed = 10.0f;
-        float fieldOfView = 80.0f;
+        float fieldOfView = kFovMin;
         float motionSpeed = 1.0f;
         float overlayOpacity = 0.50f;
         float density = 1.0f;

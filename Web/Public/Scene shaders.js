@@ -30,6 +30,7 @@ float saturate(float value) { return clamp(value, 0.0, 1.0); }
 vec3 saturate(vec3 value) { return clamp(value, 0.0, 1.0); }
 const float kTwoPi = 6.28318530718;
 uniform vec4 cloudCenter, shutterRotation, shutterTravel;
+uniform vec4 binaryCenters[32], binaryKeys[8];
 uniform vec4 starOffset[3], camRight, camUp, camForward, viewport, quality, palette[4], tuning;
 uniform ivec4 counts, counts2;
 uniform vec4 frameRows[21];
@@ -78,11 +79,15 @@ float CoolStarOutburst(uint key, vec3 seed, float time)
         * cooling * (1.0 - smoothstep(24.0, 30.0, age));
 }
 
-vec2 ProjectShutter(vec2 view, float depth, float focalPixels, float pixelScale)
+vec2 ProjectShutter(vec2 view, float depth, float eyeRange, float focalPixels, float pixelScale)
 {
-    // First-order projection of the star's earlier position during exposure.
-    vec3 earlier = cross(shutterRotation.xyz, vec3(view, depth)) + shutterTravel.xyz;
-    vec2 shift = (earlier.xy - (view / depth) * earlier.z) * (focalPixels / depth);
+    // Differentiate the same projection used for the star. Rotation alone
+    // cannot change the range, so only translation contributes to its derivative.
+    vec3 ray = vec3(view, depth);
+    vec3 earlier = cross(shutterRotation.xyz, ray) + shutterTravel.xyz;
+    float divisor = depth + eyeRange;
+    float delta = earlier.z + dot(ray, shutterTravel.xyz) / eyeRange;
+    vec2 shift = (earlier.xy - view * (delta / divisor)) * (focalPixels / divisor);
     float extent = length(shift);
     if (extent <= 0.28 * pixelScale) return vec2(0.0, 0.0);
     return shift * (smoothstep(0.28, 0.65, extent / pixelScale) * min(1.0, 4.5 * pixelScale / extent));
@@ -174,12 +179,12 @@ StarVaryings MeteorVS(uint vertexId, uint slot)
     float width = mix(0.46, 0.30, smoothstep(1200.0, 5600.0, distance)) * pixel;
     float pad = 3.0 * width + 1.5;
     vec2 projection = vec2(camUp.w / camRight.w, camUp.w);
-    float headDepth = dot(head, camForward.xyz);
+    float headDepth = distance + dot(head, camForward.xyz);
     if (headDepth <= camForward.w) return o;
     vec2 headNdc = vec2(dot(head, camRight.xyz), dot(head, camUp.xyz)) * projection / headDepth;
     if (any(greaterThan(abs(headNdc), 1.0 + (maxLength + pad) * viewport.zw * 2.0))) return o;
 
-    float tailDepth = dot(tail, camForward.xyz);
+    float tailDepth = length(tail) + dot(tail, camForward.xyz);
     if (tailDepth <= camForward.w) return o;
     vec2 tailNdc = vec2(dot(tail, camRight.xyz), dot(tail, camUp.xyz)) * projection / tailDepth;
     vec2 delta = (tailNdc - headNdc) * viewport.xy * 0.5;
@@ -229,8 +234,8 @@ vec3 SystemOffset(bool pair, uint member, uint systemKey, float span)
     }
 
     // Both stars use a common plane, phase and Kepler-scaled angular speed.
-    float separation = mix(12.0, 40.0, orbit.z);
-    float phase = kTwoPi * orbit.y + cloudCenter.w * 0.24 * pow(14.0 / separation, 1.5);
+    float separation = mix(44.0, 78.0, orbit.z);
+    float phase = kTwoPi * orbit.y + cloudCenter.w * 0.34 * pow(60.0 / separation, 1.5);
     vec3 a = vec3(cos(angle), sin(angle), 0.0);
     vec3 b = vec3(-a.y * z, a.x * z, radial);
     float arm = mix(0.27, 0.50, orbit.x) - float(member);
@@ -263,52 +268,72 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
     if (layer == 1u && k >= n1) { k -= n1; layer = 2u; }
 
     bool cluster = layer == 0u && (k & 511u) < 64u;
-    bool pair = layer == 2u && (k & 15u) < 2u;
+    // Each surveyed pair uses two existing near-layer slots at every quality level.
+    bool pair = layer == 2u && k < 64u;
     uint member = cluster ? k & 63u : (pair ? k & 1u : 0u);
-    uint systemIndex = ParticleKey(k - member + layer * 0xa24baed5u);
-    float cubeSize = starOffset[layer].w;
-    vec3 anchor = ParticleRandom(systemIndex) - starOffset[layer].xyz / cubeSize;
-    vec3 wrap = floor(anchor + 0.5);
-    anchor -= wrap;
-    vec3 edge = abs(anchor);
-    float fade = 1.0 - smoothstep(0.42, 0.50, max(edge.x, max(edge.y, edge.z)));
-    if (fade <= 0.00001) return o;
+    float cubeSize = pair ? 5200.0 : starOffset[layer].w;
+    vec3 rel;
+    float fade;
+    uint systemKey;
+    if (pair)
+    {
+        uint slot = k >> 1u;
+        vec4 center = binaryCenters[slot];
+        if (center.w == 0.0) return o;
+        systemKey = uint(binaryKeys[slot >> 2u][slot & 3u]);
+        rel = center.xyz;
+        fade = 1.0;
+    }
+    else
+    {
+        uint systemIndex = ParticleKey(k - member + layer * 0xa24baed5u);
+        vec3 anchor = ParticleRandom(systemIndex) - starOffset[layer].xyz / cubeSize;
+        vec3 wrap = floor(anchor + 0.5);
+        anchor -= wrap;
+        vec3 edge = abs(anchor);
+        fade = 1.0 - smoothstep(0.42, 0.50, max(edge.x, max(edge.y, edge.z)));
+        if (fade <= 0.00001) return o;
 
-    // Recover the absolute tile of the anchor. Its offset, luminosity and
-    // colour stay fixed through a camera rebase and change only beyond the fade.
-    uvec3 cells = uvec3(ivec3(wrap));
-    uint delta = cells.x * 73856093u + cells.y * 19349663u + cells.z * 83492791u;
-    uint tile = (uint(palette[layer].w) - delta) & 0x00ffffffu;
-    uint systemKey = systemIndex + tile * 0x27d4eb2du;
+        // Recover the absolute tile of the anchor. Its offset, luminosity and
+        // colour stay fixed through a camera rebase and change only beyond the fade.
+        uvec3 cells = uvec3(ivec3(wrap));
+        uint delta = cells.x * 73856093u + cells.y * 19349663u + cells.z * 83492791u;
+        uint tile = (uint(palette[layer].w) - delta) & 0x00ffffffu;
+        systemKey = systemIndex + tile * 0x27d4eb2du;
+        vec3 jitter = ParticleRandom(systemKey + 0x62a9d9edu) - 0.5;
+        rel = (anchor + jitter * 0.14) * cubeSize;
+    }
     uint key = systemKey + member;
-    vec3 h2 = ParticleRandom((pair ? systemKey : key) + 0xa24baed5u);
-    float gate = saturate(quality.y / max(tuning.w, 0.001)) - h2.x;
+    vec3 h2 = ParticleRandom(key + 0xa24baed5u);
+    float gate = pair ? 1.0 : saturate(quality.y / max(tuning.w, 0.001)) - h2.x;
     if (gate <= 0.0) return o;
     float gateFade = smoothstep(0.0, 0.05, gate);
-    vec3 jitter = ParticleRandom(systemKey + 0x62a9d9edu) - 0.5;
-    vec3 rel = (anchor + jitter * 0.14) * cubeSize;
     if (cluster || pair) rel += SystemOffset(pair, member, systemKey, cubeSize);
+    // Stereographic projection preserves the local shape of a star field
+    // even at the corners. The widest views can cross the forward hemisphere.
     float depth = dot(rel, camForward.xyz);
-    if (depth <= camForward.w) return o;
+    float distanceSq = dot(rel, rel);
+    float eyeRange = sqrt(distanceSq);
+    float divisor = eyeRange + depth;
+    if (eyeRange <= camForward.w || divisor <= 0.00001 * eyeRange) return o;
 
     float aspect = camRight.w;
     float projScaleY = camUp.w;
     float pixel = quality.z;
-    float lensScale = pixel * clamp(projScaleY * 0.6745085, 0.72, 1.35);
+    float lensScale = pixel * clamp(projScaleY * 0.33725425, 0.72, 1.35);
 
     vec2 corner = vec2(((vertexId & 1u) != 0u) ? 1.0 : -1.0, ((vertexId & 2u) != 0u) ? 1.0 : -1.0);
 
     // Include the longest wing (104 x 1.35 x 1.34 pixels) and shutter travel.
     vec2 view = vec2(dot(rel, camRight.xyz), dot(rel, camUp.xyz));
-    vec2 ndcCenter = view * vec2(projScaleY / aspect, projScaleY) / depth;
+    vec2 ndcCenter = view * vec2(projScaleY / aspect, projScaleY) / divisor;
     float limit = layer == 2u ? 193.0 : 20.0;
     if (any(greaterThan(abs(ndcCenter), vec2(1.0 + limit * pixel * viewport.zw * 2.0)))) return o;
 
     // The richness gate depends on the system seed alone. Compensate for
     // cube corners in flux, so a change of viewing direction cannot cull a star.
-    float distanceSq = dot(rel, rel);
-    float inverseDistance = inversesqrt(distanceSq);
-    o.foreground = 1.0 - smoothstep(230.0, 960.0, distanceSq * inverseDistance);
+    float inverseDistance = 1.0 / eyeRange;
+    o.foreground = 1.0 - smoothstep(230.0, 960.0, eyeRange);
     vec3 dir = abs(rel) * inverseDistance;
     float axisMax = max(dir.x, max(dir.y, dir.z));
     float falloff = 0.44 / (0.135 + distanceSq / (cubeSize * cubeSize));
@@ -316,7 +341,8 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
     // Independent stellar properties give even close pairs distinct spectra.
     vec3 h3 = ParticleRandom(key + 0xb7e15163u);
     vec3 source = ParticleRandom(key + 0x5bf03635u);
-    float tail = source.x;
+    // Select ordinary stars below the 0.935 diffraction threshold for both members.
+    float tail = pair ? mix(0.86, 0.932, source.x) : source.x;
     float peak;
     float sigma;
     float haloScale;
@@ -347,7 +373,7 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
         spikeSpread = mix(0.55, 1.50, h3.z);
     }
 
-    peak *= fade * gateFade * axisMax * axisMax * falloff;
+    peak *= fade * gateFade * (pair ? 1.0 : axisMax * axisMax) * falloff;
 
     float halfSize = max(sigma * 4.2, haloScale * 3.6);
     if (spikeStrength > 0.0001) halfSize = max(halfSize, spikeHalf);
@@ -369,7 +395,7 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
     float variance = sigma * sigma + 1.0 / 12.0;
     peak *= (sigma * sigma) / variance;
     sigma = sqrt(variance);
-    vec2 motion = ProjectShutter(view, depth, viewport.y * projScaleY * 0.5, pixel);
+    vec2 motion = ProjectShutter(view, depth, eyeRange, viewport.y * projScaleY * 0.5, pixel);
     vec2 local = corner * halfSize;
     vec2 sensor = local;
     if (spikeStrength > 0.0001)
@@ -378,7 +404,7 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
         sensor = local;
         // A small focus drift changes the core width and the spectral flare together.
         // Sensor position and shutter travel make the response change smoothly in flight.
-        float phase = 6.2831853 * h3.x + dot(view / depth, vec2(9.0, -6.5));
+        float phase = 6.2831853 * h3.x + dot(2.0 * view / divisor, vec2(9.0, -6.5));
         float clock = cloudCenter.w * (1.45 + 0.75 * h3.z);
         float shimmer = 0.67 * sin(clock + phase) + 0.33 * sin(1.71 * clock - phase);
         shimmer *= 0.63 + 0.37 * smoothstep(0.0, 1.5, length(motion) / pixel);
@@ -466,14 +492,10 @@ float VaneBand(vec2 p, float pixelContrast)
 vec3 DeepFieldDiffraction(vec2 p, vec2 incidence, float footprint, float spread)
 {
     float fieldSq = dot(incidence, incidence);
-    float radiusSq = dot(p, p);
-    // A wide, corrected field stretches the image radially. Residual coma
-    // shifts the outer light outward while leaving the centroid fixed.
-    float coma = 2.6 * radiusSq / (280.0 + radiusSq);
-    vec2 pupil = p - incidence * (0.30 * dot(p, incidence) + coma);
+    // The vane axes stay straight across the sensor, including at the edges.
     vec2 axis = vec2(0.9781476, 0.2079117);
     vec2 across = vec2(-axis.y, axis.x);
-    vec2 q = vec2(dot(pupil, axis), dot(pupil, across));
+    vec2 q = vec2(dot(p, axis), dot(p, across));
     if (min(abs(q.x), abs(q.y)) > 6.4) return vec3(0.0, 0.0, 0.0);
 
     // Wavelength dilates the pupil image. Residual lateral color moves it
@@ -553,8 +575,7 @@ vec3 MeteorSample(vec2 local, vec3 color, vec3 shape, vec4 wake, vec2 projection
     float width = shape.y;
     float s = saturate(local.x / shape.z);
     float projectedFraction = s * projection.x;
-    // Invert the pinhole projection to recover when this point of the wake
-    // was emitted. Its brightness and cooling belong to that earlier time.
+    // Interpolate the projection divisor along this short wake for emission time.
     float delay = wake.z * projectedFraction / mix(projection.y, 1.0, projectedFraction);
     float pastEmission = MeteorEnvelope((wake.y - delay) / wake.w);
     float cooling = exp(-delay / 0.042);
@@ -595,6 +616,31 @@ void main() {
     vec3 middle = StarSensorSample(starLocal - 0.5 * starMotion, starColor, starShape, starSpikes, starSize, starIncidence);
     vec3 earlier = StarSensorSample(starLocal - starMotion, starColor, starShape, starSpikes, starSize, starIncidence);
     outputColor = StarLight((current + 4.0 * middle + earlier) / 6.0);
+}
+`;
+
+const cloudTransport = `
+vec3 Turn(CloudFrame frame, vec3 v)
+{
+    return vec3(dot(frame.x.xyz, v), dot(frame.y.xyz, v), dot(frame.z.xyz, v));
+}
+
+uint Stratum(float distance)
+{
+    return min(6u, uint(max(0.0, distance - 200.0) / 140.0));
+}
+
+vec3 Transport(vec3 rest, float distance, CloudFrame frame)
+{
+    // Broad waves carry neighboring wisps together along all three world axes.
+    // Stronger motion in the inner strata gives visible incoming and lateral flow.
+    float t = cloudCenter.w;
+    vec3 p = rest / tuning.z;
+    float inner = 1.0 - smoothstep(410.0, 1060.0, distance);
+    vec3 drift = (24.0 + 56.0 * inner) * sin(3.2 * p.yzx + 2.4 * p.zxy + t * vec3(0.14, -0.12, 0.16));
+    drift += (9.0 + 15.0 * inner) * sin(10.3 * p.zxy - 6.4 * p.yzx + t * vec3(-0.27, 0.32, 0.24) + 1.7);
+    drift += 5.5 * sin(25.6 * p.yzx + 19.5 * p.zxy + t * vec3(0.73, 0.56, -0.68) + 3.1);
+    return Turn(frame, rest + drift) + vec3(frame.x.w, frame.y.w, frame.z.w);
 }
 `;
 
@@ -945,27 +991,7 @@ struct CloudSite
     vec4 weights;   // emission in the four palette colors
     vec4 light;     // white emission, dust optical depth, orientation, mask index + half cold dust
 };
-vec3 Turn(CloudFrame frame, vec3 v)
-{
-    return vec3(dot(frame.x.xyz, v), dot(frame.y.xyz, v), dot(frame.z.xyz, v));
-}
-
-uint Stratum(float distance)
-{
-    return min(6u, uint(max(0.0, distance - 200.0) / 140.0));
-}
-
-vec3 Transport(vec3 rest, CloudFrame frame)
-{
-    // Three transverse waves. Each component depends only on the other two
-    // coordinates, so each wave has zero divergence. Neighbors share currents.
-    float t = cloudCenter.w;
-    vec3 p = rest / tuning.z;
-    vec3 drift = 17.0 * sin(5.7 * p.yzx + 3.3 * p.zxy + t * vec3(0.19, -0.16, 0.14));
-    drift += 8.0 * sin(13.8 * p.zxy - 9.2 * p.yzx + t * vec3(-0.36, 0.42, 0.30) + 1.7);
-    drift += 3.5 * sin(25.6 * p.yzx + 19.5 * p.zxy + t * vec3(0.73, 0.56, -0.68) + 3.1);
-    return Turn(frame, rest + drift) + vec3(frame.x.w, frame.y.w, frame.z.w);
-}
+${cloudTransport}
 ${mergeCurrents}
 layout(location=0) in vec4 previousGeometry;
 layout(location=1) in vec4 previousWeights;
@@ -1009,14 +1035,19 @@ void main()
         return;
     }
 
-    // The entire deformed quad fits inside 0.18 * 1.10 * sqrt(2) < 0.30
-    // times the rest distance. Only replace material fully behind the eye.
+    // Include the maximum merger and nearby wisp scale in the quad's bound.
+    // Only resample material fully behind the observer.
     if (cloudOffset.w == 0.0)
     {
         CloudFrame frame = FrameAt(Stratum(distance));
         MergeFlow merge = MergeCurrents(rest);
-        vec3 rel = Transport(rest, frame) + Turn(frame, merge.displacement);
-        if (dot(rel, camForward.xyz) >= -0.30 * distance) return;
+        vec3 rel = Transport(rest, distance, frame) + Turn(frame, merge.displacement);
+        // Allow for the widest visible corner and a full nearby cloud quad.
+        // Its projected half diagonal is at most sqrt(2) / 2 before scaling.
+        float depth = dot(rel, camForward.xyz);
+        float eyeRange = length(rel);
+        float bound = length(vec2(camRight.w, 1.0)) / camUp.w + 0.71;
+        if (depth >= 0.0 || (eyeRange + depth) * (1.0 + bound * bound) >= 2.0 * eyeRange) return;
     }
 
     Fields f = EvaluateFields(material + cloudOffset.xyz);
@@ -1070,27 +1101,7 @@ struct CloudSite
     vec4 weights;   // emission in the four palette colors
     vec4 light;     // white emission, dust optical depth, orientation, mask index + half cold dust
 };
-vec3 Turn(CloudFrame frame, vec3 v)
-{
-    return vec3(dot(frame.x.xyz, v), dot(frame.y.xyz, v), dot(frame.z.xyz, v));
-}
-
-uint Stratum(float distance)
-{
-    return min(6u, uint(max(0.0, distance - 200.0) / 140.0));
-}
-
-vec3 Transport(vec3 rest, CloudFrame frame)
-{
-    // Three transverse waves. Each component depends only on the other two
-    // coordinates, so each wave has zero divergence. Neighbors share currents.
-    float t = cloudCenter.w;
-    vec3 p = rest / tuning.z;
-    vec3 drift = 17.0 * sin(5.7 * p.yzx + 3.3 * p.zxy + t * vec3(0.19, -0.16, 0.14));
-    drift += 8.0 * sin(13.8 * p.zxy - 9.2 * p.yzx + t * vec3(-0.36, 0.42, 0.30) + 1.7);
-    drift += 3.5 * sin(25.6 * p.yzx + 19.5 * p.zxy + t * vec3(0.73, 0.56, -0.68) + 3.1);
-    return Turn(frame, rest + drift) + vec3(frame.x.w, frame.y.w, frame.z.w);
-}
+${cloudTransport}
 ${particleRandom}
 ${mergeCurrents}
 struct GasVaryings
@@ -1125,13 +1136,25 @@ GasVaryings GasVS(uint vertexId)
     float distance = length(rest);
     CloudFrame frame = FrameAt(Stratum(distance));
     MergeFlow merge = MergeCurrents(rest);
-    vec3 rel = Transport(rest, frame) + Turn(frame, merge.displacement);
+    vec3 rel = Transport(rest, distance, frame) + Turn(frame, merge.displacement);
     vec3 view = ToView(rel);
     vec2 projection = vec2(camUp.w / camRight.w, camUp.w);
     // The two pairs of shears can move a texel by up to sqrt(2) * (0.052 + 0.023).
     // The mask ends at 0.985, so 1.10 includes all moving wisps at the corners.
-    float extent = 1.10 * radius * (1.0 + 0.22 * merge.condense + 0.12 * merge.compress);
-    if (view.z < -extent || any(greaterThan(abs(view.xy) * projection, view.z + extent * sqrt(1.0 + projection * projection)))) return o;
+    float eyeRange = length(rel);
+    float mist = 1.0 - smoothstep(105.0, 330.0, eyeRange);
+    float extent = 1.10 * radius * (1.0 + 0.22 * merge.condense + 0.12 * merge.compress) * (1.0 + 0.22 * mist);
+    // Fade before a passing wisp could grow to cover the lens.
+    float clearance = smoothstep(max(35.0, 2.0 * extent), max(108.0, 3.8 * extent), eyeRange);
+    if (clearance <= 0.0) return o;
+    float divisor = eyeRange + view.z;
+    if (divisor <= 0.00001 * eyeRange) return o;
+    vec2 center = view.xy / divisor;
+    // Bound the apparent size beyond 90 degrees so a patch near the rear
+    // pole cannot wrap back into the image on an ultrawide display.
+    float scale = extent / max(divisor, eyeRange);
+    vec2 limit = 1.0 + 1.415 * scale * projection;
+    if (any(greaterThan(abs(center) * projection, limit))) return o;
 
     // Carry a material tangent with the site. Turning the camera projects the
     // same patch from another angle without rotating the texture on screen.
@@ -1140,12 +1163,15 @@ GasVaryings GasVS(uint vertexId)
     vec3 u = normalize(cross(axis, n));
     float angle = site.light.z;
     vec3 tangent = Turn(frame, u * cos(angle) + cross(n, u) * sin(angle));
-    vec3 dir = normalize(rel);
+    vec3 dir = rel / eyeRange;
     vec3 up = normalize(cross(dir, tangent));
     vec3 right = cross(up, dir);
     vec2 corner = vec2(((vertexId & 1u) != 0u) ? 1.0 : -1.0, ((vertexId & 2u) != 0u) ? 1.0 : -1.0);
-    vec3 vertex = view + ToView(right * corner.x + up * corner.y) * extent;
-    o.position = vec4(vertex.xy * projection, vertex.z * 0.5, vertex.z);
+    // Transport the tangent basis to the sensor. Both axes retain the same
+    // scale and all four corners share one depth, avoiding diagonal seams.
+    vec3 offset = ToView(right * corner.x + up * corner.y);
+    vec2 planeOffset = offset.xy - center * offset.z;
+    o.position = vec4((center + planeOffset * scale) * projection, 0.5, 1.0);
     o.local = corner * 1.10;
     vec3 emission = palette[0].rgb * site.weights.x + palette[1].rgb * site.weights.y
                           + palette[2].rgb * site.weights.z + palette[3].rgb * site.weights.w
@@ -1157,7 +1183,10 @@ GasVaryings GasVS(uint vertexId)
     float glow = seedGlow * (1.0 - 1.88 * fract(site.light.w));
     emission = emission * (1.0 + 1.00 * merge.condense + 0.75 * merge.compress) + glowTint * glow;
     float dustDepth = site.light.y * (1.0 + 2.00 * merge.condense + 1.00 * merge.compress);
-    o.color = vec4(emission, dustDepth) * quality.x;
+    float radiance = dot(emission, vec3(0.2126, 0.7152, 0.0722));
+    vec3 closeEmission = mix(emission, radiance * vec3(0.84, 0.92, 1.0), 0.52 * mist);
+    float closeDust = (dustDepth + 0.20 * mist * radiance) * (1.0 - 0.36 * mist);
+    o.color = vec4(closeEmission * (1.0 - 0.46 * mist), closeDust) * (clearance * quality.x);
     o.spriteChannel = uint(site.light.w);
     float seed = angle / kTwoPi;
     float t = cloudCenter.w * (0.78 + 0.46 * seed);
@@ -1354,7 +1383,7 @@ float saturate(float value) { return clamp(value, 0.0, 1.0); }
 vec3 saturate(vec3 value) { return clamp(value, 0.0, 1.0); }
 in vec2 uv;
 out vec4 outputColor;
-uniform vec4 target, extras, shadows[8], poles[8], axes[8], disks[8];
+uniform vec4 target, extras, shadows[32], poles[32], axes[32], disks[32];
 uniform sampler2D SourceA, SourceB, HoleBlur;
 ${environmentFunctions}
 vec2 ReadBeam(vec2 pos) { return textureLod(HoleBlur, pos, 0.0).rg; }
@@ -1368,7 +1397,7 @@ precision highp float;
 precision highp int;
 in vec2 uv;
 out vec4 outputColor;
-uniform vec4 extras, poles[8], axes[8], disks[8];
+uniform vec4 extras, poles[32], axes[32], disks[32];
 ${blackHoleShader}
 void main() { outputColor = vec4(BlackHoleEmission(uv), 0.0, 1.0); }
 `;
@@ -1390,9 +1419,9 @@ void main()
     {
         float w = exp(-0.5 * float(k * k) / (sigma * sigma));
         vec2 pos = uv * vec2(holeBlur.w, 1.0);
-        float start = floor(pos.x * 8.0) / 8.0;
+        float start = floor(pos.x * 32.0) / 32.0;
         vec2 tap = pos + holeBlur.xy * float(k);
-        tap.x = clamp(tap.x, start + 0.001, start + 0.124);
+        tap.x = clamp(tap.x, start + 0.5 / 2048.0, start + 1.0 / 32.0 - 0.5 / 2048.0);
         sum += textureLod(SourceA, tap, 0.0) * w;
         total += w;
     }

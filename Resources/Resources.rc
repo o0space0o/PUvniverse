@@ -26,5 +26,6 @@ IDR_SHADER_HOLE_BLUR_PS RCDATA "HoleBlurPS.cso"
 IDR_CHILLZONE RCDATA "Shared/Chillzone.js"
 IDR_REALTIME RCDATA "Shared/Realtime.js"
 IDR_PANEL RCDATA "Source/Panel.js"
-IDR_MUSIC_LOST_AND_FOUND RCDATA "Media/Lost and found.mp3"
-IDR_MUSIC_VOID RCDATA "Media/Finding yourself in the void.mp3"
+#define PUV_TRACK(resource, title, file) resource RCDATA file
+#include "../Shared/Music tracks.inc"
+#undef PUV_TRACK

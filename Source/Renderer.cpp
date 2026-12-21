@@ -143,7 +143,7 @@ namespace star
 
         // Near the origin the view translates with the camera. At longer ranges
         // the remaining travel rolls the surrounding strata past the observer.
-        // A bounded translation keeps even the closest wisps clear of the eye.
+        // A bounded translation gives depth while strata drift on different axes.
         constexpr double slopes[][2] = {
             { -0.48, 0.29 }, { 0.51, 0.18 }, { 0.30, -0.42 },
             { -0.27, -0.25 }, { 0.14, 0.32 }, { -0.04, 0.04 }, { 0.02, -0.08 }
@@ -155,10 +155,12 @@ namespace star
             const double limit = 0.26 * radius;
             const double fraction = limit / std::sqrt(distance2 + limit * limit);
             const double roll = 0.70 * (1.0 - fraction) / radius;
-            const double wind = (2.30 - 0.27 * layer) * time / radius;
-            const double pitch = (dy + slopes[layer][1] * dz) * roll - 0.32 * wind;
-            const double yaw = -(dx + slopes[layer][0] * dz) * roll + wind;
-            const double bank = (dx * slopes[layer][1] - dy * slopes[layer][0]) * roll * 0.25;
+            const double wind = (0.50 + 0.045 * layer) * time / std::sqrt(radius);
+            const double phase = layer * 1.73;
+            const double pitch = (dy + slopes[layer][1] * dz) * roll + 0.13 * std::sin(wind + phase);
+            const double yaw = -(dx + slopes[layer][0] * dz) * roll + 0.16 * std::sin(0.91 * wind - phase);
+            const double bank = (dx * slopes[layer][1] - dy * slopes[layer][0]) * roll * 0.25 +
+                0.08 * std::sin(0.68 * wind + 1.7 * phase);
             DirectX::XMFLOAT3X4 frame;
             DirectX::XMStoreFloat3x4(&frame, DirectX::XMMatrixRotationRollPitchYaw(
                 static_cast<float>(std::remainder(pitch, DirectX::XM_2PI)),
@@ -284,7 +286,7 @@ namespace star
             return false;
         }
         constexpr uint32_t holeHeight = 64;
-        constexpr uint32_t holeWidth = kHoleSlots * holeHeight;
+        constexpr uint32_t holeWidth = kSystemSlots * holeHeight;
         if (!CreateTarget(holeWidth, holeHeight, DXGI_FORMAT_R16G16B16A16_FLOAT, true, targets.holeA) ||
             !CreateTarget(holeWidth, holeHeight, DXGI_FORMAT_R16G16B16A16_FLOAT, true, targets.holeB))
         {
@@ -337,7 +339,8 @@ namespace star
         const PaletteSet& palette = universe.ActivePalette();
         const float aspect = static_cast<float>(viewportWidth) / static_cast<float>(std::max(viewportHeight, 1u));
         const float fovRadians = settings.fieldOfView * 0.01745329252f;
-        const float projScaleY = 1.0f / std::tan(fovRadians * 0.5f);
+        // The sensor radius is tan(theta / 2) for a ray theta off axis.
+        const float projScaleY = 1.0f / std::tan(fovRadians * 0.25f);
 
         // Keep the material's rest coordinates independent of the viewpoint.
         constants.cloudCenter[0] = static_cast<float>(kStartPosition.x / kCellSize);
@@ -364,6 +367,18 @@ namespace star
             }
             constants.starOffset[layer][3] = periods[layer];
             constants.palette[layer][3] = static_cast<float>(key & 0x00ffffffu);
+        }
+
+        const auto pairs = universe.Survey(camera.position, universeTime, SystemKind::binaryStar);
+        for (size_t i = 0; i < pairs.size() && i < kSystemSlots; ++i)
+        {
+            const auto& pair = pairs[i];
+            auto& center = constants.binaryCenters[i];
+            center[0] = pair.offset.x;
+            center[1] = pair.offset.y;
+            center[2] = pair.offset.z;
+            center[3] = 1.0f;
+            constants.binaryKeys[i / 4][i % 4] = float(pair.key & 0x00ffffffu);
         }
 
         constants.camRight[0] = camera.right.x;
@@ -535,13 +550,13 @@ namespace star
 
             constexpr float step = 0.36f / 8.0f / 3.0f;
             post.holeBlur[2] = 2.35f;
-            post.holeBlur[3] = float(count) / kHoleSlots;
+            post.holeBlur[3] = float(count) / kSystemSlots;
             context->PSSetShader(graphics.HoleBlurPS(), nullptr, 0);
             for (int blurPass = 0; blurPass < 2; ++blurPass)
             {
                 const Target2D& source = blurPass == 0 ? targets.holeA : targets.holeB;
                 const Target2D& destination = blurPass == 0 ? targets.holeB : targets.holeA;
-                post.holeBlur[0] = blurPass == 0 ? step / kHoleSlots : 0.0f;
+                post.holeBlur[0] = blurPass == 0 ? step / kSystemSlots : 0.0f;
                 post.holeBlur[1] = blurPass == 0 ? 0.0f : step;
                 UpdateConstantBuffer(postBuffer_.Get(), &post, sizeof(post));
                 ID3D11RenderTargetView* rtv = destination.rtv.Get();

@@ -31,6 +31,18 @@ namespace star
         UpdateBasis();
     }
 
+    void Camera::PointAt(Vec3 offset)
+    {
+        // Carry the current flight speed and strafe into the new view.
+        const Vec3 local{ Dot(velocity, right), Dot(velocity, up), Dot(velocity, forward) };
+        previousYaw_ = yaw = std::atan2(offset.x, offset.z);
+        previousPitch_ = pitch = std::atan2(offset.y, std::hypot(offset.x, offset.z));
+        shutterRotation = {};
+        shutterTravel = {};
+        UpdateBasis();
+        velocity = right * local.x + up * local.y + forward * local.z;
+    }
+
     void Camera::Look(float deltaX, float deltaY)
     {
         yaw += deltaX * kLookSensitivity;

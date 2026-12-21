@@ -1,5 +1,6 @@
+import songs from "./Shared/Music%20tracks.js";
+
 const fftSize = 1024;
-const songs = ["Lost and found", "Finding yourself in the void"];
 const modes = ["Off", "One", "All"];
 const cuts = [45, 260, 2400, 12000];
 const tau = Math.PI * 2;
@@ -45,6 +46,7 @@ export class Music {
     this.resetSpectrum();
     this.orbitTime = 0;
     this.orbitFlow = 0;
+    this.orbitTurn = 0;
     this.orbitBeat = 0;
     this.soft = { bass: 0, mids: 0, treble: 0, level: 0, brightness: 0, stereo: 0 };
 
@@ -90,7 +92,7 @@ export class Music {
     }, { passive: false });
   }
 
-  get title() { return songs[this.index]; }
+  get title() { return songs[this.index].title; }
   get duration() { return this.buffers[this.index]?.duration ?? 0; }
   get position() {
     return this.voice ? Math.min(this.duration, this.context.currentTime - this.started) : this.offset;
@@ -105,7 +107,7 @@ export class Music {
     }
     if (this.buffers[index]) return Promise.resolve(this.buffers[index]);
     this.pending[index] ??= (async () => {
-      const url = new URL("./Shared/" + encodeURIComponent(songs[index] + ".mp3"), import.meta.url);
+      const url = new URL("./Shared/" + encodeURIComponent(songs[index].file), import.meta.url);
       const response = await fetch(url);
       if (!response.ok) throw Error("Could not load music");
       const audio = await this.context.decodeAudioData(await response.arrayBuffer());
@@ -401,12 +403,13 @@ export class Music {
     const swell = Math.sqrt(sBass * sLevel);
     if (!reduced) {
       this.orbitTime += dt;
-      this.orbitFlow += dt * (.60 + 2.85 * drive + 1.65 * this.orbitBeat);
+      this.orbitFlow += dt * (.42 + 3.65 * drive + 2.20 * this.orbitBeat);
+      this.orbitTurn += dt * (.075 + .30 * swell + .37 * this.orbitBeat);
     }
     return {
       drive: [this.orbitFlow, this.orbitBeat, drive, swell],
       tone: [sBass, sMids, sTreble, sBright],
-      state: [spread, this.orbitTime, onset, age],
+      state: [spread, this.orbitTime, this.orbitTurn, envelope],
     };
   }
 }

@@ -13,12 +13,13 @@ const chrome = byId("interface");
 const toast = byId("toast");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const openingDuration = 14000;
-const settings = { quality: 1, palette: 3, speed: 10, fov: 80, motion: 1,
+const defaultFov = 80;
+const settings = { quality: 1, palette: 3, speed: 10, fov: defaultFov, motion: 1,
   overlayOpacity: .5, density: 1, stars: 1, exposure: 0, bloom: 0.55, autoFlight: true, paused: motion.matches, hidden: false };
 const sliderGroups = [
   ["flight-sliders", [
     ["speed", "Flight speed", 4, 160, (value) => `${value.toFixed(0)} u/s`],
-    ["fov", "Field of view", 40, 120, (value) => `${value.toFixed(0)}°`],
+    ["fov", "Field of view", defaultFov, 1.5 * defaultFov, (value) => `${Math.round(200 * (value / defaultFov - 1))}%`],
     ["motion", "Motion speed", 0, 2.5, (value) => `${value.toFixed(2)}×`, true],
     ["overlayOpacity", "Overlay opacity", .2, .8, (value) => `${Math.round(value * 100)}%`],
   ]],
@@ -72,13 +73,15 @@ for (const [id, controls] of sliderGroups) {
     const input = document.createElement("input");
     input.id = key;
     input.type = "range";
-    input.max = "1000";
+    const steps = key === "fov" ? 100 : 1000;
+    input.min = "0";
+    input.max = String(steps);
     const initial = key === "speed" ? Math.log(settings[key] / min) / Math.log(max / min) : (settings[key] - min) / (max - min);
     let previous = initial;
-    input.value = String(Math.round(initial * 1000));
+    input.value = String(Math.round(initial * steps));
     input.setAttribute("aria-valuetext", format(settings[key]));
     input.addEventListener("input", () => {
-      const ratio = Number(input.value) / 1000;
+      const ratio = input.valueAsNumber / steps;
       if (!motion.matches && Math.abs(previous - ratio) >= 0.0001) {
         controlOrbits.slider(input, previous, ratio, warm);
       }
@@ -91,7 +94,7 @@ for (const [id, controls] of sliderGroups) {
     input.addEventListener("wheel", (event) => {
       event.preventDefault();
       if (!event.deltaY) return;
-      input.value = String(Number(input.value) - Math.sign(event.deltaY) * 35);
+      input.value = String(input.valueAsNumber - Math.sign(event.deltaY) * Math.round(steps * .035));
       input.dispatchEvent(new Event("input"));
     }, { passive: false });
     slider.append(label, output, input);
@@ -214,6 +217,13 @@ function reset() {
   invalidate();
 }
 
+function pointToSystem(kind) {
+  const offset = universe.findTarget(camera, time, kind);
+  const name = kind === "binaryStar" ? "binary star" : "black hole";
+  camera.pointAt(offset);
+  show(`Pointing at a ${name}`);
+}
+
 function selectMenu(name) {
   controlOrbits.clear();
   if (settings.hidden) setHidden(false);
@@ -228,6 +238,8 @@ const actions = {
   fullscreen, close: () => setClosed(true), resume: () => setClosed(false),
   autoFlight: () => setSwitch("autoFlight", !settings.autoFlight),
   paused: () => setSwitch("paused", !settings.paused), reset,
+  binaryStar: () => pointToSystem("binaryStar"),
+  blackHole: () => pointToSystem("blackHole"),
 };
 for (const button of document.querySelectorAll("[data-action]")) button.addEventListener("click", actions[button.dataset.action]);
 

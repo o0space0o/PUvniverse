@@ -1,6 +1,6 @@
 import * as shader from "./Scene%20shaders.js";
 import { travelVertex, travelFragment } from "./Menu%20travel.js";
-import { initialPosition, profiles, projectHoles, holeSlots } from "./Universe.js";
+import { initialPosition, profiles, projectHoles, systemSlots } from "./Universe.js";
 import expansion from "./Shared/Expansion.js";
 
 const periods = [8200, 4600, 2800];
@@ -8,6 +8,8 @@ const meteorSlots = 48;
 const slopes = [[-0.48, 0.29], [0.51, 0.18], [0.30, -0.42], [-0.27, -0.25], [0.14, 0.32], [-0.04, 0.04], [0.02, -0.08]];
 const zero = new Float32Array(4);
 const holeTile = 64;
+// Stereographic sensor radius is tan(theta / 2) for a ray theta off axis.
+const projectionScale = fov => 1 / Math.tan(fov * Math.PI / 720);
 const remainder = (value, period) => value - period * Math.round(value / period);
 
 function compile(gl, kind, source, name) {
@@ -63,11 +65,12 @@ function cloudFrames(offset, time) {
     const limit = 0.26 * radius;
     const fraction = limit / Math.sqrt(distance + limit * limit);
     const roll = 0.70 * (1 - fraction) / radius;
-    const wind = (2.30 - 0.27 * layer) * time / radius;
+    const wind = (0.50 + 0.045 * layer) * time / Math.sqrt(radius);
+    const phase = layer * 1.73;
     const [sx, sy] = slopes[layer];
-    const pitch = (dy + sy * dz) * roll - 0.32 * wind;
-    const yaw = -(dx + sx * dz) * roll + wind;
-    const bank = (dx * sy - dy * sx) * roll * 0.25;
+    const pitch = (dy + sy * dz) * roll + 0.13 * Math.sin(wind + phase);
+    const yaw = -(dx + sx * dz) * roll + 0.16 * Math.sin(0.91 * wind - phase);
+    const bank = (dx * sy - dy * sx) * roll * 0.25 + 0.08 * Math.sin(0.68 * wind + 1.7 * phase);
     const p = Math.sin(pitch), q = Math.cos(pitch);
     const y = Math.sin(yaw), z = Math.cos(yaw);
     const s = Math.sin(bank), c = Math.cos(bank);
@@ -102,8 +105,10 @@ export class Renderer {
     };
     this.starPalette = new Float32Array(16);
     this.starOffsets = new Float32Array(12);
-    this.holes = { shadows: new Float32Array(holeSlots * 4), poles: new Float32Array(holeSlots * 4),
-      axes: new Float32Array(holeSlots * 4), disks: new Float32Array(holeSlots * 4) };
+    this.binaryCenters = new Float32Array(systemSlots * 4);
+    this.binaryKeys = new Float32Array(systemSlots);
+    this.holes = { shadows: new Float32Array(systemSlots * 4), poles: new Float32Array(systemSlots * 4),
+      axes: new Float32Array(systemSlots * 4), disks: new Float32Array(systemSlots * 4) };
     this.empty = gl.createVertexArray();
     this.atlas = target(gl, 512, 512, false);
     this.interfaceMask = gl.createTexture();
@@ -152,8 +157,8 @@ export class Renderer {
     const stars = target(gl, width, height);
     const gas = target(gl, Math.max(64, Math.round(width * scale)), Math.max(64, Math.round(height * scale)));
     const scene = target(gl, width, height);
-    const holeA = target(gl, holeSlots * holeTile, holeTile);
-    const holeB = target(gl, holeSlots * holeTile, holeTile);
+    const holeA = target(gl, systemSlots * holeTile, holeTile);
+    const holeB = target(gl, systemSlots * holeTile, holeTile);
     const down = [];
     const up = [];
     for (let i = 0; i < 5; i++) {
@@ -206,7 +211,7 @@ export class Renderer {
     const gl = this.gl;
     const u = pass.uniform;
     const scale = 16 / profile.side;
-    const projection = 1 / Math.tan(settings.fov * Math.PI / 360);
+    const projection = projectionScale(settings.fov);
     const send = (name, ...values) => gl.uniform4f(u[name] ?? null, ...values);
     send("cloudCenter", ...initialPosition.map((n) => n / 700), time);
     send("cloudOffset", ...offset, Number(initialize));
@@ -220,6 +225,17 @@ export class Renderer {
     send("tuning", 3.70 * scale * scale, scale, 700, 1.65);
     gl.uniform4iv(u.counts ?? null, [profile.side ** 3, profile.side, 3, universe.particleSeed]);
     gl.uniform4iv(u.counts2 ?? null, [27, ...profile.stars]);
+    if (u.binaryCenters) {
+      this.binaryCenters.fill(0);
+      const pairs = universe.survey(camera.position, time, "binaryStar");
+      for (let i = 0; i < Math.min(pairs.length, systemSlots); ++i) {
+        this.binaryCenters.set(pairs[i].offset, i * 4);
+        this.binaryCenters[i * 4 + 3] = 1;
+        this.binaryKeys[i] = pairs[i].key & 0x00ffffff;
+      }
+      gl.uniform4fv(u.binaryCenters, this.binaryCenters);
+      gl.uniform4fv(u.binaryKeys, this.binaryKeys);
+    }
     if (u.starOffset) {
       // The star pass reads the 24-bit tile keys from the spare palette channels.
       const palette = this.starPalette;
@@ -291,7 +307,7 @@ export class Renderer {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 27 * profile.side ** 3);
     gl.disable(gl.BLEND);
     const { holeA, holeB } = targets;
-    const count = projectHoles(camera, 1 / Math.tan(settings.fov * Math.PI / 360), width / height, time, this.holes, universe.regionSeed);
+    const count = projectHoles(camera, projectionScale(settings.fov), width / height, time, this.holes, universe);
     if (count) {
       // Only occupied tiles are traced and filtered. The beam moves with the
       // source, independently of pixel alignment on the final framebuffer.
@@ -307,7 +323,7 @@ export class Renderer {
       for (let i = 0; i < 2; i++) {
         this.pass(holeBlur, i ? holeA : holeB, [i ? holeB : holeA]);
         gl.viewport(0, 0, count * holeTile, holeTile);
-        gl.uniform4f(holeBlur.uniform.holeBlur, i ? 0 : step / holeSlots, i ? step : 0, 2.35, count / holeSlots);
+        gl.uniform4f(holeBlur.uniform.holeBlur, i ? 0 : step / systemSlots, i ? step : 0, 2.35, count / systemSlots);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
     }
