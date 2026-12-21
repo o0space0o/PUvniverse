@@ -1,20 +1,28 @@
 # PUvniverse
 
-![PUvniverse flight controls, colorful star field and music visualizer on Windows](Media/PUvniverse%20Windows.png)
+**[Download the flight recording](Media/PUvniverse%20recording.mp4?raw=true)** (MP4 · 1:11 · 54.6 MiB) · [Fly in your browser](https://o0space0o.app/) · [Windows downloads](#windows)
+
+![PUvniverse flight controls, star field and music visualizer on Windows](Media/PUvniverse%20Windows.png)
+
+<a href="Media/PUvniverse%20Chillzone.png"><img src="Media/PUvniverse%20Chillzone.png" alt="PUvniverse with the Chillzone panel open" width="49%"></a>
+<a href="Media/PUvniverse%204K%20scene.png"><img src="Media/PUvniverse%204K%20scene.png" alt="PUvniverse scene exported at 3840 × 2160" width="49%"></a>
+
+The screenshots and recording may differ from the latest build.
+
+## Windows
 
 Choose the build for your Windows 11 PC. Both executables contain the shaders, icon and manifest. The universe runs offline with Direct3D 11 and the Windows imaging and text libraries. The default profile is Ultra. Optional Chillzone sessions use an internet connection and the Windows WebView2 Runtime.
 
 - [Download the Windows x64 build](https://github.com/o0space0o/PUvniverse/releases/latest/download/PUvniverse-x64.exe) for Intel and AMD PCs.
 - [Download the Windows ARM64 build](https://github.com/o0space0o/PUvniverse/releases/latest/download/PUvniverse-arm64.exe) for Arm PCs.
 
-The Windows builds on GitHub and the browser edition are free. The optional Microsoft Store purchase is a way to support the project and is pending.
+The Windows builds on GitHub and the browser edition are free for personal, noncommercial use. The optional Microsoft Store purchase is a way to support the project and is pending.
 
 To render on the CPU, add `--cpu` when launching either executable from PowerShell. This selects Microsoft’s WARP software rasterizer and starts in High. The same shader pipeline runs on the CPU, so rendering is slower. Neither mode requires an NPU or Python.
 
-## Screenshots
+## License
 
-<a href="Media/PUvniverse%20Chillzone.png"><img src="Media/PUvniverse%20Chillzone.png" alt="PUvniverse with the Chillzone panel open" width="49%"></a>
-<a href="Media/PUvniverse%204K%20scene.png"><img src="Media/PUvniverse%204K%20scene.png" alt="PUvniverse scene exported at 3840 × 2160" width="49%"></a>
+© 2026 o0space0o. The [personal use license](License.txt) covers the app, code, music, images and video. [Request written permission](mailto:o0webspace0o@gmail.com) before reusing, modifying, selling or redistributing them. [Third-party notices](Shared/Third-party%20notices.txt)
 
 ## Browser observatory
 

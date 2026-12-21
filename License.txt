@@ -1,0 +1,27 @@
+PUvniverse personal use license
+
+Copyright © 2026 o0space0o. All rights reserved except as stated below.
+
+Personal use
+
+You may download, install and run the unmodified PUvniverse app free of
+charge for personal, noncommercial use. This includes using the browser
+edition, building the unmodified app for yourself and making the copies
+needed for those uses. You may view the images, watch the recording and
+listen to the music for personal, noncommercial enjoyment.
+
+Other uses
+
+You need prior written permission from o0space0o to reuse, modify, sell,
+redistribute or commercially exploit the app, its source code, music,
+images or video, in whole or in part, beyond the uses allowed above.
+This includes bundling the work in another product or hosting a copy
+of the web app. You may share links to the official project and website.
+
+These terms cover only material for which o0space0o controls the rights.
+They do not limit rights you have under applicable law or platform terms,
+including GitHub's terms for viewing and forking a public repository.
+Third-party components retain their own licenses. See the accompanying
+Shared/Third-party notices.txt for details.
+
+For permission, contact o0webspace0o@gmail.com.
