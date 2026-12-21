@@ -80,31 +80,63 @@ namespace star
         return hash % 3;
     }
 
+    // Each 4,096-unit sector has its own colour signature. Adaptive sectors mix
+    // the biome palette with a hashed partner palette and weight the four
+    // channel families unevenly, so crossing a sector boundary reveals a
+    // distinct mood. Fixed palettes keep their theme with gentler variation.
+    PaletteSet Universe::SectorPalette(int biome, bool adaptive, int sx, int sy, int sz) const
+    {
+        const uint32_t sector = SectorKey(sx, sy, sz) ^ regionSeed_;
+        const PaletteSet& base = kPalettes[biome];
+        PaletteSet result = base;
+        float range = 0.14f;
+        if (adaptive)
+        {
+            const int partner = (biome + 1 + (RandomInt(sector, 59) & 1)) % 3;
+            const float mix = 0.12f + 0.30f * Pick(sector, 60);
+            const PaletteSet& other = kPalettes[partner];
+            result.cool = base.cool + (other.cool - base.cool) * mix;
+            result.pale = base.pale + (other.pale - base.pale) * mix;
+            result.warm = base.warm + (other.warm - base.warm) * mix;
+            result.accent = base.accent + (other.accent - base.accent) * mix;
+            range = 0.30f;
+        }
+        float bias[4];
+        float total = 0.0f;
+        for (int k = 0; k < 4; ++k)
+        {
+            bias[k] = 1.0f - range + 2.0f * range * Pick(sector, 61 + k);
+            total += bias[k];
+        }
+        const float normalize = 4.0f / total;
+        const float energy = adaptive ? (0.92f + 0.16f * Pick(sector, 65)) : (0.95f + 0.10f * Pick(sector, 65));
+        result.cool = result.cool * (bias[0] * normalize * energy);
+        result.pale = result.pale * (bias[1] * normalize * energy);
+        result.warm = result.warm * (bias[2] * normalize * energy);
+        result.accent = result.accent * (bias[3] * normalize * energy);
+        return result;
+    }
+
     void Universe::Reset(Palette palette, WorldPosition position)
     {
-        int biome = static_cast<int>(palette);
-        if (palette == Palette::adaptive)
-        {
-            biome = BiomeForSector(FloorDiv(position.x, kSectorSize), FloorDiv(position.y, kSectorSize), FloorDiv(position.z, kSectorSize));
-        }
-        for (int i = 0; i < 3; ++i) weights_[i] = (i == biome) ? 1.0f : 0.0f;
-        UpdateActive();
+        const int sx = FloorDiv(position.x, kSectorSize), sy = FloorDiv(position.y, kSectorSize), sz = FloorDiv(position.z, kSectorSize);
+        const bool adaptive = palette == Palette::adaptive;
+        const int biome = adaptive ? BiomeForSector(sx, sy, sz) : static_cast<int>(palette);
+        target_ = SectorPalette(biome, adaptive, sx, sy, sz);
+        active_ = target_;
     }
 
     void Universe::Update(float deltaTime, Palette palette, WorldPosition position)
     {
-        int biome = static_cast<int>(palette);
-        if (palette == Palette::adaptive)
-        {
-            biome = BiomeForSector(FloorDiv(position.x, kSectorSize), FloorDiv(position.y, kSectorSize), FloorDiv(position.z, kSectorSize));
-        }
+        const int sx = FloorDiv(position.x, kSectorSize), sy = FloorDiv(position.y, kSectorSize), sz = FloorDiv(position.z, kSectorSize);
+        const bool adaptive = palette == Palette::adaptive;
+        const int biome = adaptive ? BiomeForSector(sx, sy, sz) : static_cast<int>(palette);
+        target_ = SectorPalette(biome, adaptive, sx, sy, sz);
         const float blend = 1.0f - std::exp(-deltaTime * 1.6f);
-        for (int i = 0; i < 3; ++i)
-        {
-            const float target = (i == biome) ? 1.0f : 0.0f;
-            weights_[i] += (target - weights_[i]) * blend;
-        }
-        UpdateActive();
+        active_.cool = active_.cool + (target_.cool - active_.cool) * blend;
+        active_.pale = active_.pale + (target_.pale - active_.pale) * blend;
+        active_.warm = active_.warm + (target_.warm - active_.warm) * blend;
+        active_.accent = active_.accent + (target_.accent - active_.accent) * blend;
     }
 
     // Each site moves at most .18 cell per axis from its corner. A .77-cell
@@ -229,20 +261,5 @@ namespace star
             ++count;
         }
         return count;
-    }
-
-    void Universe::UpdateActive()
-    {
-        active_ = {};
-        for (int palette = 0; palette < 3; ++palette)
-        {
-            const float weight = weights_[palette];
-            if (weight <= 0.0f) continue;
-            const PaletteSet& source = kPalettes[palette];
-            active_.cool = active_.cool + source.cool * weight;
-            active_.pale = active_.pale + source.pale * weight;
-            active_.warm = active_.warm + source.warm * weight;
-            active_.accent = active_.accent + source.accent * weight;
-        }
     }
 }

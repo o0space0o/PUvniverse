@@ -49,8 +49,8 @@ namespace star
         Vec3 CloudOrigin() const { return cloudOrigin_; }
 
     private:
-        void UpdateActive();
         int BiomeForSector(int sx, int sy, int sz) const;
+        PaletteSet SectorPalette(int biome, bool adaptive, int sx, int sy, int sz) const;
         struct Discovery
         {
             WorldPosition center;
@@ -62,6 +62,6 @@ namespace star
         uint32_t regionSeed_;
         Vec3 cloudOrigin_;
         PaletteSet active_{};
-        float weights_[3]{ 1.0f, 0.0f, 0.0f };
+        PaletteSet target_{};
     };
 }

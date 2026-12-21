@@ -105,6 +105,7 @@ struct StarVaryings
     vec2 motion;
     float kind;
     float foreground;
+    vec4 optics; // x = vane sway, y = fringe slide, z = ghost breathing, w = reserve
 };
 out vec2 starLocal;
 flat out vec3 starColor;
@@ -114,6 +115,7 @@ flat out vec2 starIncidence, starMotion;
 flat out float starSize;
 flat out float starKind;
 flat out float starForeground;
+flat out vec4 starOptics;
 
 // Visible meteoritic emission families. Mix them in linear light.
 vec3 MeteorMaterial(float u)
@@ -138,6 +140,7 @@ StarVaryings MeteorVS(uint vertexId, uint slot)
     o.motion = vec2(0.0, 0.0);
     o.kind = 1.0;
     o.foreground = 0.0;
+    o.optics = vec4(0.0, 0.0, 0.0, 0.0);
 
     // Stagger the slots across the sky and hash a new trajectory every cycle.
     uint slotKey = ParticleKey(slot + 0x632be5abu);
@@ -255,6 +258,7 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
     o.motion = vec2(0.0);
     o.kind = 0.0;
     o.foreground = 0.0;
+    o.optics = vec4(0.0, 0.0, 0.0, 0.0);
 
     uint n0 = uint(counts2.y);
     uint n1 = uint(counts2.z);
@@ -382,6 +386,23 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
     // Temperature from a blackbody approximation biased toward warm giants.
     float temp = 2650.0 + 15500.0 * pow(source.z, 1.80);
     vec3 tint = SrgbToLinear(BlackbodySrgb(temp));
+    // Photographic chroma: boost the blackbody saturation slightly, then let a
+    // minority of stars fall into lavender-violet, rose-pink and deep green
+    // spectral families. Violet needs a hot continuum, rose sits on the cooler
+    // half of the sequence, and the green family is dimmed toward a dark forest
+    // hue between the cool and intermediate temperatures.
+    float tintLuma = dot(tint, vec3(0.2126, 0.7152, 0.0722));
+    tint = max(mix(vec3(tintLuma), tint, 1.34), vec3(0.0));
+    float violetAmount = smoothstep(0.80, 0.94, source.y) * smoothstep(4200.0, 8200.0, temp);
+    float roseAmount = smoothstep(0.14, 0.05, source.y) * smoothstep(12500.0, 4800.0, temp);
+    float greenAmount = smoothstep(0.20, 0.26, source.y) * (1.0 - smoothstep(0.31, 0.37, source.y))
+        * smoothstep(3000.0, 4000.0, temp) * (1.0 - smoothstep(9500.0, 12000.0, temp));
+    vec3 greenTint = SrgbToLinear(vec3(0.13, 0.55, 0.23));
+    tint = mix(tint, SrgbToLinear(vec3(0.60, 0.44, 1.00)), 0.80 * violetAmount);
+    tint = mix(tint, SrgbToLinear(vec3(1.00, 0.40, 0.72)), 0.62 * roseAmount);
+    tint = mix(tint, greenTint / max(dot(greenTint, vec3(0.2126, 0.7152, 0.0722)), 0.02), 0.88 * greenAmount);
+    peak *= 1.0 + 0.22 * violetAmount + 0.10 * roseAmount - 0.58 * greenAmount;
+    spikeStrength *= 1.0 - 0.45 * greenAmount;
     if (spikeStrength > 0.0001 && temp < 4400.0 && h2.y < 0.65)
     {
         float outburst = CoolStarOutburst(key, h2, cloudCenter.w);
@@ -402,17 +423,28 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
     {
         local += 0.5 * (corner * abs(motion) + motion);
         sensor = local;
-        // A small focus drift changes the core width and the spectral flare together.
-        // Sensor position and shutter travel make the response change smoothly in flight.
+        // A live optical assembly never sits perfectly still: focus breathing
+        // changes the core width, the secondary-support diffraction pattern
+        // sways and its fringes slide, and the guiding point wanders by a
+        // fraction of a pixel. All phases follow the simulation clock, so a
+        // paused universe stays frozen while live video keeps moving.
         float phase = 6.2831853 * h3.x + dot(2.0 * view / divisor, vec2(9.0, -6.5));
-        float clock = cloudCenter.w * (1.45 + 0.75 * h3.z);
-        float shimmer = 0.67 * sin(clock + phase) + 0.33 * sin(1.71 * clock - phase);
-        shimmer *= 0.63 + 0.37 * smoothstep(0.0, 1.5, length(motion) / pixel);
-        float focus = 1.0 + 0.085 * shimmer;
+        float period = 2.45 + 1.05 * h3.z;
+        float clock = cloudCenter.w * (6.2831853 / period) + 6.2831853 * h3.x;
+        float drift = 0.63 + 0.37 * smoothstep(0.0, 1.5, length(motion) / pixel);
+        float shimmer = 0.56 * sin(clock) + 0.27 * sin(1.71 * clock + 1.13 * phase) + 0.17 * sin(2.63 * clock - 0.71 * phase + 2.1);
+        float focus = 1.0 + 0.115 * shimmer * drift;
         sigma *= focus;
         peak /= focus * focus;
-        spikeStrength *= 1.0 + 0.32 * shimmer;
-        spikeSpread *= 1.0 + 0.22 * shimmer;
+        spikeStrength *= 1.0 + 0.34 * shimmer * drift;
+        float spreadDrift = 0.66 * sin(0.83 * clock - phase) + 0.34 * sin(1.39 * clock + 1.9 * phase);
+        spikeSpread *= 1.0 + 0.32 * spreadDrift * drift;
+        vec2 wander = vec2(sin(0.83 * clock + 1.9 * phase), sin(1.07 * clock - 1.3 * phase + 2.0)) * (0.34 * pixel * drift);
+        sensor += wander;
+        float sway = 0.055 * (0.62 * sin(0.77 * clock + phase) + 0.38 * sin(1.29 * clock - 1.7 * phase + 1.0)) * drift;
+        float slide = 0.62 * (0.60 * sin(0.93 * clock + 0.6 * phase) + 0.40 * sin(1.57 * clock - phase + 0.5)) * drift;
+        float ghostBreath = 0.5 + 0.5 * sin(0.57 * clock + 2.0 * phase + 6.2831853 * h3.y);
+        o.optics = vec4(sway, slide, ghostBreath, 0.0);
     }
     else
     {
@@ -446,6 +478,7 @@ void main() {
     starMotion = star.motion;
     starKind = star.kind;
     starForeground = star.foreground;
+    starOptics = star.optics;
 }
 `;
 
@@ -463,21 +496,23 @@ flat in vec2 starIncidence, starMotion;
 flat in float starSize;
 flat in float starKind;
 flat in float starForeground;
+flat in vec4 starOptics;
 vec2 PupilSinc(vec2 x)
 {
     vec2 a = max(abs(x), 0.0001);
     return sin(a) / a;
 }
 
-float VaneBand(vec2 p, float pixelContrast)
+float VaneBand(vec2 p, float pixelContrast, float slide)
 {
     // Each opposing vane pair spans radii 0.21 to 1.0 in the annular pupil.
     // Its Fourier amplitude is sinc along and across the vane, with a cosine
     // for the separation between the two segments. Work in intensity at the sensor.
-    vec2 along = p * 0.0638; // 2.2 radians/reference pixel, vane width = 0.029 diameters
+    // A wavefront tilt shifts the fringe terms without moving the pupil envelope.
+    vec2 along = p * 0.0638 + vec2(slide, -0.83 * slide); // 2.2 radians/reference pixel, vane width = 0.029 diameters
     vec2 across = p.yx;
     vec2 slit = PupilSinc(0.869 * across);
-    vec2 phase = 2.662 * across;
+    vec2 phase = 2.662 * across + vec2(slide * 1.35, -slide * 1.05);
     vec2 coherence = 0.5 + 0.5 * pixelContrast * cos(phase) * PupilSinc(0.20 * phase);
 
     // Integrate the cosine numerator of sinc squared over a 40% wavenumber
@@ -489,32 +524,37 @@ float VaneBand(vec2 p, float pixelContrast)
     return dot(slit * slit * coherence * envelope, cutoff);
 }
 
-vec3 DeepFieldDiffraction(vec2 p, vec2 incidence, float footprint, float spread)
+vec3 DeepFieldDiffraction(vec2 p, vec2 incidence, float footprint, float spread, float sway, float slide)
 {
     float fieldSq = dot(incidence, incidence);
-    // The vane axes stay straight across the sensor, including at the edges.
-    vec2 axis = vec2(0.9781476, 0.2079117);
+    // The vane axes stay straight on the sensor, with a slow optical sway
+    // that rotates the whole striped pattern around the star.
+    vec2 baseAxis = vec2(0.9781476, 0.2079117);
+    float cs = cos(sway);
+    float sn = sin(sway);
+    vec2 axis = vec2(baseAxis.x * cs - baseAxis.y * sn, baseAxis.x * sn + baseAxis.y * cs);
     vec2 across = vec2(-axis.y, axis.x);
     vec2 q = vec2(dot(p, axis), dot(p, across));
     if (min(abs(q.x), abs(q.y)) > 6.4) return vec3(0.0, 0.0, 0.0);
 
     // Wavelength dilates the pupil image. Residual lateral color moves it
-    // radially by a fraction of a pixel, with zero displacement on axis.
-    vec2 lateral = (2.3 * spread) * fieldSq * vec2(dot(incidence, axis), dot(incidence, across));
+    // radially by a fraction of a pixel, with zero displacement on axis, so
+    // off-axis beacons show separated spectral fringes along each vane.
+    vec2 lateral = (2.9 * spread) * fieldSq * vec2(dot(incidence, axis), dot(incidence, across));
     float sensorPhase = 1.331 * footprint;
-    vec3 wavelengths = vec3(1.0 + 0.15 * spread, 1.0, 1.0 - 0.14 * spread);
+    vec3 wavelengths = vec3(1.0 + 0.17 * spread, 1.0, 1.0 - 0.16 * spread);
     vec3 pixelPhase = min(sensorPhase / wavelengths, vec3(3.14159265));
     // The detector's charge spread damps the narrow interference fringes.
     vec3 diffusion = 1.331 / wavelengths;
     vec3 contrast = sin(pixelPhase) / pixelPhase * exp(-0.5 * diffusion * diffusion);
-    float green = VaneBand(q, contrast.g);
-    float red = VaneBand((q - 0.15 * lateral) / wavelengths.r, contrast.r);
-    float blue = VaneBand((q + 0.14 * lateral) / wavelengths.b, contrast.b);
-    vec3 band = mix(vec3(green, green, green), vec3(red, green, blue), saturate(0.32 + 0.20 * spread));
+    float green = VaneBand(q, contrast.g, slide);
+    float red = VaneBand((q - 0.18 * lateral) / wavelengths.r, contrast.r, slide);
+    float blue = VaneBand((q + 0.17 * lateral) / wavelengths.b, contrast.b, slide);
+    vec3 band = mix(vec3(green, green, green), vec3(red, green, blue), saturate(0.38 + 0.22 * spread));
     return band * (1.0 - 0.52 * fieldSq);
 }
 
-vec3 StarSensorSample(vec2 p, vec3 color, vec3 shape, vec4 spikes, float halfSizeValue, vec2 incidence)
+vec3 StarSensorSample(vec2 p, vec3 color, vec3 shape, vec4 spikes, float halfSizeValue, vec2 incidence, vec4 optics)
 {
     float halfSize = max(halfSizeValue, 0.001);
     vec2 norm = p / halfSize;
@@ -543,7 +583,7 @@ vec3 StarSensorSample(vec2 p, vec3 color, vec3 shape, vec4 spikes, float halfSiz
     {
         float flareWindow = 1.0 - smoothstep(0.56 * spikes.x, spikes.x, r);
         vec2 offset = p / spikes.z;
-        vec3 flare = DeepFieldDiffraction(offset, incidence, 1.0 / spikes.z, spikes.w);
+        vec3 flare = DeepFieldDiffraction(offset, incidence, 1.0 / spikes.z, spikes.w, optics.x, optics.y);
         // Push the wing tint past the star's core color; the blackbody base
         // keeps cool stars amber and hot stars blue-white while the spread
         // controls how strongly the bands separate along each vane.
@@ -552,15 +592,16 @@ vec3 StarSensorSample(vec2 p, vec3 color, vec3 shape, vec4 spikes, float halfSiz
         c += wingTint * (peak * spikes.y * 0.105 * flareWindow * flareWindow) * flare;
 
         // A soft internal reflection sits on the optical-axis side of the star.
-        // The channel offsets follow the incident ray and converge at field center.
-        vec2 separation = incidence * min(0.45 * spikes.x / spikes.z, 27.0);
+        // The channel offsets follow the incident ray and converge at field center,
+        // and the reflection breathes as the lens assembly settles.
+        vec2 separation = incidence * min(0.45 * spikes.x / spikes.z, 27.0) * (1.0 + 0.18 * (optics.z - 0.5));
         vec2 ghost = offset + separation * (0.86 + 0.14 * spikes.w);
         vec2 fringe = separation * (0.074 * spikes.w);
         vec2 red = ghost - fringe;
         vec2 blue = ghost + fringe;
-        float width = 1.4 + 0.14 * length(separation);
+        float width = 1.4 + 0.14 * length(separation) + 0.35 * optics.z;
         vec3 reflection = exp(vec3(dot(red, red), dot(ghost, ghost), dot(blue, blue)) * (-0.5 / (width * width)));
-        c += color * reflection * (peak * spikes.y * flareWindow * 0.040 * dot(incidence, incidence));
+        c += color * reflection * (peak * spikes.y * flareWindow * (0.040 + 0.010 * optics.z) * dot(incidence, incidence));
     }
 
     return max(c, 0.0);
@@ -607,14 +648,14 @@ void main() {
         outputColor = vec4(MeteorSample(starLocal, starColor, starShape, starSpikes, starIncidence), 0.0);
         return;
     }
-    vec3 current = StarSensorSample(starLocal, starColor, starShape, starSpikes, starSize, starIncidence);
+    vec3 current = StarSensorSample(starLocal, starColor, starShape, starSpikes, starSize, starIncidence, starOptics);
     if (dot(starMotion, starMotion) <= 0.0001) {
         outputColor = StarLight(current);
         return;
     }
     // Simpson integration across the open shutter preserves total light.
-    vec3 middle = StarSensorSample(starLocal - 0.5 * starMotion, starColor, starShape, starSpikes, starSize, starIncidence);
-    vec3 earlier = StarSensorSample(starLocal - starMotion, starColor, starShape, starSpikes, starSize, starIncidence);
+    vec3 middle = StarSensorSample(starLocal - 0.5 * starMotion, starColor, starShape, starSpikes, starSize, starIncidence, starOptics);
+    vec3 earlier = StarSensorSample(starLocal - starMotion, starColor, starShape, starSpikes, starSize, starIncidence, starOptics);
     outputColor = StarLight((current + 4.0 * middle + earlier) / 6.0);
 }
 `;
@@ -817,10 +858,13 @@ MergeFlow MergeCurrents(vec3 rest)
 }
 `;
 
+const cloudLighting = "const vec3 kCloudKeyLight = vec3(0.36284, 0.58457, -0.72568);";
+
 export const seedVertex = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
+${cloudLighting}
 float saturate(float value) { return clamp(value, 0.0, 1.0); }
 vec3 saturate(vec3 value) { return clamp(value, 0.0, 1.0); }
 uniform vec4 cloudCenter, cloudOffset;
@@ -983,7 +1027,11 @@ vec4 PaletteWeights(Fields f)
     float filament = saturate(1.12 * f.filament + 0.34 * f.rim);
     weights = mix(weights, vec4(0, 0, 1, 0), filament * 0.92);
     float tips = saturate(f.filament * smoothstep(0.60, 0.92, f.detail) * 0.62 + f.rim * 0.22);
-    return mix(weights, vec4(0, 1, 0, 0), tips);
+    weights = mix(weights, vec4(0, 1, 0, 0), tips);
+    // A soft winner-take-most mix keeps each feature close to one palette
+    // family, so complementary palette colours do not grey out where they meet.
+    weights = weights * weights * weights;
+    return weights / max(dot(weights, vec4(1.0)), 0.0001);
 }
 struct CloudSite
 {
@@ -1050,7 +1098,8 @@ void main()
         if (depth >= 0.0 || (eyeRange + depth) * (1.0 + bound * bound) >= 2.0 * eyeRange) return;
     }
 
-    Fields f = EvaluateFields(material + cloudOffset.xyz);
+    vec3 field = material + cloudOffset.xyz;
+    Fields f = EvaluateFields(field);
     float radius = mix(20.0, 56.0, pow(max(rnd.y, 0.0), 2.1)) * tuning.y;
     radius *= 1.0 + 0.85 * saturate((rnd.z - 0.925) / 0.075);
     radius = min(radius * (0.82 + 0.36 * f.cloud), 0.18 * distance);
@@ -1062,13 +1111,23 @@ void main()
         return;
     }
 
+    // Directional starlight baked in material space: the face toward the key
+    // light passes more gas than the shadowed side, so each clump reads as a
+    // lit volume while it drifts with the currents.
+    vec3 lightStep = kCloudKeyLight * 0.34;
+    Fields toward = EvaluateFields(field + lightStep);
+    Fields away = EvaluateFields(field - lightStep);
+    float facing = saturate(0.5 + 1.60 * (away.density - toward.density));
+    float selfShadow = exp(-1.15 * (toward.density + 0.50 * toward.filament));
+    float illumination = 0.12 + (0.62 + 0.80 * facing) * selfShadow;
+
     vec3 grain = ParticleRandom(id + 0x243f6a89u);
     float threshold = grain.x;
     float dust = smoothstep(threshold - 0.16, threshold + 0.16, f.dustFraction);
     float opacity = (0.075 + 0.44 * f.dust + 0.060 * f.filament) * (0.75 + 0.55 * jitter.z);
-    float emission = 0.045 + 0.090 * f.density + 0.380 * f.rim + 0.160 * f.filament + 0.040 * f.cavity;
+    float emission = 0.030 + 0.078 * f.density + 0.520 * f.rim + 0.270 * f.filament + 0.060 * f.cavity;
     float coldCore = smoothstep(0.12, 0.72, f.coldDust);
-    float radiance = emission * (1.0 - dust) * (1.0 - 0.94 * coldCore) * weight * (0.86 + 0.28 * grain.y);
+    float radiance = emission * (1.0 - dust) * (1.0 - 0.94 * coldCore) * weight * (0.86 + 0.28 * grain.y) * illumination;
     float heat = saturate(f.rim * 0.62 + f.filament * 0.62 + f.cavity * 0.32);
     result.geometry = vec4(rest, radius);
     result.weights = PaletteWeights(f) * radiance;
@@ -1083,6 +1142,7 @@ export const gasVertex = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
+${cloudLighting}
 float saturate(float value) { return clamp(value, 0.0, 1.0); }
 vec3 saturate(vec3 value) { return clamp(value, 0.0, 1.0); }
 uniform vec4 cloudCenter, cloudOffset;
@@ -1111,9 +1171,11 @@ struct GasVaryings
     vec4 color;
     uint spriteChannel;
     vec4 currents;
+    vec4 core;  // rgb = primary core emission, a = core blend strength
+    vec4 core2; // rgb = secondary core emission, a = marbling phase
 };
 out vec2 gasLocal;
-flat out vec4 gasColor, gasCurrents;
+flat out vec4 gasColor, gasCurrents, gasCore, gasCore2;
 flat out uint gasChannel;
 
 layout(location=0) in vec4 geometry;
@@ -1126,7 +1188,7 @@ vec3 ToView(vec3 v)
 
 GasVaryings GasVS(uint vertexId)
 {
-    GasVaryings o = GasVaryings(vec4(0), vec2(0), vec4(0), 0u, vec4(0));
+    GasVaryings o = GasVaryings(vec4(0), vec2(0), vec4(0), 0u, vec4(0), vec4(0), vec4(0));
     o.position = vec4(2.0, 2.0, 0.5, 1.0);
     CloudSite site = CloudSite(geometry, weights, light);
     float radius = site.geometry.w;
@@ -1181,12 +1243,48 @@ GasVaryings GasVS(uint vertexId)
                   + palette[2].rgb * 0.19 + palette[3].rgb * 0.09;
     float seedGlow = 0.050 * (merge.condense + 0.8 * merge.compress) * tuning.x * (32.0 / radius);
     float glow = seedGlow * (1.0 - 1.88 * fract(site.light.w));
-    emission = emission * (1.0 + 1.00 * merge.condense + 0.75 * merge.compress) + glowTint * glow;
+    vec3 mergedEmission = emission * (1.0 + 1.00 * merge.condense + 0.75 * merge.compress) + glowTint * glow;
+    // Single scattering with a Henyey-Greenstein phase: looking toward the
+    // key light brightens the wisps on their lit faces and adds a soft
+    // forward-scattered halo, the visual cue of a volume rather than a decal.
+    const float anisotropy = 0.62;
+    float cosLight = dot(dir, kCloudKeyLight);
+    float phaseDenominator = max(1.0 + anisotropy * anisotropy - 2.0 * anisotropy * cosLight, 0.05);
+    float phase = (1.0 - anisotropy * anisotropy) / (phaseDenominator * sqrt(phaseDenominator));
+    float phasePeak = (1.0 + anisotropy) / ((1.0 - anisotropy) * (1.0 - anisotropy));
+    // Compress the forward lobe into a bounded photographic response: about
+    // 0.86 away from the light up to 1.52 toward it, plus a soft halo.
+    float forward = pow(saturate(phase / phasePeak), 0.42);
+    vec3 scatterTint = palette[1].rgb * 0.55 + palette[0].rgb * 0.30 + palette[2].rgb * 0.15;
+    float mergedLuma = dot(mergedEmission, vec3(0.2126, 0.7152, 0.0722));
+    vec3 litEmission = mergedEmission * (0.74 + 0.78 * forward) + scatterTint * (mergedLuma * 0.34 * forward * forward);
     float dustDepth = site.light.y * (1.0 + 2.00 * merge.condense + 1.00 * merge.compress);
-    float radiance = dot(emission, vec3(0.2126, 0.7152, 0.0722));
-    vec3 closeEmission = mix(emission, radiance * vec3(0.84, 0.92, 1.0), 0.52 * mist);
+    float radiance = dot(litEmission, vec3(0.2126, 0.7152, 0.0722));
+    vec3 closeEmission = mix(litEmission, radiance * vec3(0.84, 0.92, 1.0), 0.52 * mist);
+    // Some clouds carry a multicolor core: the dense heart of the puff marries
+    // two different palette families, chosen per site, while the wisps at its
+    // edge keep the body colour. Dust clumps gain glowing multicolor cores too.
+    float coreHash = fract(site.light.z * 1.173 + site.geometry.w * 0.219);
+    float coreStrength = min(0.90 * smoothstep(0.22, 0.72, coreHash) * (1.0 + 0.35 * merge.compress), 1.0);
+    float selectHash = fract(site.light.z * 2.710 + site.geometry.w * 0.613);
+    vec3 coreTint;
+    vec3 coreTint2;
+    if (selectHash < 0.34) { coreTint = palette[1].rgb; coreTint2 = palette[3].rgb; }
+    else if (selectHash < 0.62) { coreTint = palette[2].rgb; coreTint2 = palette[3].rgb; }
+    else if (selectHash < 0.84) { coreTint = palette[3].rgb; coreTint2 = palette[1].rgb; }
+    else { coreTint = palette[1].rgb; coreTint2 = palette[0].rgb; }
+    vec3 lumaWeights = vec3(0.2126, 0.7152, 0.0722);
+    float coreLuma = max(dot(coreTint, lumaWeights), 0.001);
+    float coreLuma2 = max(dot(coreTint2, lumaWeights), 0.001);
+    vec3 coreEmission = coreTint * (radiance * 1.12 / coreLuma);
+    vec3 coreEmission2 = coreTint2 * (radiance * 1.04 / coreLuma2);
+    vec3 closeCore = mix(coreEmission, radiance * 1.12 * vec3(0.84, 0.92, 1.0), 0.52 * mist);
+    vec3 closeCore2 = mix(coreEmission2, radiance * 1.04 * vec3(0.84, 0.92, 1.0), 0.52 * mist);
     float closeDust = (dustDepth + 0.20 * mist * radiance) * (1.0 - 0.36 * mist);
-    o.color = vec4(closeEmission * (1.0 - 0.46 * mist), closeDust) * (clearance * quality.x);
+    float extentFade = clearance * quality.x;
+    o.color = vec4(closeEmission * (1.0 - 0.46 * mist), closeDust) * extentFade;
+    o.core = vec4(closeCore * (1.0 - 0.46 * mist), coreStrength) * extentFade;
+    o.core2 = vec4(closeCore2 * (1.0 - 0.46 * mist) * extentFade, angle * 1.9 + site.geometry.w * 0.07);
     o.spriteChannel = uint(site.light.w);
     float seed = angle / kTwoPi;
     float t = cloudCenter.w * (0.78 + 0.46 * seed);
@@ -1200,6 +1298,8 @@ void main() {
     gasColor = gas.color;
     gasChannel = gas.spriteChannel;
     gasCurrents = gas.currents;
+    gasCore = gas.core;
+    gasCore2 = gas.core2;
 }
 `;
 
@@ -1216,9 +1316,11 @@ struct GasVaryings
     vec4 color;
     uint spriteChannel;
     vec4 currents;
+    vec4 core;
+    vec4 core2;
 };
 in vec2 gasLocal;
-flat in vec4 gasColor, gasCurrents;
+flat in vec4 gasColor, gasCurrents, gasCore, gasCore2;
 flat in uint gasChannel;
 uniform sampler2D SpriteAtlas;
 out vec4 outputColor;
@@ -1241,10 +1343,20 @@ vec4 GasPS(GasVaryings i)
     p = vec2(q.x - q.y, q.x + q.y) * 0.70710678;
     vec4 texel = texture(SpriteAtlas, p * 0.5 + 0.5);
     float mask = texel[i.spriteChannel];
-    return i.color * (mask * mask);
+    // The mask peaks at the dense centre of the puff, where the core colours
+    // take over; outward wisps fade back to the body colour. Two slow wave
+    // fields carried by the warped currents marble the primary and secondary
+    // core families across each other inside the dense heart.
+    float core = saturate(smoothstep(0.38, 0.95, mask) * i.core.a);
+    float swirlA = 0.5 + 0.5 * sin(4.7 * p.x + 2.9 * p.y + i.core2.a);
+    float swirlB = 0.5 + 0.5 * sin(-3.6 * p.x + 5.1 * p.y + i.core2.a * 1.73 + 2.1);
+    float marbling = smoothstep(0.28, 0.72, saturate(swirlA * 0.62 + swirlB * 0.38));
+    vec3 heart = mix(i.core.rgb, i.core2.rgb, marbling);
+    vec3 color = mix(i.color.rgb, heart, core);
+    return vec4(color, i.color.a) * (mask * mask);
 }
 void main() {
-    outputColor = GasPS(GasVaryings(vec4(0), gasLocal, gasColor, gasChannel, gasCurrents));
+    outputColor = GasPS(GasVaryings(vec4(0), gasLocal, gasColor, gasChannel, gasCurrents, gasCore, gasCore2));
 }
 `;
 
@@ -1429,6 +1541,22 @@ void main()
 }
 `;
 
+const sampleTent = `vec3 SampleTent(sampler2D tex, vec2 uv, vec2 texel)
+{
+    vec3 sum = vec3(0.0);
+    vec2 o = texel * 0.5;
+    sum += texture(tex, uv).rgb * 4.0;
+    sum += texture(tex, uv + vec2(o.x, 0.0)).rgb * 2.0;
+    sum += texture(tex, uv - vec2(o.x, 0.0)).rgb * 2.0;
+    sum += texture(tex, uv + vec2(0.0, o.y)).rgb * 2.0;
+    sum += texture(tex, uv - vec2(0.0, o.y)).rgb * 2.0;
+    sum += texture(tex, uv + vec2(o.x, o.y)).rgb;
+    sum += texture(tex, uv + vec2(-o.x, o.y)).rgb;
+    sum += texture(tex, uv + vec2(o.x, -o.y)).rgb;
+    sum += texture(tex, uv + vec2(-o.x, -o.y)).rgb;
+    return sum * (1.0 / 16.0);
+}`;
+
 export const downFragment = `#version 300 es
 precision highp float;
 precision highp int;
@@ -1440,24 +1568,33 @@ out vec4 outputColor;
 uniform vec4 target, postParams, extras, bloomParams;
 uniform sampler2D SourceA, SourceB;
 struct FullscreenVaryings { vec2 uv; };
+${sampleTent}
+float HighlightWeight(vec3 color)
+{
+    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    return 0.12 + 0.88 * saturate((luma - 0.15) / 0.95);
+}
 vec4 BloomDownPS(FullscreenVaryings i)
 {
     vec2 t = bloomParams.xy;
+    if (bloomParams.z <= 0.5) return vec4(SampleTent(SourceA, i.uv, t), 1.0);
+    vec2 offsets[9] = vec2[9](
+        vec2(0.0, 0.0), vec2(t.x, 0.0), vec2(-t.x, 0.0), vec2(0.0, t.y), vec2(0.0, -t.y),
+        vec2(t.x, t.y), vec2(-t.x, t.y), vec2(t.x, -t.y), vec2(-t.x, -t.y));
+    float weights[9] = float[9](4.0, 2.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0);
     vec3 sum = vec3(0.0);
-    sum += texture(SourceA, i.uv).rgb * 4.0;
-    sum += texture(SourceA, i.uv + vec2(t.x, 0.0)).rgb * 2.0;
-    sum += texture(SourceA, i.uv - vec2(t.x, 0.0)).rgb * 2.0;
-    sum += texture(SourceA, i.uv + vec2(0.0, t.y)).rgb * 2.0;
-    sum += texture(SourceA, i.uv - vec2(0.0, t.y)).rgb * 2.0;
-    sum += texture(SourceA, i.uv + t).rgb;
-    sum += texture(SourceA, i.uv + vec2(-t.x, t.y)).rgb;
-    sum += texture(SourceA, i.uv + vec2(t.x, -t.y)).rgb;
-    sum += texture(SourceA, i.uv - t).rgb;
-    // Highlight-weighted prefilter: only luminous peaks bloom, so the gas keeps its depth.
-    sum *= 1.0 / 16.0;
-    float luma = dot(sum, vec3(0.2126, 0.7152, 0.0722));
-    float weight = 0.12 + 0.88 * saturate((luma - 0.15) / 0.95);
-    return vec4(sum * weight, 1.0);
+    float total = 0.0;
+    // Highlight-weighted prefilter applied per tap: only luminous peaks bloom,
+    // and the Karis average on the first level stops single bright pixels from
+    // flickering as the camera moves.
+    for (int k = 0; k < 9; k++)
+    {
+        vec3 color = texture(SourceA, i.uv + offsets[k]).rgb;
+        float weight = weights[k] / (1.0 + dot(color, vec3(0.2126, 0.7152, 0.0722)));
+        sum += color * (weight * HighlightWeight(color));
+        total += weight;
+    }
+    return vec4(sum / max(total, 0.0001), 1.0);
 }
 void main() { outputColor = BloomDownPS(FullscreenVaryings(uv)); }
 `;
@@ -1473,21 +1610,7 @@ out vec4 outputColor;
 uniform vec4 target, postParams, extras, bloomParams;
 uniform sampler2D SourceA, SourceB;
 struct FullscreenVaryings { vec2 uv; };
-vec3 SampleTent(sampler2D tex, vec2 uv, vec2 texel)
-{
-    vec3 sum = vec3(0.0);
-    vec2 o = texel * 0.5;
-    sum += texture(tex, uv).rgb * 4.0;
-    sum += texture(tex, uv + vec2(o.x, 0.0)).rgb * 2.0;
-    sum += texture(tex, uv - vec2(o.x, 0.0)).rgb * 2.0;
-    sum += texture(tex, uv + vec2(0.0, o.y)).rgb * 2.0;
-    sum += texture(tex, uv - vec2(0.0, o.y)).rgb * 2.0;
-    sum += texture(tex, uv + vec2(o.x, o.y)).rgb;
-    sum += texture(tex, uv + vec2(-o.x, o.y)).rgb;
-    sum += texture(tex, uv + vec2(o.x, -o.y)).rgb;
-    sum += texture(tex, uv + vec2(-o.x, -o.y)).rgb;
-    return sum * (1.0 / 16.0);
-}
+${sampleTent}
 vec4 BloomUpPS(FullscreenVaryings i)
 {
     vec3 down = texture(SourceA, i.uv).rgb;
@@ -1506,7 +1629,7 @@ vec3 saturate(vec3 value) { return clamp(value, 0.0, 1.0); }
 in vec2 uv;
 out vec4 outputColor;
 uniform vec4 target, postParams, extras, bloomParams;
-uniform sampler2D SourceA, SourceB, InterfaceMask;
+uniform sampler2D SourceA, SourceB, InterfaceMask, BloomWide, BloomPrefilter;
 uniform vec2 interfaceFrame; // CSS pixel scale and animation time
 uniform vec4 menuBounds;
 uniform vec4 videoBounds;
@@ -1525,10 +1648,48 @@ float Hash21(vec2 p)
     p3 += dot(p3, p3.yzx + 33.33);
     return fract((p3.x + p3.y) * p3.z);
 }
+vec3 RRTAndODTFit(vec3 v)
+{
+    vec3 a = v * (v + 0.0245786) - 0.000090537;
+    vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+    return a / b;
+}
+vec3 ToneMap(vec3 hdr)
+{
+    // ACES fit by Stephen Hill, adapted from BakingLab. See Shared/Third-party notices.txt.
+    const mat3 inputMatrix = mat3(
+        0.59719, 0.07600, 0.02840,
+        0.35458, 0.90834, 0.13383,
+        0.04823, 0.01566, 0.83777);
+    const mat3 outputMatrix = mat3(
+         1.60475, -0.10208, -0.00327,
+        -0.53108,  1.10813, -0.07276,
+        -0.07367, -0.00605,  1.07602);
+    vec3 x = inputMatrix * max(hdr, vec3(0.0));
+    x = RRTAndODTFit(x);
+    return saturate(outputMatrix * x);
+}
+float InFrame(vec2 pos)
+{
+    return step(0.0, pos.x) * step(pos.x, 1.0) * step(0.0, pos.y) * step(pos.y, 1.0);
+}
 vec4 FinalPS(FullscreenVaryings i)
 {
     vec2 uv = i.uv;
-    vec3 hdr = texture(SourceA, uv).rgb;
+    vec2 centered = uv - 0.5;
+    vec2 aspect = vec2(target.x * target.w, 1.0);
+    vec2 centeredAspect = centered * aspect;
+    float radius2 = dot(centeredAspect, centeredAspect);
+
+    // Keep the edge tint subpixel at any viewport size, including a 4K still.
+    vec2 fringePixels = centered * target.xy;
+    vec2 fringe = fringePixels * (0.35 * smoothstep(0.04, 0.85, radius2) / max(length(fringePixels), 1.0)) * target.zw;
+    vec3 center = texture(SourceA, uv).rgb;
+    vec3 hdr = vec3(
+        texture(SourceA, uv - fringe).r,
+        center.g,
+        texture(SourceA, uv + fringe).b);
+
     float sharpen = postParams.z;
     if (sharpen > 0.0001)
     {
@@ -1537,27 +1698,35 @@ vec4 FinalPS(FullscreenVaryings i)
                                 + texture(SourceA, uv - vec2(t.x, 0.0)).rgb
                                 + texture(SourceA, uv + vec2(0.0, t.y)).rgb
                                 + texture(SourceA, uv - vec2(0.0, t.y)).rgb;
-        hdr = max(hdr + (hdr - neighbours * 0.25) * sharpen, 0.0);
+        hdr = max(hdr + (center - neighbours * 0.25) * sharpen, 0.0);
     }
 
+    // Bloom, film halation from the wider levels and mirrored lens ghosts.
     vec3 bloom = texture(SourceB, uv).rgb;
-    hdr += bloom * postParams.y;
+    vec3 wide = texture(BloomWide, uv).rgb;
+    vec2 mirror = 0.5 - uv;
+    vec2 chromatic = centeredAspect * 0.012;
+    vec2 ghostA = 0.5 + 2.05 * mirror + chromatic;
+    vec2 ghostB = 0.5 + 1.35 * mirror - chromatic;
+    vec2 ghostC = 0.5 + 0.72 * mirror + chromatic * 0.6;
+    vec3 ghosts =
+        texture(BloomPrefilter, ghostA).rgb * vec3(0.62, 0.86, 1.0) * (0.035 * InFrame(ghostA)) +
+        texture(BloomPrefilter, ghostB).rgb * vec3(1.00, 0.78, 0.55) * (0.045 * InFrame(ghostB)) +
+        texture(BloomPrefilter, ghostC).rgb * vec3(0.85, 0.70, 1.0) * (0.025 * InFrame(ghostC));
+    vec3 halation = wide * vec3(1.0, 0.36, 0.15) * 0.30;
+    hdr += (bloom + halation + ghosts) * postParams.y;
     hdr *= exp2(postParams.x);
 
-    // ACES filmic tone mapping (Narkowicz fit), slightly cooled to protect saturation.
-    vec3 x = max(hdr, 0.0);
-    x = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
-    x = saturate(x);
+    vec3 x = ToneMap(hdr / 0.6);
 
-    // Gentle grade: cool shadow lift, warm highlights, rich but controlled saturation.
+    // Gentle grade: rich but controlled saturation, cool shadows and warm highlights.
     float luma = dot(x, vec3(0.2126, 0.7152, 0.0722));
-    x = mix(vec3(luma, luma, luma), x, 1.075);
+    x = mix(vec3(luma, luma, luma), x, 1.085);
     x += vec3(-0.006, 0.002, 0.016) * (1.0 - smoothstep(0.0, 0.42, luma));
     x *= mix(vec3(1.0, 0.992, 0.976), vec3(1.0, 1.0, 1.0), smoothstep(0.30, 0.90, luma));
 
     // Lens vignette, aspect corrected.
-    vec2 aspect = vec2(target.x * target.w, 1.0);
-    float radius = length((uv - 0.5) * aspect);
+    float radius = sqrt(radius2);
     x *= 1.0 - postParams.w * smoothstep(0.38, 1.06, radius);
 
     x = saturate(x);
@@ -1565,8 +1734,8 @@ vec4 FinalPS(FullscreenVaryings i)
 
     // Fine luminance grain and triangular output dither remove banding in dark gradients.
     vec2 px = vec2(uv.x, 1.0 - uv.y) * target.xy;
-    float grain = (Hash21(px + fract(extras.x) * 113.0) - 0.5);
-    srgb += grain * 0.018 * (1.0 - luma * 0.65);
+    float grain = Hash21(px + extras.x * 73.1) - 0.5;
+    srgb += grain * 0.016 * (1.0 - luma * 0.65);
     float dither = (Hash21(px * 1.37 + 7.1) + Hash21(px * 0.73 + extras.x * 3.7) - 1.0) / 255.0;
     return vec4(saturate(srgb + dither), 1.0);
 }

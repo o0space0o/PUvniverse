@@ -2,6 +2,7 @@ import { cpSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync
 
 const publicShared = new URL("Public/Shared/", import.meta.url);
 mkdirSync(publicShared, { recursive: true });
+cpSync(new URL("../Shared/Third-party%20notices.txt", import.meta.url), new URL("Third-party%20notices.txt", publicShared));
 
 // The same sources are embedded in the native executable at resource compilation.
 for (const name of ["Chillzone.js", "Realtime.js"]) {

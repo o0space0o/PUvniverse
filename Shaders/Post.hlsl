@@ -1,4 +1,5 @@
-// Post pipeline: particle composite, HDR bloom pyramid, ACES tone mapping.
+// Post pipeline: particle composite, HDR bloom pyramid, halation, lens ghosts,
+// ACES filmic tone mapping and a light grade.
 
 cbuffer Post : register(b1)
 {
@@ -15,12 +16,14 @@ cbuffer Post : register(b1)
 
 cbuffer Bloom : register(b2)
 {
-    float4 bloomParams;  // xy = down texel size, zw = up texel size
+    float4 bloomParams;  // xy = down texel size, zw = up texel size, z = first level in the down chain
 };
 
 Texture2D<float4> SourceA : register(t0);
 Texture2D<float4> SourceB : register(t1);
 Texture2D<float4> HoleBlur : register(t2);
+Texture2D<float4> BloomWide : register(t4);
+Texture2D<float4> BloomPrefilter : register(t5);
 SamplerState LinearClamp : register(s0);
 
 struct FullscreenVaryings
@@ -123,24 +126,35 @@ float3 SampleTent(Texture2D<float4> tex, float2 uv, float2 texel)
     return sum * (1.0 / 16.0);
 }
 
+float HighlightWeight(float3 color)
+{
+    const float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
+    return 0.12 + 0.88 * saturate((luma - 0.15) / 0.95);
+}
+
 float4 BloomDownPS(FullscreenVaryings i) : SV_Target
 {
     const float2 t = bloomParams.xy;
+    if (bloomParams.z <= 0.5) return float4(SampleTent(SourceA, i.uv, t), 1.0);
+    const float2 offsets[9] = {
+        float2(0.0, 0.0), float2(t.x, 0.0), float2(-t.x, 0.0), float2(0.0, t.y), float2(0.0, -t.y),
+        float2(t.x, t.y), float2(-t.x, t.y), float2(t.x, -t.y), float2(-t.x, -t.y)
+    };
+    const float weights[9] = { 4.0, 2.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0 };
     float3 sum = 0.0;
-    sum += SourceA.Sample(LinearClamp, i.uv).rgb * 4.0;
-    sum += SourceA.Sample(LinearClamp, i.uv + float2(t.x, 0.0)).rgb * 2.0;
-    sum += SourceA.Sample(LinearClamp, i.uv - float2(t.x, 0.0)).rgb * 2.0;
-    sum += SourceA.Sample(LinearClamp, i.uv + float2(0.0, t.y)).rgb * 2.0;
-    sum += SourceA.Sample(LinearClamp, i.uv - float2(0.0, t.y)).rgb * 2.0;
-    sum += SourceA.Sample(LinearClamp, i.uv + t).rgb;
-    sum += SourceA.Sample(LinearClamp, i.uv + float2(-t.x, t.y)).rgb;
-    sum += SourceA.Sample(LinearClamp, i.uv + float2(t.x, -t.y)).rgb;
-    sum += SourceA.Sample(LinearClamp, i.uv - t).rgb;
-    // Highlight-weighted prefilter: only luminous peaks bloom, so the gas keeps its depth.
-    sum *= 1.0 / 16.0;
-    const float luma = dot(sum, float3(0.2126, 0.7152, 0.0722));
-    const float weight = 0.12 + 0.88 * saturate((luma - 0.15) / 0.95);
-    return float4(sum * weight, 1.0);
+    float total = 0.0;
+    // Highlight-weighted prefilter applied per tap: only luminous peaks bloom,
+    // and the Karis average on the first level stops single bright pixels from
+    // flickering as the camera moves.
+    [unroll]
+    for (int k = 0; k < 9; ++k)
+    {
+        const float3 color = SourceA.SampleLevel(LinearClamp, i.uv + offsets[k], 0).rgb;
+        const float weight = weights[k] / (1.0 + dot(color, float3(0.2126, 0.7152, 0.0722)));
+        sum += color * (weight * HighlightWeight(color));
+        total += weight;
+    }
+    return float4(sum / max(total, 0.0001), 1.0);
 }
 
 float4 BloomUpPS(FullscreenVaryings i) : SV_Target
@@ -150,39 +164,89 @@ float4 BloomUpPS(FullscreenVaryings i) : SV_Target
     return float4(down + up * 0.56, 1.0);
 }
 
+float3 RRTAndODTFit(float3 v)
+{
+    const float3 a = v * (v + 0.0245786) - 0.000090537;
+    const float3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+    return a / b;
+}
+
+float3 ToneMap(float3 hdr)
+{
+    // ACES fit by Stephen Hill, adapted from BakingLab. See Shared/Third-party notices.txt.
+    const float3x3 inputMatrix = float3x3(
+        0.59719, 0.35458, 0.04823,
+        0.07600, 0.90834, 0.01566,
+        0.02840, 0.13383, 0.83777);
+    const float3x3 outputMatrix = float3x3(
+         1.60475, -0.53108, -0.07367,
+        -0.10208,  1.10813, -0.00605,
+        -0.00327, -0.07276,  1.07602);
+    float3 x = mul(inputMatrix, max(hdr, 0.0));
+    x = RRTAndODTFit(x);
+    return saturate(mul(outputMatrix, x));
+}
+
+float InFrame(float2 uv)
+{
+    return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+}
+
 float4 FinalPS(FullscreenVaryings i) : SV_Target
 {
     const float2 uv = i.uv;
-    float3 hdr = SourceA.Sample(LinearClamp, uv).rgb;
+    const float2 centered = uv - 0.5;
+    const float2 aspect = float2(target.x * target.w, 1.0);
+    const float2 centeredAspect = centered * aspect;
+    const float radius2 = dot(centeredAspect, centeredAspect);
+
+    // Keep the edge tint subpixel at any viewport size, including a 4K still.
+    const float2 fringePixels = centered * target.xy;
+    const float2 fringe = fringePixels * (0.35 * smoothstep(0.04, 0.85, radius2) / max(length(fringePixels), 1.0)) * target.zw;
+    const float3 center = SourceA.SampleLevel(LinearClamp, uv, 0).rgb;
+    float3 hdr = float3(
+        SourceA.SampleLevel(LinearClamp, uv - fringe, 0).r,
+        center.g,
+        SourceA.SampleLevel(LinearClamp, uv + fringe, 0).b);
+
     const float sharpen = postParams.z;
     if (sharpen > 0.0001)
     {
         const float2 t = target.zw;
-        const float3 neighbours = SourceA.Sample(LinearClamp, uv + float2(t.x, 0.0)).rgb
-                                + SourceA.Sample(LinearClamp, uv - float2(t.x, 0.0)).rgb
-                                + SourceA.Sample(LinearClamp, uv + float2(0.0, t.y)).rgb
-                                + SourceA.Sample(LinearClamp, uv - float2(0.0, t.y)).rgb;
-        hdr = max(hdr + (hdr - neighbours * 0.25) * sharpen, 0.0);
+        const float3 neighbours = SourceA.SampleLevel(LinearClamp, uv + float2(t.x, 0.0), 0).rgb
+                                + SourceA.SampleLevel(LinearClamp, uv - float2(t.x, 0.0), 0).rgb
+                                + SourceA.SampleLevel(LinearClamp, uv + float2(0.0, t.y), 0).rgb
+                                + SourceA.SampleLevel(LinearClamp, uv - float2(0.0, t.y), 0).rgb;
+        hdr = max(hdr + (center - neighbours * 0.25) * sharpen, 0.0);
     }
 
-    const float3 bloom = SourceB.Sample(LinearClamp, uv).rgb;
-    hdr += bloom * postParams.y;
+    // Bloom, film halation from the wider levels and mirrored lens ghosts.
+    const float3 bloom = SourceB.SampleLevel(LinearClamp, uv, 0).rgb;
+    const float3 wide = BloomWide.SampleLevel(LinearClamp, uv, 0).rgb;
+    const float2 mirror = 0.5 - uv;
+    const float2 chromatic = centeredAspect * 0.012;
+    const float2 ghostA = 0.5 + 2.05 * mirror + chromatic;
+    const float2 ghostB = 0.5 + 1.35 * mirror - chromatic;
+    const float2 ghostC = 0.5 + 0.72 * mirror + chromatic * 0.6;
+    const float3 ghosts =
+        BloomPrefilter.SampleLevel(LinearClamp, ghostA, 0).rgb * float3(0.62, 0.86, 1.0) * (0.035 * InFrame(ghostA)) +
+        BloomPrefilter.SampleLevel(LinearClamp, ghostB, 0).rgb * float3(1.00, 0.78, 0.55) * (0.045 * InFrame(ghostB)) +
+        BloomPrefilter.SampleLevel(LinearClamp, ghostC, 0).rgb * float3(0.85, 0.70, 1.0) * (0.025 * InFrame(ghostC));
+    const float3 halation = wide * float3(1.0, 0.36, 0.15) * 0.30;
+    hdr += (bloom + halation + ghosts) * postParams.y;
     hdr *= exp2(postParams.x);
 
-    // ACES filmic tone mapping (Narkowicz fit), slightly cooled to protect saturation.
-    float3 x = max(hdr, 0.0);
-    x = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
-    x = saturate(x);
+    const float3 mapped = ToneMap(hdr / 0.6);
 
-    // Gentle grade: cool shadow lift, warm highlights, rich but controlled saturation.
+    // Gentle grade: rich but controlled saturation, cool shadows and warm highlights.
+    float3 x = mapped;
     const float luma = dot(x, float3(0.2126, 0.7152, 0.0722));
-    x = lerp(float3(luma, luma, luma), x, 1.075);
+    x = lerp(float3(luma, luma, luma), x, 1.085);
     x += float3(-0.006, 0.002, 0.016) * (1.0 - smoothstep(0.0, 0.42, luma));
     x *= lerp(float3(1.0, 0.992, 0.976), float3(1.0, 1.0, 1.0), smoothstep(0.30, 0.90, luma));
 
     // Lens vignette, aspect corrected.
-    const float2 aspect = float2(target.x * target.w, 1.0);
-    const float radius = length((uv - 0.5) * aspect);
+    const float radius = sqrt(radius2);
     x *= 1.0 - postParams.w * smoothstep(0.38, 1.06, radius);
 
     x = saturate(x);
@@ -190,8 +254,8 @@ float4 FinalPS(FullscreenVaryings i) : SV_Target
 
     // Fine luminance grain and triangular output dither remove banding in dark gradients.
     const float2 px = uv * target.xy;
-    const float grain = (Hash21(px + frac(extras.x) * 113.0) - 0.5);
-    srgb += grain * 0.018 * (1.0 - luma * 0.65);
+    const float grain = Hash21(px + extras.x * 73.1) - 0.5;
+    srgb += grain * 0.016 * (1.0 - luma * 0.65);
     const float dither = (Hash21(px * 1.37 + 7.1) + Hash21(px * 0.73 + extras.x * 3.7) - 1.0) / 255.0;
     return float4(saturate(srgb + dither), 1.0);
 }

@@ -338,7 +338,7 @@ export class Renderer {
     for (let i = 0; i < 5; i++) {
       const source = i === 0 ? targets.scene : targets.down[i - 1];
       this.pass(down, targets.down[i], [source]);
-      gl.uniform4f(down.uniform.bloomParams, 1 / source.width, 1 / source.height, 0, 0);
+      gl.uniform4f(down.uniform.bloomParams, 1 / source.width, 1 / source.height, i === 0 ? 1 : 0, 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     for (let i = 3; i >= 0; i--) {
@@ -403,11 +403,17 @@ export class Renderer {
   present(time, settings, destination = null, scale = 0, inkTime = 0, travel = null, video = null, electron = null, electronFrame = null) {
     const gl = this.gl;
     const { final } = this.programs;
-    const { width, height, scene, up } = this.targets;
+    const { width, height, scene, up, down } = this.targets;
     this.pass(final, destination, [scene, up[0]]);
     gl.uniform4f(final.uniform.target, width, height, 1 / width, 1 / height);
     gl.uniform4f(final.uniform.postParams, settings.exposure, settings.bloom, 0.20, 0.28);
     gl.uniform4f(final.uniform.extras, time, 0.10, 1.60, 1);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, down[0].texture);
+    gl.uniform1i(final.uniform.BloomPrefilter, 3);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, up[1].texture);
+    gl.uniform1i(final.uniform.BloomWide, 4);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, this.interfaceMask);
     gl.uniform1i(final.uniform.InterfaceMask, 2);

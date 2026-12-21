@@ -25,6 +25,34 @@ function biome([x, y, z], selected, regionSeed) {
   return selected === 3 ? randomInt(Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ regionSeed, 7) % 3 : selected;
 }
 
+// Each 4,096-unit sector has its own colour signature. Adaptive sectors mix
+// the biome palette with a hashed partner palette and weight the four channel
+// families unevenly, so every sector reveals a distinct mood. Keep in sync
+// with Universe::SectorPalette in Source/Universe.cpp.
+function sectorPalette(position, selected, regionSeed) {
+  const [x, y, z] = sectorAt(position);
+  const sectorKey = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ regionSeed) >>> 0;
+  const index = biome([x, y, z], selected, regionSeed);
+  const adaptive = selected === 3;
+  const sample = salt => (randomInt(sectorKey, salt) & 65535) / 65535;
+  let result = colors[index].slice();
+  let range = 0.14;
+  if (adaptive) {
+    const partner = (index + 1 + (randomInt(sectorKey, 59) & 1)) % 3;
+    const mix = 0.12 + 0.30 * sample(60);
+    result = result.map((value, i) => value + (colors[partner][i] - value) * mix);
+    range = 0.30;
+  }
+  const bias = [0, 1, 2, 3].map(k => 1 - range + 2 * range * sample(61 + k));
+  const normalize = 4 / bias.reduce((sum, value) => sum + value, 0);
+  const energy = adaptive ? 0.92 + 0.16 * sample(65) : 0.95 + 0.10 * sample(65);
+  for (let channel = 0; channel < 4; channel++) {
+    const scale = bias[channel] * normalize * energy;
+    for (let i = 0; i < 3; i++) result[channel * 3 + i] *= scale;
+  }
+  return result;
+}
+
 // GPU capacity for both sets of surrounding sites and player discoveries.
 export const systemSlots = 32;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -100,7 +128,6 @@ export class Universe {
     this.regionSeed = regions;
     this.discoveries = [];
     this.cloudOrigin = [(regions & 1023) / 16 - 32, ((regions >>> 10) & 2047) / 32 - 32, (regions >>> 21) / 32 - 32];
-    this.weights = [1, 0, 0];
     this.palette = new Float32Array(16);
     this.reset(initialPosition, palette);
   }
@@ -158,20 +185,20 @@ export class Universe {
   }
 
   update(position, selected, dt) {
-    const index = biome(sectorAt(position), selected, this.regionSeed);
+    const target = sectorPalette(position, selected, this.regionSeed);
     const blend = 1 - Math.exp(-1.6 * dt);
-    for (let i = 0; i < 3; i++) this.weights[i] += (Number(i === index) - this.weights[i]) * blend;
+    let difference = 0;
     for (let i = 0; i < 12; i++) {
-      this.palette[i + (i / 3 | 0)] = colors[0][i] * this.weights[0] + colors[1][i] * this.weights[1] + colors[2][i] * this.weights[2];
+      const index = i + (i / 3 | 0);
+      this.palette[index] += (target[i] - this.palette[index]) * blend;
+      difference = Math.max(difference, Math.abs(target[i] - this.palette[index]));
     }
-    return this.weights[index] < 0.999;
+    return difference > 0.002;
   }
 
   reset(position, selected) {
-    const index = biome(sectorAt(position), selected, this.regionSeed);
-    this.weights = [0, 0, 0];
-    this.weights[index] = 1;
-    this.update(position, selected, 0);
+    const target = sectorPalette(position, selected, this.regionSeed);
+    for (let i = 0; i < 12; i++) this.palette[i + (i / 3 | 0)] = target[i];
   }
 }
 
