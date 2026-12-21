@@ -1,4 +1,4 @@
-// Post pipeline: particle composite, HDR bloom pyramid, halation, lens ghosts,
+// Post pipeline: particle composite, HDR bloom pyramid, halation,
 // ACES filmic tone mapping and a light grade.
 
 cbuffer Post : register(b1)
@@ -22,8 +22,7 @@ cbuffer Bloom : register(b2)
 Texture2D<float4> SourceA : register(t0);
 Texture2D<float4> SourceB : register(t1);
 Texture2D<float4> HoleBlur : register(t2);
-Texture2D<float4> BloomWide : register(t4);
-Texture2D<float4> BloomPrefilter : register(t5);
+Texture2D<float4> BloomWide : register(t3);
 SamplerState LinearClamp : register(s0);
 
 struct FullscreenVaryings
@@ -187,11 +186,6 @@ float3 ToneMap(float3 hdr)
     return saturate(mul(outputMatrix, x));
 }
 
-float InFrame(float2 uv)
-{
-    return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
-}
-
 float4 FinalPS(FullscreenVaryings i) : SV_Target
 {
     const float2 uv = i.uv;
@@ -220,20 +214,11 @@ float4 FinalPS(FullscreenVaryings i) : SV_Target
         hdr = max(hdr + (center - neighbours * 0.25) * sharpen, 0.0);
     }
 
-    // Bloom, film halation from the wider levels and mirrored lens ghosts.
+    // Halation stays centered on the light that produced it.
     const float3 bloom = SourceB.SampleLevel(LinearClamp, uv, 0).rgb;
     const float3 wide = BloomWide.SampleLevel(LinearClamp, uv, 0).rgb;
-    const float2 mirror = 0.5 - uv;
-    const float2 chromatic = centeredAspect * 0.012;
-    const float2 ghostA = 0.5 + 2.05 * mirror + chromatic;
-    const float2 ghostB = 0.5 + 1.35 * mirror - chromatic;
-    const float2 ghostC = 0.5 + 0.72 * mirror + chromatic * 0.6;
-    const float3 ghosts =
-        BloomPrefilter.SampleLevel(LinearClamp, ghostA, 0).rgb * float3(0.62, 0.86, 1.0) * (0.035 * InFrame(ghostA)) +
-        BloomPrefilter.SampleLevel(LinearClamp, ghostB, 0).rgb * float3(1.00, 0.78, 0.55) * (0.045 * InFrame(ghostB)) +
-        BloomPrefilter.SampleLevel(LinearClamp, ghostC, 0).rgb * float3(0.85, 0.70, 1.0) * (0.025 * InFrame(ghostC));
     const float3 halation = wide * float3(1.0, 0.36, 0.15) * 0.30;
-    hdr += (bloom + halation + ghosts) * postParams.y;
+    hdr += (bloom + halation) * postParams.y;
     hdr *= exp2(postParams.x);
 
     const float3 mapped = ToneMap(hdr / 0.6);

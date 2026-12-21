@@ -105,7 +105,7 @@ struct StarVaryings
     vec2 motion;
     float kind;
     float foreground;
-    vec4 optics; // x = vane sway, y = fringe slide, z = ghost breathing, w = reserve
+    vec2 optics; // x = vane sway, y = fringe slide
 };
 out vec2 starLocal;
 flat out vec3 starColor;
@@ -115,7 +115,7 @@ flat out vec2 starIncidence, starMotion;
 flat out float starSize;
 flat out float starKind;
 flat out float starForeground;
-flat out vec4 starOptics;
+flat out vec2 starOptics;
 
 // Visible meteoritic emission families. Mix them in linear light.
 vec3 MeteorMaterial(float u)
@@ -140,7 +140,7 @@ StarVaryings MeteorVS(uint vertexId, uint slot)
     o.motion = vec2(0.0, 0.0);
     o.kind = 1.0;
     o.foreground = 0.0;
-    o.optics = vec4(0.0, 0.0, 0.0, 0.0);
+    o.optics = vec2(0.0);
 
     // Stagger the slots across the sky and hash a new trajectory every cycle.
     uint slotKey = ParticleKey(slot + 0x632be5abu);
@@ -258,7 +258,7 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
     o.motion = vec2(0.0);
     o.kind = 0.0;
     o.foreground = 0.0;
-    o.optics = vec4(0.0, 0.0, 0.0, 0.0);
+    o.optics = vec2(0.0);
 
     uint n0 = uint(counts2.y);
     uint n1 = uint(counts2.z);
@@ -443,8 +443,7 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
         sensor += wander;
         float sway = 0.055 * (0.62 * sin(0.77 * clock + phase) + 0.38 * sin(1.29 * clock - 1.7 * phase + 1.0)) * drift;
         float slide = 0.62 * (0.60 * sin(0.93 * clock + 0.6 * phase) + 0.40 * sin(1.57 * clock - phase + 0.5)) * drift;
-        float ghostBreath = 0.5 + 0.5 * sin(0.57 * clock + 2.0 * phase + 6.2831853 * h3.y);
-        o.optics = vec4(sway, slide, ghostBreath, 0.0);
+        o.optics = vec2(sway, slide);
     }
     else
     {
@@ -496,7 +495,7 @@ flat in vec2 starIncidence, starMotion;
 flat in float starSize;
 flat in float starKind;
 flat in float starForeground;
-flat in vec4 starOptics;
+flat in vec2 starOptics;
 vec2 PupilSinc(vec2 x)
 {
     vec2 a = max(abs(x), 0.0001);
@@ -554,7 +553,7 @@ vec3 DeepFieldDiffraction(vec2 p, vec2 incidence, float footprint, float spread,
     return band * (1.0 - 0.52 * fieldSq);
 }
 
-vec3 StarSensorSample(vec2 p, vec3 color, vec3 shape, vec4 spikes, float halfSizeValue, vec2 incidence, vec4 optics)
+vec3 StarSensorSample(vec2 p, vec3 color, vec3 shape, vec4 spikes, float halfSizeValue, vec2 incidence, vec2 optics)
 {
     float halfSize = max(halfSizeValue, 0.001);
     vec2 norm = p / halfSize;
@@ -590,18 +589,6 @@ vec3 StarSensorSample(vec2 p, vec3 color, vec3 shape, vec4 spikes, float halfSiz
         float wingLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
         vec3 wingTint = max(mix(vec3(wingLuma), color, 1.45), vec3(0.0));
         c += wingTint * (peak * spikes.y * 0.105 * flareWindow * flareWindow) * flare;
-
-        // A soft internal reflection sits on the optical-axis side of the star.
-        // The channel offsets follow the incident ray and converge at field center,
-        // and the reflection breathes as the lens assembly settles.
-        vec2 separation = incidence * min(0.45 * spikes.x / spikes.z, 27.0) * (1.0 + 0.18 * (optics.z - 0.5));
-        vec2 ghost = offset + separation * (0.86 + 0.14 * spikes.w);
-        vec2 fringe = separation * (0.074 * spikes.w);
-        vec2 red = ghost - fringe;
-        vec2 blue = ghost + fringe;
-        float width = 1.4 + 0.14 * length(separation) + 0.35 * optics.z;
-        vec3 reflection = exp(vec3(dot(red, red), dot(ghost, ghost), dot(blue, blue)) * (-0.5 / (width * width)));
-        c += color * reflection * (peak * spikes.y * flareWindow * (0.040 + 0.010 * optics.z) * dot(incidence, incidence));
     }
 
     return max(c, 0.0);
@@ -1629,7 +1616,7 @@ vec3 saturate(vec3 value) { return clamp(value, 0.0, 1.0); }
 in vec2 uv;
 out vec4 outputColor;
 uniform vec4 target, postParams, extras, bloomParams;
-uniform sampler2D SourceA, SourceB, InterfaceMask, BloomWide, BloomPrefilter;
+uniform sampler2D SourceA, SourceB, InterfaceMask, BloomWide;
 uniform vec2 interfaceFrame; // CSS pixel scale and animation time
 uniform vec4 menuBounds;
 uniform vec4 videoBounds;
@@ -1669,10 +1656,6 @@ vec3 ToneMap(vec3 hdr)
     x = RRTAndODTFit(x);
     return saturate(outputMatrix * x);
 }
-float InFrame(vec2 pos)
-{
-    return step(0.0, pos.x) * step(pos.x, 1.0) * step(0.0, pos.y) * step(pos.y, 1.0);
-}
 vec4 FinalPS(FullscreenVaryings i)
 {
     vec2 uv = i.uv;
@@ -1701,20 +1684,11 @@ vec4 FinalPS(FullscreenVaryings i)
         hdr = max(hdr + (center - neighbours * 0.25) * sharpen, 0.0);
     }
 
-    // Bloom, film halation from the wider levels and mirrored lens ghosts.
+    // Halation stays centered on the light that produced it.
     vec3 bloom = texture(SourceB, uv).rgb;
     vec3 wide = texture(BloomWide, uv).rgb;
-    vec2 mirror = 0.5 - uv;
-    vec2 chromatic = centeredAspect * 0.012;
-    vec2 ghostA = 0.5 + 2.05 * mirror + chromatic;
-    vec2 ghostB = 0.5 + 1.35 * mirror - chromatic;
-    vec2 ghostC = 0.5 + 0.72 * mirror + chromatic * 0.6;
-    vec3 ghosts =
-        texture(BloomPrefilter, ghostA).rgb * vec3(0.62, 0.86, 1.0) * (0.035 * InFrame(ghostA)) +
-        texture(BloomPrefilter, ghostB).rgb * vec3(1.00, 0.78, 0.55) * (0.045 * InFrame(ghostB)) +
-        texture(BloomPrefilter, ghostC).rgb * vec3(0.85, 0.70, 1.0) * (0.025 * InFrame(ghostC));
     vec3 halation = wide * vec3(1.0, 0.36, 0.15) * 0.30;
-    hdr += (bloom + halation + ghosts) * postParams.y;
+    hdr += (bloom + halation) * postParams.y;
     hdr *= exp2(postParams.x);
 
     vec3 x = ToneMap(hdr / 0.6);

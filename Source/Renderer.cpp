@@ -652,8 +652,8 @@ namespace star
             context->OMSetRenderTargets(1, &finalRtv, nullptr);
             ID3D11ShaderResourceView* srvs[2] = { targets.scene.srv.Get(), targets.bloomUp[0].srv.Get() };
             context->PSSetShaderResources(0, 2, srvs);
-            ID3D11ShaderResourceView* optical[2] = { targets.bloomUp[1].srv.Get(), targets.bloomDown[0].srv.Get() };
-            context->PSSetShaderResources(4, 2, optical);
+            ID3D11ShaderResourceView* wideBloom = targets.bloomUp[1].srv.Get();
+            context->PSSetShaderResources(3, 1, &wideBloom);
             context->PSSetSamplers(0, 1, &sampler);
             context->PSSetConstantBuffers(1, 1, &postCb);
             context->PSSetShader(graphics.FinalPS(), nullptr, 0);
@@ -661,8 +661,8 @@ namespace star
         }
 
         // Release bindings before Direct2D or the next frame touches the back buffer.
-        ID3D11ShaderResourceView* nullSrvs[6] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
-        context->PSSetShaderResources(0, 6, nullSrvs);
+        ID3D11ShaderResourceView* nullSrvs[4] = {};
+        context->PSSetShaderResources(0, 4, nullSrvs);
         ID3D11RenderTargetView* nullRtv[1] = { nullptr };
         context->OMSetRenderTargets(1, nullRtv, nullptr);
         context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);

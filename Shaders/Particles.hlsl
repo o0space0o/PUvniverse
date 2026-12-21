@@ -275,7 +275,7 @@ struct StarVaryings
     nointerpolation float2 motion : TEXCOORD6; // earlier image position relative to the current center
     nointerpolation float kind : TEXCOORD7; // 0 = star, 1 = deep-field meteor
     nointerpolation float foreground : TEXCOORD8;
-    nointerpolation float4 optics : TEXCOORD9; // x = vane sway, y = fringe slide, z = ghost breathing, w = reserve
+    nointerpolation float2 optics : TEXCOORD9; // x = vane sway, y = fringe slide
 };
 
 // Visible meteoritic emission families. Mix them in linear light.
@@ -407,7 +407,7 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     o.motion = float2(0.0, 0.0);
     o.kind = 0.0;
     o.foreground = 0.0;
-    o.optics = float4(0.0, 0.0, 0.0, 0.0);
+    o.optics = float2(0.0, 0.0);
 
     const uint n0 = (uint)counts2.y;
     const uint n1 = (uint)counts2.z;
@@ -597,8 +597,7 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
         sensor += wander;
         float sway = 0.055 * (0.62 * sin(0.77 * clock + phase) + 0.38 * sin(1.29 * clock - 1.7 * phase + 1.0)) * drift;
         float slide = 0.62 * (0.60 * sin(0.93 * clock + 0.6 * phase) + 0.40 * sin(1.57 * clock - phase + 0.5)) * drift;
-        float ghostBreath = 0.5 + 0.5 * sin(0.57 * clock + 2.0 * phase + 6.2831853 * h3.y);
-        o.optics = float4(sway, slide, ghostBreath, 0.0);
+        o.optics = float2(sway, slide);
     }
     else
     {
@@ -715,18 +714,6 @@ float3 StarSensorSample(float2 p, StarVaryings i)
         const float wingLuma = dot(i.color, float3(0.2126, 0.7152, 0.0722));
         const float3 wingTint = max(lerp(float3(wingLuma, wingLuma, wingLuma), i.color, 1.45), 0.0);
         c += wingTint * (peak * i.spikes.y * 0.105 * flareWindow * flareWindow) * flare;
-
-        // A soft internal reflection sits on the optical-axis side of the star.
-        // The channel offsets follow the incident ray and converge at field center,
-        // and the reflection breathes as the lens assembly settles.
-        float2 separation = i.incidence * min(0.45 * i.spikes.x / i.spikes.z, 27.0) * (1.0 + 0.18 * (i.optics.z - 0.5));
-        float2 ghost = offset + separation * (0.86 + 0.14 * i.spikes.w);
-        float2 fringe = separation * (0.074 * i.spikes.w);
-        float2 red = ghost - fringe;
-        float2 blue = ghost + fringe;
-        float width = 1.4 + 0.14 * length(separation) + 0.35 * i.optics.z;
-        float3 reflection = exp(float3(dot(red, red), dot(ghost, ghost), dot(blue, blue)) * (-0.5 / (width * width)));
-        c += i.color * reflection * (peak * i.spikes.y * flareWindow * (0.040 + 0.010 * i.optics.z) * dot(i.incidence, i.incidence));
     }
 
     return max(c, 0.0);
