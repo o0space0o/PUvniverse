@@ -4,14 +4,15 @@ const publicShared = new URL("Public/Shared/", import.meta.url);
 mkdirSync(publicShared, { recursive: true });
 cpSync(new URL("../Shared/Third-party%20notices.txt", import.meta.url), new URL("Third-party%20notices.txt", publicShared));
 
-// The same sources are embedded in the native executable at resource compilation.
+// The browser uses the grid and guest protocol independently of the installed Windows panel.
 for (const name of ["Chillzone.js", "Realtime.js"]) {
-  cpSync(new URL("../Shared/" + name, import.meta.url), new URL("Public/Shared/" + name, import.meta.url));
+  cpSync(new URL("Modules/" + name, import.meta.url), new URL(name, publicShared));
 }
 
 // Keep the opening's particle trajectories and timing identical in both renderers.
-for (const name of ["Expansion", "Black hole", "Electron"]) {
-  const source = readFileSync(new URL("../Shared/" + name + ".hlsl", import.meta.url), "utf8");
+for (const name of ["Expansion", "Black hole", "Electron", "Portals", "Transfer"]) {
+  const folder = name === "Electron" ? "Modules/" : "../Shared/";
+  const source = readFileSync(new URL(folder + name + ".hlsl", import.meta.url), "utf8");
   writeFileSync(new URL("Public/Shared/" + name + ".js", import.meta.url),
     "export default " + JSON.stringify(source) + ";\n");
 }
@@ -22,7 +23,16 @@ const playlist = rows.map(row => {
   const entry = /^PUV_TRACK\(\w+, "([^"]+)", "Media\/([^"\/\\]+\.mp3)"\)$/.exec(row);
   if (!entry || entry[2].startsWith(".")) throw new Error("Invalid music track: " + row);
   const [, title, file] = entry;
-  return { title, file };
+  // Read the bundled MPEG-1 Layer III frame count without decoding every song.
+  const bytes=readFileSync(new URL("../Media/"+encodeURIComponent(file),import.meta.url));
+  const tag=bytes.toString("ascii",0,3)==="ID3" ? 10+bytes.subarray(6,10).reduce((n,b)=>128*n+b,0) : 0;
+  const rate=[44100,48000,32000][(bytes[tag+2]>>2)&3];
+  const info=tag+((bytes[tag+3]>>6)===3?21:36);
+  const marker=bytes.toString("ascii",info,info+4);
+  if (!rate || !["Xing","Info"].includes(marker) || !(bytes.readUInt32BE(info+4)&1))
+    throw new Error("Missing MP3 frame count in "+file);
+  const duration=bytes.readUInt32BE(info+8)*1152/rate;
+  return { title, file, duration };
 });
 const tracks = new Set(playlist.map(track => track.file));
 for (const file of tracks) {
@@ -35,3 +45,27 @@ for (const file of readdirSync(publicShared, { withFileTypes: true })) {
   }
 }
 writeFileSync(new URL("Music tracks.js", publicShared), "export default " + JSON.stringify(playlist, null, 2) + ";\n");
+
+const controls = readFileSync(new URL("../Shared/Controls.inc", import.meta.url), "utf8")
+  .trim().split(/\r?\n/).map(line => {
+    const [, page, id, fields] = /^PUV_CONTROL\((\w+), (\w+), (.+)\)$/.exec(line);
+    return [page, id, ...JSON.parse("[" + fields + "]")];
+  });
+writeFileSync(new URL("Controls.js", publicShared), "export default " + JSON.stringify(controls, null, 2) + ";\n");
+
+const guide = readFileSync(new URL("../Shared/Guide.inc", import.meta.url), "utf8")
+  .trim().split(/\r?\n/).map(line=>{
+    const [,page,id,text]=/^PUV_GUIDE\((\w+), (\w+), "(.+)"\)$/.exec(line);
+    if (!controls.some(c=>c[0]===page&&c[1]===id)) throw new Error("Unbound guide step "+id);
+    return [id,text];
+  });
+if(guide.length!==controls.length) throw new Error("Missing guide content");
+writeFileSync(new URL("Guide.js",publicShared),"export default "+JSON.stringify(Object.fromEntries(guide),null,2)+";\n");
+
+const tour=readFileSync(new URL("../Shared/Tour.inc",import.meta.url),"utf8").trim().split(/\r?\n/).map(line=>{
+  const section=/^PUV_SECTION\((\w+)\)$/.exec(line);
+  if(section) return [section[1]];
+  const [,page,leaf,id,fields]=/^PUV_STEP\((\w+), (-?\d+), (\w+), (.+)\)$/.exec(line);
+  return [page,Number(leaf),id,...JSON.parse("["+fields+"]")];
+});
+writeFileSync(new URL("Tour.js",publicShared),"export default "+JSON.stringify(tour,null,2)+";\n");

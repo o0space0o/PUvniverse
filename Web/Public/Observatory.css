@@ -1,6 +1,14 @@
+@font-face {
+  font-family: Oxanium;
+  src: url("./Oxanium.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
-  font: 500 12.5px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font: 540 12.5px Oxanium, "Segoe UI", sans-serif;
   color: #f2f6ff;
   background: #000;
   --ink: #f2f6ff;
@@ -8,7 +16,9 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; overflow: hidden; }
+html { overflow: hidden; }
+body { margin: 0; height: 100dvh; overflow: auto; scrollbar-width: none; overscroll-behavior: contain; }
+body::-webkit-scrollbar { display: none; }
 button, input, a { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent; }
 button { cursor: pointer; }
 a { text-decoration: none; }
@@ -18,15 +28,29 @@ a { text-decoration: none; }
   --edge-inset: 16px;
   --title-row-height: 32px;
   --title-height: calc(var(--edge-inset) + var(--title-row-height));
-  --flight-menu-height: 600px;
-  --universe-menu-height: 500px;
+  --gutter-x: max(0px, (100% - 1536px) / 2);
+  --gutter-y: max(0px, (100% - 960px) / 2);
   --music-orbit: clamp(166px, 24dvh, 220px);
   position: relative;
   width: 100%;
   height: 100dvh;
+  min-width: 960px;
+  min-height: 640px;
   overflow: clip;
   isolation: isolate;
 }
+
+/* The scene can fill any screen. Only the controls have a maximum span. */
+#observatory:has(.interface[hidden]) { min-width: 0; min-height: 0; }
+.view-scroll {
+  position: fixed; z-index: 8; opacity: 0; margin: 0; padding: 0; border: 0;
+  appearance: none; cursor: grab; touch-action: none; direction: ltr;
+}
+.view-scroll:active { cursor: grabbing; }
+.view-scroll.horizontal { left: 10px; bottom: 0; width: calc(100% - 24px); height: 14px; }
+.view-scroll.vertical { top: 10px; right: 0; height: calc(100% - 24px); width: 14px; writing-mode: vertical-lr; }
+.view-scroll::-webkit-slider-thumb { appearance: none; inline-size: var(--thumb); block-size: 14px; }
+.view-scroll::-moz-range-thumb { border: 0; inline-size: var(--thumb); block-size: 14px; }
 
 #field { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 #field:active { cursor: grabbing; }
@@ -47,47 +71,48 @@ a { text-decoration: none; }
 
 #mark { width: var(--title-row-height); height: var(--title-row-height); flex: none; }
 h1, p { margin: 0; }
-h1 { font: 600 14.5px "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; white-space: nowrap; }
+h1 { font: 680 15px Oxanium, "Segoe UI", sans-serif; white-space: nowrap; }
 .links { display: flex; margin-left: auto; gap: 16px; padding-right: 10px; white-space: nowrap; color: var(--soft); font-size: 11px; }
 .links a:is(:hover, :focus-visible) { color: var(--ink); }
 .window-actions { display: flex; align-items: center; gap: 2px; }
 .action { display: grid; place-items: center; width: 40px; height: var(--title-row-height); padding: 0; border: 0; }
 .window-button { width: 44px; }
 
-.interface { position: absolute; inset: var(--title-height) 0 0; z-index: 2; pointer-events: none; }
-.panel { pointer-events: auto; }
+.interface { position: absolute; inset: calc(var(--gutter-y) + var(--title-height)) var(--gutter-x) var(--gutter-y); z-index: 2; pointer-events: none; }
+/* The header stays still during portal travel. All content below it flows
+   naturally so a page built while hidden still opens at its full height. */
 .panel {
   position: absolute;
   top: var(--edge-inset);
+  pointer-events: auto;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
   border: 1px solid transparent;
-  padding: 17px 17px 19px;
+  padding: 137px 17px 19px;
+  row-gap: 11px;
 }
-
-.flight { inset-inline-start: var(--edge-inset); width: 292px; height: var(--flight-menu-height); }
-.generator { inset-inline-end: var(--edge-inset); width: 308px; height: var(--universe-menu-height); }
+.flight { inset-inline-start: var(--edge-inset); width: 292px; }
+.generator { inset-inline-end: var(--edge-inset); width: 308px; }
 #chillzone {
   position: absolute;
   top: 8px;
   right: 0;
-  width: min(434px, 100vw - 325px);
-  height: clamp(540px, 100dvh - 78px, 860px);
+  width: 434px;
+  height: min(100% - 30px, 860px);
   pointer-events: none;
-  overflow: clip;
+  overflow: visible;
 }
 #chillzone > div { pointer-events: auto; }
 @media (max-width: 1410px) {
-  #chillzone { height: clamp(540px, 100dvh - 120px, 860px); }
+  #chillzone { height: clamp(540px, 100% - 72px, 860px); }
 }
-.panel > :is(.flight-toggles, .sliders, .flight-guide, .flight-actions, fieldset, .panel-button) { position: absolute; inset-inline: 17px; }
-.flight-toggles { top: 18px; display: grid; gap: 8px; }
+.flight-toggles { display: grid; gap: 10px; margin-bottom:16px; }
 .toggle { display: flex; width: 100%; height: 30px; align-items: center; justify-content: space-between; color: var(--soft); border: 0; padding: 0; }
 .toggle i { flex: 0 0 42px; height: 24px; }
 .toggle[aria-checked="true"] { color: var(--ink); }
 
-.sliders { display: grid; row-gap: 3px; }
-.flight .sliders { top: 112.5px; }
-.generator .sliders { top: 189px; }
-.slider { position: relative; height: 55px; display: grid; grid-template-columns: 1fr 82px; align-content: start; color: var(--soft); }
+.sliders { display: grid; gap: 8px; }
+.slider { position: relative; height: 56px; display: grid; grid-template-columns: 1fr 82px; align-content: start; color: var(--soft); }
 .slider label, .slider output { display: flex; align-items: center; height: 20px; }
 .slider output {
   justify-content: flex-end;
@@ -95,12 +120,12 @@ h1 { font: 600 14.5px "Segoe UI Variable Display", "Segoe UI", system-ui, sans-s
   height: 22px;
   margin-top: -1px;
   color: var(--ink);
-  font: 11px "Cascadia Mono", Consolas, monospace;
+  font: 600 11.5px Oxanium, monospace; font-variant-numeric:tabular-nums;
 }
-.slider input { position: absolute; inset: 25px 0 auto; appearance: none; width: 100%; height: 28px; margin: 0; cursor: pointer; }
+.slider input { position: absolute; inset: 27px 0 auto; appearance: none; width: 100%; height: 28px; margin: 0; cursor: pointer; }
 .slider input::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; }
 .slider input::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; }
-.flight-guide { top: 362px; color: var(--soft); }
+.flight-guide { color: var(--soft); }
 .look-guide { height: 24px; display: flex; align-items: center; gap: 8px; }
 .look-mouse { width: 17px; height: 24px; flex: none; }
 .flight-guide-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 6px; }
@@ -109,7 +134,7 @@ h1 { font: 600 14.5px "Segoe UI Variable Display", "Segoe UI", system-ui, sans-s
 .direction-keys { display: grid; grid-template-columns: repeat(3, 24px); gap: 4px; }
 .direction-keys .forward-key { grid-column: 2; }
 .direction-keys .forward-key + kbd { grid-column: 1; }
-.alternate-keys { font: 400 11px "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+.alternate-keys { font: 500 11px Oxanium, "Segoe UI", sans-serif; }
 .flight-key-actions { justify-items: stretch; grid-template-rows: repeat(3, 21px); gap: 11px; padding: 9px 5px 0 8px; }
 .flight-key-actions > div { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 6px; }
 .flight-key-actions kbd { justify-self: center; }
@@ -118,7 +143,7 @@ h1 { font: 600 14.5px "Segoe UI Variable Display", "Segoe UI", system-ui, sans-s
   width: 24px;
   height: 21px;
   place-items: center;
-  font: 600 11px "Cascadia Mono", Consolas, monospace;
+  font: 650 11px Oxanium, monospace;
   text-align: center;
 }
 .flight-guide .boost-guide kbd { width: 44px; }
@@ -129,13 +154,16 @@ h1 { font: 600 14.5px "Segoe UI Variable Display", "Segoe UI", system-ui, sans-s
 
 .panel-button { display: flex; gap: 6px; align-items: center; justify-content: center; border: 0; font-weight: 600; }
 .button-icon { width: 20px; height: 18px; flex: none; }
-.flight-actions { top: 545px; height: 34px; display: grid; grid-template-columns: 94px 1fr 1fr; gap: 6px; }
+.flight-actions { height: 66px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+.flight-actions button.panel-button { flex-direction:column; justify-content:flex-end; padding:0 0 7px; gap:0; }
+.flight-actions .button-icon { width:24px; height:21.6px; margin-bottom:11px; }
 .flight-actions .panel-button { padding: 0; white-space: nowrap; font-size: 12px; font-weight: 500; }
-.capture { top: 437px; height: 42px; color: #fff; }
+.capture { height: 42px; color: #fff; }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; color: var(--soft); }
 legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
-.palette-group { top: 18px; }
-.quality-group { top: 91px; }
+.quality-group { margin-bottom: 29px; }
+.quality-group legend { margin-bottom: 16px; }
+#generator-sliders { margin-bottom: 12px; }
 .segment-row { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; height: 34px; padding: 3px; }
 .segment-row button { min-width: 0; padding: 0 2px; border: 0; color: #94a3bf; font-size: 11.8px; font-weight: 600; white-space: nowrap; }
 .segment-row button[aria-pressed="true"] { color: #fff; }
@@ -166,7 +194,7 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 .music :focus-visible { outline: none; }
 .music-transport {
   display: grid;
-  grid-template-columns: repeat(3, 29px) 42px 28px minmax(22px, 54px);
+  grid-template-columns: repeat(3, 29px) 56px 28px minmax(22px, 54px);
   align-items: center;
   height: 28px;
 }
@@ -175,7 +203,7 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 .toast {
   z-index: 5;
   position: absolute;
-  inset: auto auto calc(var(--edge-inset) + var(--music-orbit) + 56px) 50%;
+  inset: auto auto calc(var(--gutter-y) + var(--edge-inset) + var(--music-orbit) + 56px) 50%;
   transform: translateX(-50%);
   padding: 11px 16px;
   border: 1px solid #9bd8ff70;
@@ -189,42 +217,86 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 .closed button { padding: 11px; min-width: 190px; }
 #error { color: #ffc0c6; }
 
-@media (max-width: 960px), (max-height: 680px) {
-  .interface { overflow: auto; }
-  .titlebar { overflow: hidden; }
-  .interface { scrollbar-gutter: stable both-edges; }
-  .interface::-webkit-scrollbar { width: 7px; }
-  .interface > * { pointer-events: auto; }
-}
-@media (max-width: 765px), (max-height: 714px) {
-  .titlebar { gap: 5px; }
-  .links { gap: 9px; padding-right: 3px; }
-  .window-actions { gap: 0; }
-  .action { width: 25px; }
-}
-@media (min-width: 671px) and (max-width: 960px) {
-  .music {
-    top: max(calc(var(--edge-inset) + var(--flight-menu-height) + 10px), calc(100dvh - var(--title-height) - var(--music-orbit) - 59px));
-    bottom: auto;
-  }
-}
-@media (max-width: 670px) {
-  #observatory { --edge-inset: 12px; }
-  .interface { display: grid; grid-template-columns: 1fr; gap: 12px; align-content: start; padding: var(--edge-inset); pointer-events: auto; }
-  .panel { position: relative; inset: unset; width: min(100%, 308px); }
-  .flight { max-width: 292px; }
-  .music { position: relative; inset: unset; transform: none; justify-self: center; width: min(100%, 292px); }
-  .generator { justify-self: end; }
-  .toast { bottom: 16px; }
+/* Toast and recovery controls remain within the visible part of a scrolled app. */
+@media (max-width: 959px), (max-height: 639px) {
+  .toast { position: fixed; bottom: 18px; }
   .closed { bottom: 50%; }
-  #chillzone { position: relative; order: -1; width: min(434px, 100%); justify-self: end; top: 0; }
 }
-@media (max-width: 560px) {
-  #observatory { --title-height: calc(var(--edge-inset) + var(--title-row-height) * 2 + 5px); }
-  .titlebar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: repeat(2, var(--title-row-height)); }
-  .links { grid-row: 2; grid-column: 1 / -1; padding-right: 0; }
-  .window-actions { grid-row: 1; grid-column: 3; }
-  .action { width: 24px; }
+#observatory:has(.interface[hidden]) .titlebar { flex-wrap: wrap; height: auto; gap: 6px; }
+#observatory:has(.interface[hidden]) .window-actions { margin-left: auto; }
+
+.portals { position:absolute; inset:7px 9px auto; display:flex; }
+.portal { display:flex; align-items:end; justify-content:center; padding:0 0 4px; height:64px; flex:1; border:none; font-size:11.5px; font-weight:600; color:var(--soft); }
+.portal:is(:hover,:focus-visible,[aria-pressed=true]) { color:#7fe4ff; }
+.tools { display:grid; gap:8px; color:var(--soft); }
+.tools .panel-button { height:32px; font-size:11.5px; padding:0; color:var(--ink); }
+.tools-row { display:grid; gap:8px 6px; align-items:center; }
+.tools > span { display:block; height:24px; line-height:24px; }
+
+.menu-search { position:absolute; inset:86px 17px auto; display:flex; align-items:center; gap:7px; height:30px; color:var(--soft); font-size:11.5px; }
+.menu-search input, .tools input[type=text] { min-width:0; flex:1; height:30px; padding:0 10px; border:0; border-radius:8px; }
+.panel:has(.page-portals) { padding-top:124px; }
+.page-portals { display:flex; height:48px; align-items:stretch; }
+.page-portal {
+  height:48px; flex:1 1 0; min-width:0; border:none; padding:0 0 5px;
+  display:flex; align-items:end; justify-content:center;
+  font-size:11.5px; font-weight:600; color:var(--soft);
 }
-@media (max-width: 385px) { h1 { font-size: 13px; } }
-@media (max-width: 345px) { .action { width: 22px; } #mark { width: 24px; } }
+.page-portal:is(:hover,:focus-visible,[aria-pressed=true]) { color:#91e7ff; }
+.loop-pages { position:relative; justify-content:space-between; align-items:center; }
+.loop-pages .page-portal { flex:0 0 32%; }
+.loop-pages .page-count {
+  position:absolute; inset:auto 32%; text-align:center; font-variant-numeric:tabular-nums;
+  color:var(--soft); font-size:11.5px; pointer-events:none; white-space:nowrap;
+}
+.tools .version-note { height:18px; line-height:18px; text-align:center; font-size:10.5px; }
+.tools .panel-button span { max-width:100%; overflow:hidden; white-space:nowrap; }
+
+.color-field { width:100%; display:block; touch-action:none; cursor:crosshair; margin:1px 0 7px; }
+.tools, .tools-row { grid-template-columns:minmax(0,1fr); min-width:0; }
+.tools > span { white-space:nowrap; overflow:hidden; font-size:12px; }
+.tools input[type=text] { min-width:0; width:100%; }
+.tools .panel-button { min-width:0; }
+.tools .panel-button[aria-pressed=true] { color:#97e6ff; }
+.tools .queue-item { justify-content:flex-start; padding-inline:10px; height:30px; }
+.tools .queue-item span:first-child { flex:1; text-align:left; }
+.tools .queue-item span:last-child { color:var(--soft); }
+.tools button:disabled { cursor:default; color:#8494ae; }
+
+.tools .slider + .panel-button { margin-top:3px; }
+.tools .flight-guide { margin:5px 0 7px; }
+
+.tools .queue-line .panel-button { height:30px; }
+.tools .queue-line .panel-button:last-child { font-size:11px; }
+
+.guide-link { background:none; padding:0; border:0; color:#99e8ff; }
+.guide-link:hover { color:white; }
+#tour {
+  position:absolute; opacity:0; z-index:5;
+  top:calc(var(--gutter-y) + var(--title-height) + 16px); width:334px; padding:15px;
+  pointer-events:auto; display:grid; gap:9px; font-size:12px;
+}
+#tour > span { display:block; min-width:0; }
+#tour > span:first-child { font-weight:650; font-size:13px; }
+#tour > span:nth-child(2) { min-height:48px; line-height:16px; }
+#tour .step-progress { height:2px; margin-block:5px; }
+#tour .panel-button { height:31px; padding:0; font-size:11.5px; }
+#tour[data-side="0"] { right:calc(var(--gutter-x) + 14px); }
+#tour[data-side="1"] { left:calc(var(--gutter-x) + 14px); }
+#tour[data-capturing] .panel-button:not(.capture) { display:none; }
+#tour[data-capturing] .capture { grid-column:1/-1; margin-top:14px; }
+#tour .capture { white-space:nowrap; }
+
+/* Keep an identical 16:9 composition in a small window, at high DPI and
+   in fullscreen. The GPU renders the scene and particle mask at 3840 × 2160. */
+#observatory:is(.recording,.fit-guide) {
+  position:fixed; left:50%; top:50%;
+  width:var(--guide-width,1536px); height:var(--guide-height,864px);
+  transform:translate(-50%,-50%) scale(var(--preview-scale));
+}
+#observatory.recording {
+  --edge-inset:16px;
+  --title-height:48px;
+  --music-orbit:207px;
+}
+.recording #chillzone { height:786px; }

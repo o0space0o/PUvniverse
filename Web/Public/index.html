@@ -7,6 +7,7 @@
   <meta name="description" content="Fly through the PUvniverse observatory in your browser.">
   <title>PUvniverse</title>
   <link rel="icon" href="./Star.png" type="image/png">
+  <link rel="preload" href="./Oxanium.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="./Observatory.css">
   <script type="module" src="./Observatory.js"></script>
 </head>
@@ -17,6 +18,7 @@
       <span id="mark" aria-hidden="true"></span>
       <h1><span data-particles>PUvniverse</span></h1>
       <nav class="links" aria-label="Resources">
+        <button type="button" class="guide-link" data-action="guide"><span data-particles>Guide</span></button>
         <a href="https://github.com/o0space0o/PUvniverse"><span data-particles>GitHub</span></a>
         <a href="mailto:o0webspace0o@gmail.com" aria-label="Email support" title="o0webspace0o@gmail.com"><span data-particles>Support</span></a>
         <span data-particles title="The optional Microsoft Store donation purchase is pending. The app is free on GitHub and in the browser.">Store pending</span>
@@ -87,10 +89,6 @@
         <input class="music-seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Track position" disabled>
       </section>
       <section id="generator" class="panel generator" aria-label="Universe settings">
-        <fieldset class="palette-group">
-          <legend><span data-particles>Palette</span></legend>
-          <div class="segment-row" id="palettes"></div>
-        </fieldset>
         <fieldset class="quality-group">
           <legend><span data-particles>Particle quality</span></legend>
           <div class="segment-row" id="qualities"></div>

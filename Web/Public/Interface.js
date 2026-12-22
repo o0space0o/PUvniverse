@@ -1,9 +1,11 @@
+import { bounds as box } from "./Layout.js";
 import { Chillzone } from "./Shared/Chillzone.js";
 import { Music } from "./Music.js";
+import { drawTarget } from "./Targets.js";
+import { smoke } from "./Smoke.js";
 
 // Canvas supplies the same color and coverage mask as Windows Direct2D.
 // The DOM controls remain the input targets and accessibility surface.
-const box = (element) => element.getBoundingClientRect();
 const visible = (element) => !element.hidden && element.getClientRects().length > 0;
 const ink = "#f2f6ff";
 const soft = "#a4b3ce";
@@ -61,7 +63,11 @@ function text(ctx, node, color) {
   const right = bounds.right - parseFloat(style.paddingRight);
   ctx.textAlign = style.textAlign === "center" || style.textAlign === "right" ? style.textAlign : "left";
   const x = ctx.textAlign === "center" ? (left + right) * .5 : ctx.textAlign === "right" ? right : left;
+  ctx.shadowColor="#020814";
+  ctx.shadowBlur=2;
   ctx.fillText(node.textContent, x, bounds.y + bounds.height * .5, right - left + 2);
+  ctx.shadowBlur=0;
+  ctx.shadowColor="transparent";
 }
 
 export function drawMark(ctx, { x, y, width }, time, accent = "#9cdcff") {
@@ -119,13 +125,29 @@ function vectorIcon(ctx, svg, color) {
   ctx.restore();
 }
 
-function focus(ctx, element) {
+// Keyboard focus follows the painted surface. Keep it inside the hit area
+// so adjacent segments never acquire a second outline.
+function focus(ctx, element, radius = 9, inset = 1.5) {
   if (!element.matches(":focus-visible")) return;
-  const { x, y, width, height } = box(element);
+  const b = box(element);
+  const x = b.x+inset, y = b.y+inset, w = b.width-inset*2, h = b.height-inset*2;
+  if (w < 2 || h < 2) return;
   ctx.save();
-  ctx.setLineDash([1, 2]);
-  rounded(ctx, x - 1, y - 1, width + 2, height + 2, 5, null, cyan);
+  ctx.lineWidth = 1.35;
+  const rim = gradient(ctx,x,y,x+w,y+h,[[0,"#b5fbff"],[.56,"#61d6ff"],[1,"#b8a2ff"]]);
+  rounded(ctx,x,y,w,h,Math.min(radius,h/2),"#66ddff13",rim);
   ctx.restore();
+}
+
+function portalState(ctx, button, opacity) {
+  const b = box(button);
+  const current = button.getAttribute("aria-pressed") === "true";
+  if (current || button.matches(":hover,:focus-visible")) {
+    const tint = current ? "#65ceff32" : "#7adfff17";
+    const fill = gradient(ctx,b.x,b.y,b.x,b.bottom,[[0,"#66ddff03"],[1,tint]]);
+    rounded(ctx,b.x+2.5,b.y+1.5,b.width-5,b.height-3,11,fill,null,opacity+.15);
+  }
+  focus(ctx,button,11,2.5);
 }
 
 function titleIcon(ctx, action, x, y, color, hidden) {
@@ -168,8 +190,18 @@ function titleIcon(ctx, action, x, y, color, hidden) {
   }
 }
 
-function panelBackground(ctx, panel, opacity) {
+function panelBackground(ctx, panel, opacity, time) {
   const { x, y, width, height } = box(panel);
+  const passage=Number(panel.dataset.passage || 0);
+  // Round the stationary header into a cap as the backing enters the portal.
+  if(passage>0) {
+    ctx.save();
+    ctx.beginPath();
+    const dock=Number(panel.dataset.dock);
+    ctx.roundRect(x,y,width,dock,16*passage);
+    ctx.rect(x,y+dock,width,height-dock);
+    ctx.clip();
+  }
   for (let layer = 0; layer < 7; layer++) {
     const spread = 2 + layer * 1.7;
     const shadow = opacity * .06 * (1 - layer / 7) ** 1.65;
@@ -180,8 +212,12 @@ function panelBackground(ctx, panel, opacity) {
   ctx.globalAlpha = opacity;
   rounded(ctx, x, y, width, height, 16, fill);
   ctx.globalAlpha = 1;
+  smoke(ctx,x,y,width,height,time,panel.id==="flight" ? 0 : 257);
   rounded(ctx, x + .5, y + .5, width - 1, height - 1, 16, null, border);
-  if (panel.id === "flight") return;
+  if(passage>0) ctx.restore();
+  separator(ctx,x+18,y+76,width-36);
+  for (const button of panel.querySelectorAll(".portal,.page-portal")) portalState(ctx,button,opacity);
+  if (!panel.querySelector(".quality-group")) return;
   const quality = box(panel.querySelector(".quality-group"));
   separator(ctx, x + 18, quality.bottom + 13, width - 36);
 }
@@ -214,7 +250,7 @@ function slider(ctx, control, opacity) {
   const pill = box(control.querySelector("output"));
   const input = control.querySelector("input");
   const { x, y, width, height } = box(input);
-  const hover = input.matches(":hover, :active");
+  const hover = input.matches(":hover,:active,:focus-visible");
   const warm = control.classList.contains("warm");
   const first = warm ? "#ffd18a" : cyan;
   const last = warm ? "#ff8b7a" : "#9c8bff";
@@ -231,7 +267,13 @@ function slider(ctx, control, opacity) {
   dot(ctx, thumb, cy, 9.2, first + (hover ? "c2" : "5c"));
   dot(ctx, thumb, cy, 8.1, "#152033");
   dot(ctx, thumb, cy, hover ? 6.7 : 6.2, "#f8fbfffa");
-  focus(ctx, input);
+  if (input.matches(":focus-visible")) {
+    ctx.beginPath();
+    ctx.arc(thumb,cy,12,0,Math.PI*2);
+    ctx.strokeStyle=first;
+    ctx.lineWidth=1.5;
+    ctx.stroke();
+  }
 }
 
 function panelButton(ctx, button, opacity) {
@@ -246,9 +288,9 @@ function panelButton(ctx, button, opacity) {
     rounded(ctx, x, y, width, height, 12, fill, "#ffffff3d", opacity);
     line(ctx, "#ffffff2e", 1, [x + 14, y + 1.2], [x + width - 14, y + 1.2]);
   } else {
-    rounded(ctx, x, y, width, height, 10, pressed ? "#ffffff1f" : hover ? "#ffffff18" : "#ffffff0a", hover ? "#ffffff30" : "#ffffff16", opacity);
+    rounded(ctx, x, y, width, height, 10, button.getAttribute("aria-pressed")==="true" ? "#438cff65" : pressed ? "#ffffff1f" : hover ? "#ffffff18" : "#ffffff0a", hover ? "#ffffff30" : "#ffffff16", opacity);
   }
-  focus(ctx, button);
+  focus(ctx, button, button.classList.contains("capture") ? 10 : 8);
   const icon = button.querySelector("svg");
   if (icon) vectorIcon(ctx, icon, button.classList.contains("reset") ? soft : "#fff");
 }
@@ -270,6 +312,16 @@ export class ParticleInterface {
     this.context = this.canvas.getContext("2d");
     this.title = main.querySelector(".titlebar");
     this.chrome = main.querySelector(".interface");
+    this.scrollbars = ["horizontal","vertical"].map((axis,i)=>{
+      const bar=document.createElement("input");
+      bar.type="range";
+      bar.className="view-scroll "+axis;
+      bar.setAttribute("aria-label",i ? "Scroll vertically" : "Scroll horizontally");
+      bar.hidden=true;
+      bar.oninput=()=>{ document.body[i ? "scrollTop" : "scrollLeft"]=bar.valueAsNumber; };
+      main.append(bar);
+      return bar;
+    });
     this.universe = main.querySelector("#generator");
     this.zone = main.querySelector("#chillzone");
     this.music = new Music(main.querySelector("#music"));
@@ -277,10 +329,15 @@ export class ParticleInterface {
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     this.chillzone = new Chillzone(this.zone, url);
     this.menu = "universe";
-    this.positions = new Map();
+    this.positions = new WeakMap();
+  }
+
+  revealRight() {
+    document.body.scrollTo(document.body.scrollWidth,0);
   }
 
   select(menu, reduced) {
+    if (!this.chrome.hidden) this.revealRight();
     if (reduced) {
       this.transition = null;
       this.zone.inert = this.universe.inert = false;
@@ -308,9 +365,6 @@ export class ParticleInterface {
     else this.chillzone.open();
     this.title.querySelector('[data-action="chillzone"]').setAttribute("aria-pressed", String(!this.zone.hidden));
     this.title.querySelector('[data-action="universe"]').setAttribute("aria-pressed", String(this.zone.hidden));
-    if (this.main.clientWidth <= 670) {
-      this.chrome.scrollTop = this.zone.hidden ? this.universe.offsetTop - 12 : 0;
-    }
   }
 
   updateTransition(reduced) {
@@ -365,12 +419,14 @@ export class ParticleInterface {
         const pressed = button.matches(":active");
         if (hot || pressed) rounded(ctx, x + 1, y + 1, width - 2, height - 2, 8, null, pressed ? "#7fe4ffed" : "#7fe4ffad");
         const hidden = this.chrome.hidden;
-        const selected = button.getAttribute("aria-pressed") === "true";
+        const selected = this.tour?.restore && ["chillzone","universe"].includes(button.dataset.action) ?
+          button.dataset.action === (this.zone.hidden ? "universe" : "chillzone") :
+          button.getAttribute("aria-pressed") === "true";
         const tint = button.dataset.action === "chillzone" ? cyan : "#d0a6ff";
         titleIcon(ctx, button.dataset.action, x + width / 2, y + height / 2, selected ? tint : hot ? ink : "#f2f6ffc2", hidden);
         focus(ctx, button);
       }
-      for (const link of this.title.querySelectorAll(".links a")) focus(ctx, link);
+      for (const link of this.title.querySelectorAll(".links a,.links button")) focus(ctx, link, 7, -4);
     }
     if (visible(this.chrome)) {
       const clip = box(this.chrome);
@@ -378,19 +434,37 @@ export class ParticleInterface {
       ctx.beginPath();
       ctx.rect(clip.x, clip.y, clip.width, clip.height);
       ctx.clip();
-      for (const panel of this.chrome.querySelectorAll(".panel:not([hidden])")) this.panel(panel, reduced ? Infinity : dt, flight, opacity);
+      const flightPanel=this.main.querySelector("#flight");
+      const roomGrid=visible(this.zone) && this.chillzone.room.limit>1 &&
+        (this.chillzone.page===1 || this.chillzone.room.watched.length);
+      const touring=this.guide && !this.guide.hidden;
+      const rightLesson=touring && this.guide.dataset.side==="1";
+      const cover=rightLesson || !!roomGrid && box(this.zone).x-box(flightPanel).right<425;
+      if (flightPanel.dataset.covered!==String(cover)) {
+        flightPanel.dataset.covered=String(cover);
+        if (!this.chrome.hidden) flightPanel.inert=cover;
+      }
+      for (const panel of this.chrome.querySelectorAll(".panel:not([hidden])"))
+        if(panel===flightPanel?!cover:!touring || rightLesson) this.panel(panel, reduced ? Infinity : dt, flight, opacity, reduced ? 0 : time);
       if (visible(this.zone)) {
         const rect = box(this.zone);
         ctx.save();
         ctx.translate(rect.x, rect.y);
-        this.chillzone.render(ctx, rect.width, rect.height, time, opacity);
+        const deck=box(this.main.querySelector("#flight"));
+        const inGrid=this.chillzone.room.limit>1;
+        const safeWidth=rect.x-deck.right-5;
+        const space=inGrid && safeWidth<420 && !touring;
+        const gridWidth=Math.max(0,space?rect.x-clip.left-12:touring?rect.x-box(this.guide).right-6:safeWidth);
+        this.chillzone.render(ctx, rect.width, rect.height, time, opacity, {
+          speed:touring && this.music.settings.portalSpeed ? Math.max(1,this.music.settings.portalSpeed) : this.music.settings.portalSpeed,
+          smoke,pagePortals:true,gridWidth,gridHeight:Math.min(rect.height-110,box(this.music.orbit).top-rect.top-8)
+        });
         ctx.restore();
       }
       this.drawMusic(reduced);
       ctx.restore();
-      this.scrollbar(clip, opacity);
     }
-    for (const element of this.main.querySelectorAll(".toast:not(#error)")) {
+    if (!this.tour?.recording) for (const element of this.main.querySelectorAll(".toast:not(#error)")) {
       if (!visible(element)) continue;
       const { x, y, width, height } = box(element);
       ctx.globalAlpha = opacity;
@@ -400,12 +474,48 @@ export class ParticleInterface {
       for (const button of element.querySelectorAll("button")) panelButton(ctx, button, opacity);
       for (const node of element.querySelectorAll("[data-particles]")) text(ctx, node);
     }
+    if(this.guide && !this.guide.hidden) {
+      const card=this.guide,b=box(card);
+      // In an exported clip the guide ends directly below its progress bar.
+      const recording = this.tour.recording;
+      const rail=box(this.tour.track);
+      const height = recording ? rail.bottom - b.top + 15 : b.height;
+      rounded(ctx,b.x,b.y,b.width,height,16,"#071426f5",null,Math.min(.99,opacity+.38));
+      smoke(ctx,b.x,b.y,b.width,height,reduced?0:time,143);
+      rounded(ctx,b.x,b.y,b.width,height,16,null,"#92e9ff70");
+      text(ctx,card.firstChild,cyan);
+      const help=card.children[1], area=box(help);
+      ctx.font='540 12px Oxanium,"Segoe UI",sans-serif';
+      ctx.textAlign="left";ctx.textBaseline="middle";
+      ctx.fillStyle=ink;
+      let y=area.y+8, line="";
+      for(const word of help.textContent.split(" ")) {
+        if(ctx.measureText(line+word).width>area.width) {
+          ctx.fillText(line,area.x,y);line="";y+=16;
+        }
+        line+=word+" ";
+      }
+      ctx.fillText(line,area.x,y);
+      rounded(ctx,rail.x,rail.y,rail.width,rail.height,1,"#a4b3ce44");
+      const fill=rail.width*this.tour.progress;
+      if(fill>1) rounded(ctx,rail.x,rail.y,fill,rail.height,1,cyan);
+      for(const button of card.querySelectorAll("button")) {
+        if (!visible(button)) continue;
+        panelButton(ctx,button,.9);
+        if (recording) {
+          const r = box(button);
+          this.tour.cancelBounds = {x:r.x-5,y:r.y-5,width:r.width+10,height:r.height+10};
+        }
+        text(ctx,button.firstChild,button.disabled?soft:ink);
+      }
+    }
     if (orbits) ctx.drawImage(orbits, 0, 0, this.main.clientWidth, this.main.clientHeight);
+    this.drawScrollbars();
     return this.canvas;
   }
 
-  frameElectron(reduced) {
-    this.electronFrame = this.music.orbitFrame(reduced);
+  frameElectron(reduced, dt) {
+    this.electronFrame = this.music.orbitFrame(reduced, dt);
   }
 
   drawMusic(reduced) {
@@ -419,7 +529,7 @@ export class ParticleInterface {
     for (const button of music.host.querySelectorAll("button")) {
       const bounds = box(button), icon = button.dataset.icon;
       const active = button.matches(":hover,:focus-visible");
-      const x = icon === "repeat" ? bounds.x + 10 : bounds.x + bounds.width / 2;
+      const x = icon === "repeat" ? bounds.x + 12 : bounds.x + bounds.width / 2;
       const y = bounds.y + bounds.height / 2;
       const color = (icon === "repeat" && music.repeat) || icon === "pause" || icon === "play" ? cyan :
         icon === "muted" ? "#ffaa9b" : soft;
@@ -432,13 +542,17 @@ export class ParticleInterface {
       ctx.lineWidth = active ? 1.65 : 1.35;
       ctx.stroke(musicIcons[icon]);
       if (icon === "repeat") {
-        ctx.font = "600 10.5px Segoe UI";
+        ctx.font = "600 12.5px Oxanium, sans-serif";
+        ctx.letterSpacing = "0.9px";
         ctx.textBaseline = "middle";
         ctx.textAlign = "left";
         const mode = ["Off", "One", "All"][music.repeat];
-        ctx.strokeText(mode, 8, 0);
+        ctx.strokeStyle = "#030916dd";
+        ctx.lineWidth = 2.5;
+        ctx.lineJoin = "round";
+        ctx.strokeText(mode, 12, 0);
         ctx.fillStyle = active ? ink : color;
-        ctx.fillText(mode, 8, 0);
+        ctx.fillText(mode, 12, 0);
       }
       if (active) {
         dot(ctx, -3, 9, .8, cyan);
@@ -460,10 +574,11 @@ export class ParticleInterface {
         const hot = control.matches(":hover,:focus-visible");
         dot(ctx, thumb, y, hot ? 4.4 : 3.3, "#142643");
         dot(ctx, thumb, y, hot ? 3.1 : 2.4, hot ? cyan : ink);
+        if (control.matches(":focus-visible")) rounded(ctx,thumb-6.5,y-6.5,13,13,6.5,null,cyan);
       }
     }
     if (status) {
-      ctx.font = '11px "Cascadia Mono", Consolas, monospace';
+      ctx.font = "600 11.5px Oxanium, monospace";
       ctx.textBaseline = "middle";
       ctx.textAlign = "center";
       ctx.strokeStyle = "#030916";
@@ -474,9 +589,35 @@ export class ParticleInterface {
     }
   }
 
-  panel(panel, dt, flight, opacity) {
+  panel(panel, dt, flight, opacity, time) {
     const ctx = this.context;
-    panelBackground(ctx, panel, opacity);
+    panelBackground(ctx, panel, opacity, time);
+    for (const field of panel.querySelectorAll('input[type="search"],input[type="text"]')) {
+      const {x,y,width,height}=box(field);
+      const active=field===document.activeElement;
+      rounded(ctx,x,y,width,height,8,"#101a32",active?cyan:"#ffffff20",opacity);
+      ctx.font='540 12px Oxanium,"Segoe UI",sans-serif';
+      ctx.fillStyle=active?cyan:soft;
+      ctx.textBaseline="middle";
+      ctx.textAlign="left";
+      const content=field.value || (active?"":field.placeholder);
+      const position=field.selectionStart??content.length;
+      const scale=Math.min(1,(width-21)/Math.max(ctx.measureText(content).width,1));
+      ctx.save();
+      ctx.translate(x+10,y+height/2);
+      ctx.scale(scale,1);
+      const cursor=ctx.measureText(content.slice(0,position)).width;
+      if(active && field.selectionEnd!==position) {
+        ctx.fillStyle="#387ee673";
+        ctx.fillRect(cursor,-9,ctx.measureText(content.slice(position,field.selectionEnd)).width,18);
+        ctx.fillStyle=cyan;
+      } else if(active) ctx.fillRect(cursor,-7,1/scale,14);
+      ctx.fillText(content,0,0);
+      ctx.restore();
+    }
+    for (const wheel of panel.querySelectorAll("canvas")) {
+      const b=box(wheel);ctx.drawImage(wheel,b.x,b.y,b.width,b.height);
+    }
     for (const control of panel.querySelectorAll(".toggle")) {
       const { x, y, width, height } = box(control.querySelector("i"));
       const active = this.move(control, Number(control.getAttribute("aria-checked") === "true"), dt);
@@ -492,7 +633,7 @@ export class ParticleInterface {
       const thumb = x + 12 + (width - 24) * eased;
       dot(ctx, thumb, y + height / 2 + .8, 8, "#0004");
       dot(ctx, thumb, y + height / 2, 8, eased > .5 ? "#fff" : "#e4ecfa");
-      focus(ctx, control);
+      if (control.matches(":focus-visible")) rounded(ctx,x-2.5,y-2.5,width+5,height+5,15,null,cyan);
     }
     for (const row of panel.querySelectorAll(".segment-row")) {
       const { x, y, width, height } = box(row);
@@ -504,15 +645,21 @@ export class ParticleInterface {
         if (index !== selected && button.matches(":hover")) {
           rounded(ctx, x + 4 + index * segment, y + 4, segment - 2, height - 8, 7.5, "#ffffff0e", null, opacity);
         }
-        focus(ctx, button);
       });
       const knob = x + 3 + this.move(row, selected, dt) * segment;
-      rounded(ctx, knob - 1, y + 5, segment + 2, height - 4, 9, "#3d6bff29", null, opacity);
+      rounded(ctx, knob - .5, y + 3, segment + 1, height - 5, 9, "#3d6bff29", null, opacity);
       const fill = gradient(ctx, knob, y + 3, knob + 6, y + height - 3, [[0, "#4e94ff7a"], [.55, "#4a6eea61"], [1, "#7659e857"]]);
-      rounded(ctx, knob, y + 3, segment, height - 6, 8, fill, "#a5d6ff7a", opacity);
+      rounded(ctx, knob+.5, y + 3.5, segment-1, height - 7, 7.5, fill, "#a5d6ff7a", opacity);
+      for (const button of buttons) focus(ctx,button,7,1);
     }
     for (const control of panel.querySelectorAll(".slider")) slider(ctx, control, opacity);
     for (const button of panel.querySelectorAll(".panel-button")) panelButton(ctx, button, opacity);
+    for (const button of panel.querySelectorAll(".flight-actions button")) {
+      const kind=button.dataset.action, b=box(button);
+      if (kind==="reset") continue;
+      const aimed=this.aim?.kind===kind && this.aim.until>performance.now();
+      drawTarget(ctx,kind,{x:b.x,y:b.y+4,width:b.width,height:40},time,opacity,button.matches(":hover,:focus-visible"),aimed);
+    }
     const guide = panel.querySelector(".flight-guide");
     if (guide) flightGuide(ctx, guide, flight, opacity);
     for (const node of panel.querySelectorAll("[data-particles]")) {
@@ -520,14 +667,29 @@ export class ParticleInterface {
     }
   }
 
-  scrollbar(clip, opacity) {
-    const { clientHeight, scrollHeight, scrollTop } = this.chrome;
-    if (scrollHeight <= clientHeight + 1) return;
-    const ctx = this.context;
-    const x = clip.right - 7;
-    const thumb = Math.max(25, clip.height * clientHeight / scrollHeight);
-    const y = clip.y + (clip.height - thumb) * scrollTop / (scrollHeight - clientHeight);
-    rounded(ctx, x, clip.y, 7, clip.height, 3.5, "#11182a", null, opacity);
-    rounded(ctx, x + 1, y, 5, thumb, 2.5, "#617396", "#bfd3ff80");
+  // Match the native range hit area to the thumb painted in the particle mask.
+  drawScrollbars() {
+    const view=document.body, ctx=this.context;
+    for (const [vertical,bar] of this.scrollbars.entries()) {
+      const size=vertical ? view.clientHeight : view.clientWidth;
+      const full=vertical ? view.scrollHeight : view.scrollWidth;
+      const hidden=this.chrome.hidden || this.tour?.recording || full<=size;
+      if (hidden!==bar.hidden) bar.hidden=hidden;
+      if (hidden) continue;
+      const pos=vertical ? view.scrollTop : view.scrollLeft;
+      const b=box(bar), length=vertical ? b.height : b.width;
+      const thumb=Math.min(length,Math.max(28,length*size/full));
+      if (bar.max!==String(full-size)) bar.max=String(full-size);
+      if (bar.valueAsNumber!==Math.round(pos)) bar.value=String(Math.round(pos));
+      if (bar.style.getPropertyValue("--thumb")!==thumb+"px") bar.style.setProperty("--thumb",thumb+"px");
+      const at=(length-thumb)*Math.max(0,Math.min(1,pos/(full-size)));
+      const active=bar.matches(":hover,:focus-visible,:active");
+      const draw=(offset,span,fill,border)=>{
+        if (vertical) rounded(ctx,b.x+3.5,b.y+offset,7,span,3.5,fill,border);
+        else rounded(ctx,b.x+offset,b.y+3.5,span,7,3.5,fill,border);
+      };
+      draw(0,length,"#0a1429de","#8199c658");
+      draw(at,thumb,active?"#6cdbff":"#7088b8",active?"#ccf8ff":"#c7e4ffb0");
+    }
   }
 }

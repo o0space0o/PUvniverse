@@ -1,17 +1,14 @@
 # PUvniverse
 
-**[Download the flight recording](Media/PUvniverse%20recording.mp4?raw=true)** (MP4 · 1:11 · 54.6 MiB) · [Fly in your browser](https://o0space0o.app/) · [Windows downloads](#windows)
+**[Fly in your browser](https://o0space0o.app/)** · [Browser guide](Guide.md) · [Windows downloads](#windows)
 
-![PUvniverse flight controls, star field and music visualizer on Windows](Media/PUvniverse%20Windows.png)
+Explore a different universe on each flight. Open the black hole menus in the browser to shape the stars and clouds, build a local playlist or record a 4K music video. Choose **Guide** for a tour that restores your settings when you finish.
 
-<a href="Media/PUvniverse%20Chillzone.png"><img src="Media/PUvniverse%20Chillzone.png" alt="PUvniverse with the Chillzone panel open" width="49%"></a>
-<a href="Media/PUvniverse%204K%20scene.png"><img src="Media/PUvniverse%204K%20scene.png" alt="PUvniverse scene exported at 3840 × 2160" width="49%"></a>
-
-The screenshots and recording may differ from the latest build.
+The browser starts with **High** particle quality. The current [Windows release](https://github.com/o0space0o/PUvniverse/releases/latest) has its own controls and starts in Ultra on the GPU.
 
 ## Windows
 
-Choose the build for your Windows 11 PC. Both executables contain the shaders, icon and manifest. The universe runs offline with Direct3D 11 and the Windows imaging and text libraries. The default profile is Ultra. Optional Chillzone sessions use an internet connection and the Windows WebView2 Runtime.
+Choose the build for your Windows 11 PC. Both executables contain the shaders, icon and manifest. The universe runs offline with Direct3D 11 and the Windows imaging and text libraries. Optional Chillzone sessions use an internet connection and the Windows WebView2 Runtime.
 
 - [Download the Windows x64 build](https://github.com/o0space0o/PUvniverse/releases/latest/download/PUvniverse-x64.exe) for Intel and AMD PCs.
 - [Download the Windows ARM64 build](https://github.com/o0space0o/PUvniverse/releases/latest/download/PUvniverse-arm64.exe) for Arm PCs.
@@ -57,6 +54,8 @@ Select **Binary star** or **Black hole** beside **Reset view** to turn toward th
 
 ## Particle interface
 
+In the browser, choose **Guide** in the title bar for a hands-on tour. The [complete guide](Guide.md) covers the menu portals, sky controls, music library, 4K video export and Chillzone.
+
 Tiny, sharp particles form the title, controls, panel surfaces, labels, slider tracks and values, and status messages. Adjustable backings help keep menu lettering steady over bright stars. The transparent title bar uses localized contrast around lettering and symbols.
 
 When you adjust a slider, a brief cluster of orbiting particles follows the thumb. Both versions respect the system’s reduced-motion preference.
@@ -67,13 +66,15 @@ Music starts with **Return to my name**, followed by **Verdwaald in de ruimte**,
 
 The electron floats above the controls. Three outer arms, three crossing filaments and three inner coils carry 90 persistent sparks. Bass moves the orbits outward, mids change how their filaments braid, and treble lights the sparks. Stereo width changes the tilt. The whole cloud spins in three dimensions and rolls through a half turn in a motion inspired by the Dzhanibekov effect. Bass and beats drive the timing of each turn, and sudden attacks brighten the sparks. The whole structure keeps moving through track changes. The visualizer follows the audio even at zero volume and respects reduced motion.
 
-Both versions use `Shared/Electron.hlsl`. The shader projects each tilted plane in perspective and tracks the strands in circular coordinates so their paths join across a full turn. The Windows build includes all six tracks for offline listening.
+The browser uses `Web/Modules/Electron.hlsl` and Windows uses `Shared/Electron.hlsl`. The shader projects each tilted plane in perspective and tracks the strands in circular coordinates so their paths join across a full turn. The Windows build includes all six tracks for offline listening.
 
-Use **Overlay opacity** in the left menu to set the panel and Chillzone backdrops from 20% to 80%. The default is 50%.
+In the browser, use **Camera → Overlay opacity** in the left menu to set the panel and Chillzone backdrops from 20% to 80%. The default is 50%.
 
 ## Chillzone
 
-Select the speech bubble beside the universe settings button to join the public room. Each participant has a temporary particle symbol. Everyone in the room can read your messages and watch your public stream. Open **Live** to browse the scrollable list of cameras and screen shares. Use the page arrows to browse, or **Shuffle** to mix the order. The feed you’re watching stays pinned while you browse.
+Select the speech bubble beside the universe settings button to join the public room. Chillzone assigns a guest name and a particle symbol. In the browser, open **Guest** to [manage a hidden hint and find an online guest](Guide.md#guest-names-and-hidden-hints). Everyone in the room can read your messages and watch your public stream. Open **Live** to browse the scrollable list of cameras and screen shares. Browse with the page controls or use **Shuffle** to mix the order. The browser shows numbered portals for up to five pages, then **Previous** and **Next** with a page count. The feed you’re watching stays pinned while you browse.
+
+The browser’s **Grid** shows eight equal views, four larger views alongside six smaller ones, or twelve small views. Drag to swap feeds and click to pin them. The Previous and Next portals change the unpinned views. [Learn how to arrange the grid](Guide.md#arranging-the-grid).
 
 **Join voice** shares your microphone. **Go live** shares your camera, and **Share screen** opens the screen picker. Confirm each source separately. Switch to universe settings or hide the interface to leave the room and stop sharing.
 

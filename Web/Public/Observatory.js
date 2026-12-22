@@ -1,3 +1,10 @@
+import { formatSettings, parseSettings, settingsLimit } from "./Settings.js";
+import { choose, download } from "./Files.js";
+import {Guide} from "./Guide.js";
+import {Video} from "./Video.js";
+import {Library} from "./Library.js";
+import {colors, restoreColors} from "./Colors.js";
+import { Portals, defaults, preferences, ink, action, group } from "./Portals.js";
 import { Renderer } from "./Renderer.js";
 import { Camera, Universe, profiles } from "./Universe.js";
 import { ParticleInterface } from "./Interface.js";
@@ -14,24 +21,22 @@ const toast = byId("toast");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const openingDuration = 14000;
 const defaultFov = 80;
-const settings = { quality: 1, palette: 3, speed: 10, fov: defaultFov, motion: 1,
-  overlayOpacity: .5, density: 1, stars: 1, exposure: 0, bloom: 0.55, autoFlight: true, paused: motion.matches, hidden: false };
+const settings = { ...defaults(), cloudTime:0,colors:[0x2149ff,0xaedfff,0xff963a,0xff4180], quality: 0, palette: 3, speed: 10, fov: defaultFov,
+  density: 1, stars: 1,  autoFlight: true, paused: motion.matches, hidden: false };
+const saveControls=preferences(settings);
+restoreColors(settings);
+const colorState={};
 const sliderGroups = [
   ["flight-sliders", [
     ["speed", "Flight speed", 4, 160, (value) => `${value.toFixed(0)} u/s`],
     ["fov", "Field of view", defaultFov, 1.5 * defaultFov, (value) => `${Math.round(200 * (value / defaultFov - 1))}%`],
-    ["motion", "Motion speed", 0, 2.5, (value) => `${value.toFixed(2)}×`, true],
-    ["overlayOpacity", "Overlay opacity", .2, .8, (value) => `${Math.round(value * 100)}%`],
   ]],
   ["generator-sliders", [
     ["density", "Volumetric density", 0.45, 1.55, (value) => `${value.toFixed(2)}×`],
     ["stars", "Star richness", 0.35, 1.65, (value) => `${value.toFixed(2)}×`],
-    ["exposure", "Exposure", -2, 2, (value) => `${value >= 0 ? "+" : ""}${value.toFixed(2)} EV`, true],
-    ["bloom", "Bloom", 0, 1.4, (value) => value.toFixed(2), true],
   ]],
 ];
 const segments = [
-  ["palettes", "palette", ["Nursery", "Verdant", "Ember", "Adaptive"]],
   ["qualities", "quality", profiles.map((profile) => profile.name)],
 ];
 
@@ -42,8 +47,11 @@ function dotLabel(text) {
   return label;
 }
 
+const refreshBase=[];
 for (const [id, key, labels] of segments) {
   const row = byId(id);
+  const refresh=()=>[...row.children].forEach((button,i)=>button.setAttribute("aria-pressed",i===settings[key]));
+  refreshBase.push(refresh);
   for (const [index, label] of labels.entries()) {
     const button = document.createElement("button");
     button.type = "button";
@@ -52,7 +60,7 @@ for (const [id, key, labels] of segments) {
     button.addEventListener("click", () => {
       if (settings[key] === index) return;
       settings[key] = index;
-      for (const [slot, sibling] of Array.from(row.children).entries()) sibling.setAttribute("aria-pressed", String(slot === index));
+      refresh();
       invalidate();
     });
     row.append(button);
@@ -60,7 +68,10 @@ for (const [id, key, labels] of segments) {
 }
 
 for (const [id, controls] of sliderGroups) {
-  for (const [key, name, min, max, format, warm] of controls) {
+  for (const spec of controls) refreshBase.push(makeSlider(byId(id),...spec));
+}
+
+function makeSlider(parent,key,name,min,max,format,warm) {
     const slider = document.createElement("div");
     slider.className = warm ? "slider warm" : "slider";
     const label = document.createElement("label");
@@ -76,10 +87,14 @@ for (const [id, controls] of sliderGroups) {
     const steps = key === "fov" ? 100 : 1000;
     input.min = "0";
     input.max = String(steps);
-    const initial = key === "speed" ? Math.log(settings[key] / min) / Math.log(max / min) : (settings[key] - min) / (max - min);
-    let previous = initial;
-    input.value = String(Math.round(initial * steps));
-    input.setAttribute("aria-valuetext", format(settings[key]));
+    let previous;
+    const sync=()=>{
+      previous=key==="speed" ? Math.log(settings[key]/min)/Math.log(max/min) : (settings[key]-min)/(max-min);
+      input.value=String(Math.round(previous*steps));
+      input.setAttribute("aria-valuetext",format(settings[key]));
+      setLabel(value,format(settings[key]));
+    };
+    sync();
     input.addEventListener("input", () => {
       const ratio = input.valueAsNumber / steps;
       if (!motion.matches && Math.abs(previous - ratio) >= 0.0001) {
@@ -87,6 +102,7 @@ for (const [id, controls] of sliderGroups) {
       }
       previous = ratio;
       settings[key] = key === "speed" ? min * (max / min) ** ratio : min + (max - min) * ratio;
+      saveControls();
       setLabel(value, format(settings[key]));
       input.setAttribute("aria-valuetext", format(settings[key]));
       invalidate();
@@ -98,12 +114,13 @@ for (const [id, controls] of sliderGroups) {
       input.dispatchEvent(new Event("input"));
     }, { passive: false });
     slider.append(label, output, input);
-    byId(id).append(slider);
-  }
+    parent.append(slider);
+    return sync;
 }
 
 const camera = new Camera();
-const universe = new Universe(settings.palette);
+let universe = new Universe(settings.palette, settings);
+particleInterface.music.settings = settings;
 let pointerY = -100;
 const keys = new Set();
 const movement = new Set(["w", "a", "s", "d", "e", "q", " ", "control", "shift", "arrowup", "arrowleft", "arrowdown", "arrowright"]);
@@ -122,6 +139,67 @@ let opening = !motion.matches;
 let openingTime = 0;
 let openingFrame;
 
+const flightSwitches = new Map([...document.querySelectorAll(".toggle")].map(b=>[b.dataset.action,b]));
+const movie=new Video(particleInterface.music,()=>({camera,universe,time}),show);
+const library=new Library(particleInterface.music,show);
+function importSettings(body,refresh) {
+  choose(".puvsettings",false,async file=>{
+    if (file.size>settingsLimit) throw Error("Settings file too large");
+    const values=parseSettings(await file.text());
+    if (!body.isConnected || settings.touring) return;
+    Object.assign(settings,values);
+    controlOrbits.clear();
+    delete colorState.before;
+    for (const sync of refreshBase) sync();
+    for (const key of flightSwitches.keys()) setSwitch(key,settings[key]);
+    const left=portals.panels[0];
+    if (["Camera","Electron"].includes(left.selected) && (left.elapsed===1 || left.swapped)) left.swap();
+    refresh();
+    saveControls();
+    show("Settings imported");
+  },show);
+}
+
+const portals = new Portals(settings,makeSlider,openPage,invalidate,saveControls);
+function openPage(name,body,leaf,refresh,listPages) {
+  if(name==="Video") movie.open(body,refresh);
+  if(name==="Music") library.open(body,leaf,refresh,listPages);
+  if(name==="Colors") colors(settings,body,refresh,show,invalidate,colorState);
+  if(name==="Universe") {
+    const change=seeds=>{
+      universe=new Universe(settings.palette,settings,seeds);
+      reset();
+      refresh();
+    };
+    action(body,"New environment",()=>change());
+    const row=group(body,2);
+    action(row,"Save environment",()=>{
+      try {
+        localStorage.setItem("PUvniverse sky",JSON.stringify([universe.particleSeed,universe.regionSeed,...universe.abundance]));
+        show("Environment saved on this device");
+      } catch {show("Cannot save this environment");}
+    });
+    action(row,"Load environment",()=>{
+      try {
+        const data=JSON.parse(localStorage.getItem("PUvniverse sky"));
+        if (!Array.isArray(data)||data.length!==4||!data.slice(0,2).every(v=>Number.isInteger(v)&&v>=0&&v<=4294967295)||
+            !data.slice(2).every(v=>Number.isFinite(v)&&v>=.05&&v<=2)) throw Error();
+        [settings.pairs,settings.holes]=data.slice(2);
+        change(data);
+        show("Environment loaded");
+      } catch {show("No saved environment on this device");}
+    });
+    const files=group(body,2);
+    action(files,"Export settings",()=>{
+      try { download("PUvniverse settings.puvsettings",formatSettings(settings)); }
+      catch (error) { show(error.message); }
+    });
+    action(files,"Import settings",()=>importSettings(body,refresh));
+    const notice=ink("Other app versions may be incompatible.");
+    notice.className="version-note";
+    body.append(notice);
+  }
+}
 function setLabel(node, value) {
   if (node.textContent === value) return;
   node.textContent = value;
@@ -161,7 +239,7 @@ function setHidden(hidden) {
 
 function setSwitch(key, enabled) {
   settings[key] = enabled;
-  document.querySelector(`[data-action="${key}"]`).setAttribute("aria-checked", String(enabled));
+  flightSwitches.get(key).setAttribute("aria-checked", String(enabled));
   invalidate();
 }
 
@@ -210,10 +288,11 @@ async function save() {
 }
 
 function reset() {
+  particleInterface.aim=null;
   camera.reset();
   renderer?.resetClouds();
   universe.reset(camera.position, settings.palette);
-  time = 0;
+  time = settings.cloudTime = 0;
   invalidate();
 }
 
@@ -221,6 +300,8 @@ function pointToSystem(kind) {
   const offset = universe.findTarget(camera, time, kind);
   const name = kind === "binaryStar" ? "binary star" : "black hole";
   camera.pointAt(offset);
+  particleInterface.aim={kind,until:performance.now()+820};
+  invalidate();
   show(`Pointing at a ${name}`);
 }
 
@@ -231,7 +312,22 @@ function selectMenu(name) {
   invalidate();
 }
 
+const guide=new Guide(main,particleInterface,portals,settings,motion,()=>{
+  const pose=structuredClone(camera),start=time,sky=structuredClone(universe);
+  keys.clear();
+  releaseDrag();
+  return ()=>{
+    Object.assign(camera,pose);
+    Object.assign(universe,sky,{options:settings});
+    time=start;
+    renderer?.resetClouds();
+    controlOrbits.clear();
+    syncVisibility();
+  };
+},invalidate,show,()=>!!movie.job || renderingStill || !renderer);
+
 const actions = {
+  guide:()=>guide.toggle(),
   chillzone: () => selectMenu("chillzone"),
   universe: () => selectMenu("universe"),
   still: save, hide: () => setHidden(!settings.hidden), minimize: () => setHidden(true),
@@ -252,6 +348,17 @@ function finishOpening() {
 }
 
 window.addEventListener("pointerdown", (event) => {
+  if (guide.clip && !guide.recordButton.contains(event.target)) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+  if(guide.restore && !event.target.closest("#tour,.guide-link,.view-scroll")) {
+    guide.stop();
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   if (!opening) return;
   event.preventDefault();
   event.stopPropagation();
@@ -261,13 +368,29 @@ window.addEventListener("wheel", finishOpening, { capture: true, passive: true }
 
 function draw(now) {
   frame = undefined;
+  const clip = guide.recording ? guide.clip : null;
+  if (!clip) return render(now, null);
+  try {
+    if (clip.error) throw clip.error;
+    if (clip.waiting) return invalidate();
+    render(now, clip);
+    guide.finishFrame();
+  } catch (error) {
+    guide.endClip(clip, error.message || "4K recording failed");
+  }
+}
+
+function render(now, clip) {
   if (opening && openingFrame !== undefined) {
     openingTime += Math.max(0, now - openingFrame);
     if (openingTime >= openingDuration) finishOpening();
   }
   const progress = opening ? openingTime / openingDuration : 1;
   const measured = last === undefined ? 16.7 : now - last;
-  const dt = Math.min(0.10, measured / 1000);
+  const dt = clip?.dt ?? Math.min(0.10, measured / 1000);
+  const clock = clip ? clip.index * 1000 * dt : undefined;
+  controlOrbits.clock = clock;
+  particleInterface.chillzone.demoTime = clock;
   last = now;
   if (!motion.matches) inkTime += dt;
   const move = (...bindings) => Number(bindings.some((key) => keys.has(key)));
@@ -275,22 +398,25 @@ function draw(now) {
   const strafe = move("d", "arrowright") - move("a", "arrowleft");
   const lift = move("e", " ") - move("q", "control");
   const boost = keys.has("shift");
+  guide.update(dt);
   if (!closed && !renderingStill) {
-    if (!settings.paused) time += dt * settings.motion;
+    if (!settings.paused) { time += dt * settings.motionSpeed; settings.cloudTime += dt * settings.motionSpeed * settings.currents; }
     const wasMoving = camera.velocity.some((speed) => Math.abs(speed) > 0.0001);
     const hadShutterMotion = camera.shutterRotation.some((angle) => angle !== 0);
     camera.update(dt, settings, forward, strafe, lift, boost);
     const blending = universe.update(camera.position, settings.palette, dt);
-    if (dirty || blending || hadShutterMotion || (!settings.paused && (settings.motion > 0 || settings.autoFlight || keys.size || wasMoving))) {
-      renderer.draw(camera, universe, time, settings);
+    if (clip || dirty || blending || hadShutterMotion || (!settings.paused && (settings.motionSpeed > 0 || settings.autoFlight || keys.size || wasMoving))) {
+      renderer.draw(camera, universe, time, settings, false, clip);
     }
     // The electron clock advances on every rendered frame, independently of the
     // throttled interface canvas repaint, so its motion stays perfectly smooth.
-    particleInterface.frameElectron(motion.matches);
+    particleInterface.frameElectron(motion.matches, clip?.dt);
   }
   if (!renderingStill && renderer.targets) {
-    if (now >= inkingAt || dirty || particleInterface.transition) {
-      controlOrbits.draw(now, !settings.hidden && !closed && !motion.matches);
+    const wasMoving = portals.moving;
+    const rows = portals.update(dt, motion.matches, chrome.hidden, particleInterface.transition);
+    if (clip || wasMoving || portals.moving || now >= inkingAt || dirty || particleInterface.transition) {
+      controlOrbits.draw(clock ?? now, !settings.hidden && !closed && !motion.matches);
       const { width, height } = canvas;
       const orbits = controlOrbits.wasVisible ? controlOrbits.canvas : null;
       const moving = !opening && !settings.paused;
@@ -306,9 +432,21 @@ function draw(now) {
       inkingAt = now + 32;
     }
     // The star target is free after grading. Use it for the complete live page during expansion.
+    const room=particleInterface.chillzone;
+    const scale=canvas.width/main.clientWidth;
+    const roomActive=!chrome.hidden && !particleInterface.zone.hidden && !particleInterface.transition;
+    // The guide hides one deck. Hide its shader portals in the same frame.
+    if (guide.restore) rows[1-Number(guide.card.dataset.side)] = null;
+    if(roomActive) [room.portal,room.gridPortal].forEach((p,i)=>{
+      if(!p) return;
+      const logical=([x,y,stride,hot])=>[x/scale,y/scale,stride/scale,hot];
+      const item=rows[1+i]={...p,row:logical(p.row)};
+      if (!i && room.pagePortal) item.pages={row:logical(room.pagePortal.row),count:room.pagePortal.count};
+      for(const field of ["x","y","width","height","xEnd","yEnd"]) item[field]/=scale;
+    });
     renderer.present(time, settings, opening ? renderer.targets.stars : null,
       canvas.width / main.clientWidth, inkTime, particleInterface.travel, particleInterface.chillzone.videoPreview,
-      particleInterface.electronBounds, particleInterface.electronFrame);
+      particleInterface.electronBounds, particleInterface.electronFrame, rows,roomActive?room.tiles:[],clip ? guide : null);
     if (opening) {
       renderer.drawOpening(progress);
       openingFrame = openingFrame === undefined ? performance.now() : now;
@@ -319,7 +457,7 @@ function draw(now) {
 }
 
 canvas.addEventListener("pointerdown", (event) => {
-  if (!event.isPrimary || event.button !== 0) return;
+  if (guide.restore || !event.isPrimary || event.button !== 0) return;
   main.focus({ preventScroll: true });
   drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
   canvas.setPointerCapture(event.pointerId);
@@ -327,7 +465,7 @@ canvas.addEventListener("pointerdown", (event) => {
 window.addEventListener("pointermove", (event) => {
   pointerY = event.clientY;
   if (drag?.id === event.pointerId) {
-    camera.look(event.clientX - drag.x, event.clientY - drag.y);
+    camera.look((event.clientX - drag.x)*settings.lookGain, (event.clientY - drag.y)*settings.lookGain);
     drag.x = event.clientX;
     drag.y = event.clientY;
     invalidate();
@@ -351,6 +489,30 @@ window.addEventListener("keydown", (event) => {
   if (opening) {
     finishOpening();
     if (key === "escape") return;
+  }
+  if(guide.restore) {
+    if (guide.clip) {
+      if (key==="escape") guide.endClip(guide.clip,"Recording canceled");
+      if (!["enter"," "].includes(key)) event.preventDefault();
+      return;
+    }
+    if(key==="escape") guide.stop();
+    else if (key==="home") guide.visit(0);
+    else if (key==="end") guide.visit(guide.steps.length-1);
+    else if(key==="arrowright") guide.visit(guide.index+1);
+    else if(key==="arrowleft") guide.visit(guide.index-1);
+    if(!["tab","enter"," "].includes(key)) event.preventDefault();
+    return;
+  }
+  if (!["f11","f12"].includes(key) && event.target.matches("input[type=search],input[type=text],input[type=password]")) {
+    if (key === "escape") {
+      if(event.target.type==="search") {
+        event.target.value="";
+        event.target.dispatchEvent(new Event("input"));
+      }
+      main.focus();
+    }
+    return;
   }
   const isControl = event.target.closest("button, input, a");
   if (event.altKey || event.metaKey || (event.ctrlKey && key !== "control")) return;
@@ -379,9 +541,9 @@ window.addEventListener("keydown", (event) => {
   }
 });
 window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
-window.addEventListener("blur", () => { keys.clear(); pointerY = -100; releaseDrag(); });
-window.addEventListener("pagehide", () => particleInterface.select("universe", true));
-byId("chillzone").addEventListener("focusin", () => keys.clear());
+window.addEventListener("blur", () => { particleInterface.chillzone.maskHints(); keys.clear(); pointerY = -100; releaseDrag(); });
+window.addEventListener("pagehide", () => {guide.stop();particleInterface.select("universe", true);});
+chrome.addEventListener("focusin", () => keys.clear());
 document.addEventListener("fullscreenchange", () => {
   const button = document.querySelector('[data-action="fullscreen"]');
   const label = document.fullscreenElement ? "Restore observatory" : "Maximize observatory";
@@ -399,7 +561,7 @@ document.addEventListener("visibilitychange", () => {
     keys.clear();
   } else invalidate();
 });
-chrome.addEventListener("scroll", () => { controlOrbits.clear(); invalidate(); }, { passive: true });
+document.body.addEventListener("scroll", invalidate, { passive: true });
 new ResizeObserver(() => { controlOrbits.resize(main.clientWidth, main.clientHeight); invalidate(); }).observe(main);
 motion.addEventListener("change", (event) => {
   if (event.matches) {
@@ -412,6 +574,7 @@ canvas.addEventListener("webglcontextlost", (event) => {
   if (frame !== undefined) cancelAnimationFrame(frame);
   frame = undefined;
   renderer = null;
+  if (guide.clip) guide.endClip(guide.clip,"Graphics interrupted · recording canceled");
   finishOpening();
   main.inert = false;
   byId("error").textContent = "The graphics device was interrupted. Waiting for the browser to restore it.";

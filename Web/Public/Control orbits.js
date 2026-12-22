@@ -1,10 +1,11 @@
+import { bounds } from "./Layout.js";
 const duration = 800;
 const tau = Math.PI * 2;
 const cool = ["#7fe4ff", "#9c8bff", "#f2f6ff"];
 const warm = ["#ffd18a", "#ff927a", "#f2f6ff"];
 
 function pointAt(element, value = 0.5, inset = 0) {
-  const box = element.getBoundingClientRect();
+  const box = bounds(element);
   return { x: box.left + inset + Math.max(0, box.width - 2 * inset) * value, y: box.top + box.height * 0.5 };
 }
 
@@ -27,7 +28,7 @@ export class ControlOrbits {
   }
 
   slider(input, start, finish, isWarm) {
-    const now = performance.now();
+    const now = this.clock ?? performance.now();
     const from = pointAt(input, start, 7);
     const to = pointAt(input, finish, 7);
     // Let rapid input keep the orbits turning while the group follows the thumb.
@@ -46,7 +47,7 @@ export class ControlOrbits {
 
   draw(now, enabled) {
     const pulse = this.pulse;
-    const active = enabled && pulse && now - pulse.started < duration;
+    const active = enabled && pulse?.element.isConnected && !pulse.element.closest(".panel[inert],[hidden]") && now - pulse.started < duration;
     if (!active && !this.wasVisible) return;
     const context = this.context;
     context.globalAlpha = 1;

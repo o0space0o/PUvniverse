@@ -4,7 +4,7 @@ import { initialPosition, profiles, projectHoles, systemSlots } from "./Universe
 import expansion from "./Shared/Expansion.js";
 
 const periods = [8200, 4600, 2800];
-const meteorSlots = 48;
+const meteorSlots = 144;
 const slopes = [[-0.48, 0.29], [0.51, 0.18], [0.30, -0.42], [-0.27, -0.25], [0.14, 0.32], [-0.04, 0.04], [0.02, -0.08]];
 const zero = new Float32Array(4);
 const holeTile = 64;
@@ -178,16 +178,17 @@ export class Renderer {
     }
   }
 
-  resize(scale) {
+  resize(scale, clip) {
     const { clientWidth, clientHeight } = this.canvas;
     const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(3840 * 2160 / Math.max(1, clientWidth * clientHeight)));
-    const width = Math.max(8, Math.round(clientWidth * ratio));
-    const height = Math.max(8, Math.round(clientHeight * ratio));
+    const width = clip?.width ?? Math.max(8, Math.round(clientWidth * ratio));
+    const height = clip?.height ?? Math.max(8, Math.round(clientHeight * ratio));
     const previous = this.targets;
     if (previous?.width === width && previous.height === height && previous.scale === scale) return;
     this.canvas.width = width;
     this.canvas.height = height;
     this.releaseTargets(previous);
+    this.targets = null;
     this.targets = this.sceneTargets(width, height, scale);
   }
 
@@ -213,6 +214,9 @@ export class Renderer {
     const scale = 16 / profile.side;
     const projection = projectionScale(settings.fov);
     const send = (name, ...values) => gl.uniform4f(u[name] ?? null, ...values);
+    send("starStyle",settings.colored??.32,settings.chroma??.76,settings.blue??.38,settings.twinkle??1);
+    send("lensStyle",settings.flare??1,settings.spikes??1,settings.meteors??1,settings.wake??1);
+    send("gasStyle",settings.scatter??.25,settings.filaments??1,settings.dust??1,settings.cloudTime??time);
     send("cloudCenter", ...initialPosition.map((n) => n / 700), time);
     send("cloudOffset", ...offset, Number(initialize));
     send("camForward", ...camera.forward, 1);
@@ -260,7 +264,7 @@ export class Renderer {
   prepareClouds(camera, universe, time, settings, profile, width, height) {
     const gl = this.gl;
     const position = camera.position.map((n, i) => n - initialPosition[i]);
-    const rows = cloudFrames(position, time);
+    const rows = cloudFrames(position, settings.cloudTime ?? time);
     const advanced = Math.hypot(...position.map((n, i) => n - this.anchor[i])) >= 1400;
     const initialize = this.side !== profile.side;
     if (advanced) this.anchor = position.map((n) => 700 * Math.round(n / 700));
@@ -286,10 +290,12 @@ export class Renderer {
     return { offset, rows };
   }
 
-  draw(camera, universe, time, settings, still = false) {
+  draw(camera, universe, time, settings, still = false, clip = null) {
     const gl = this.gl;
     const profile = profiles[settings.quality];
-    if (!still) this.resize(profile.scale);
+    if (!still) this.resize(clip ? 1 : profile.scale, clip);
+    if (clip && (gl.drawingBufferWidth !== clip.width || gl.drawingBufferHeight !== clip.height))
+      throw Error("4K drawing surface unavailable");
     const targets = this.targets;
     const { width, height } = targets;
     const { offset, rows } = this.prepareClouds(camera, universe, time, settings, profile, width, height);
@@ -298,6 +304,8 @@ export class Renderer {
     gl.blendFunc(gl.ONE, gl.ONE);
     this.pass(stars, targets.stars);
     gl.clearBufferfv(gl.COLOR, 0, zero);
+    universe.updateRates(time,settings.meteors);
+    gl.uniform1fv(stars.uniform.meteorRates, universe.rates);
     this.frame(stars, camera, universe, time, settings, profile, width, height, offset, rows, false);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, profile.stars.reduce((sum, count) => sum + count, 0) + meteorSlots);
     this.pass(gas, targets.gas, [this.atlas]);
@@ -328,7 +336,7 @@ export class Renderer {
       }
     }
     this.pass(composite, targets.scene, [targets.stars, targets.gas, holeA]);
-    gl.uniform4f(composite.uniform.extras, time, .10, 1.60, count);
+    gl.uniform4f(composite.uniform.extras, time, .10, 1.60 * (settings.absorption ?? 1), count);
     gl.uniform4f(composite.uniform.target, width, height, 1 / width, 1 / height);
     gl.uniform4fv(composite.uniform.shadows, this.holes.shadows);
     gl.uniform4fv(composite.uniform.poles, this.holes.poles);
@@ -400,14 +408,19 @@ export class Renderer {
     this.burst = this.grains = null;
   }
 
-  present(time, settings, destination = null, scale = 0, inkTime = 0, travel = null, video = null, electron = null, electronFrame = null) {
+  present(time, settings, destination = null, scale = 0, inkTime = 0, travel = null, video = null, electron = null, electronFrame = null, portals = [], tiles = [], capture = null) {
     const gl = this.gl;
     const { final } = this.programs;
     const { width, height, scene, up } = this.targets;
     this.pass(final, destination, [scene, up[0]]);
     gl.uniform4f(final.uniform.target, width, height, 1 / width, 1 / height);
-    gl.uniform4f(final.uniform.postParams, settings.exposure, settings.bloom, 0.20, 0.28);
+    gl.uniform4f(final.uniform.postParams, settings.exposure, settings.bloom, .20*(settings.sharpen??1), .28*(settings.vignette??1));
+    gl.uniform4f(final.uniform.grade,settings.grain??1,settings.halation??1,0,0);
     gl.uniform4f(final.uniform.extras, time, 0.10, 1.60, 1);
+    // Reuse the 1/16-resolution light field, including when visible bloom is off.
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, up[3].texture);
+    gl.uniform1i(final.uniform.MenuLight, 4);
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, up[1].texture);
     gl.uniform1i(final.uniform.BloomWide, 3);
@@ -422,14 +435,51 @@ export class Renderer {
     if (electron) gl.uniform4f(final.uniform.electronBounds, electron.left * scale, electron.top * scale,
       electron.right * scale, electron.bottom * scale);
     else gl.uniform4fv(final.uniform.electronBounds, zero);
-    for (const [index, key] of ["drive", "tone", "state"].entries())
-      gl.uniform4fv(final.uniform[["electronDrive", "electronTone", "electronState"][index]], electronFrame?.[key] ?? zero);
-    if (travel) {
-      gl.uniform4f(final.uniform.menuBounds, scale * travel.x, scale * travel.y,
-        scale * (travel.x + travel.width), scale * (travel.y + travel.height));
+    for (const [index, key] of ["drive", "tone", "state", "style"].entries())
+      gl.uniform4fv(final.uniform[["electronDrive", "electronTone", "electronState","electronStyle"][index]], electronFrame?.[key] ?? zero);
+    const omit = capture?.cancelBounds ?? travel;
+    if (omit) {
+      gl.uniform4f(final.uniform.menuBounds, scale * omit.x, scale * omit.y,
+        scale * (omit.x + omit.width), scale * (omit.y + omit.height));
     } else gl.uniform4f(final.uniform.menuBounds, 0, 0, 0, 0);
+    const rows=this.rows??=new Float32Array(12), moving=this.moving??=new Float32Array(12);
+    const pages=this.pageRows??=new Float32Array(12), counts=this.pageCounts??=new Float32Array(3);
+    rows.fill(0);
+    moving.fill(0);
+    counts.fill(0);
+    portals.forEach((p,i) => {
+      if (!p) return;
+      rows.set(p.row,i*4);
+      if (p.pages) { pages.set(p.pages.row,i*4); counts[i]=p.pages.count; }
+      if (p.list) { pages.set(p.list.row,8); counts[2]=p.list.count; }
+      if (p.progress) moving.set([p.x*scale,p.y*scale,(p.x+p.width)*scale,(p.y+p.height)*scale],i*4);
+    });
+    const grid=this.videoTiles??=new Float32Array(48);
+    grid.fill(0);
+    tiles.forEach((rect,i)=>grid.set(rect,i*4));
+    gl.uniform4fv(final.uniform.gridRects,grid);
+    const fixed=this.fixedViews??=new Float32Array(48);
+    fixed.fill(0);
+    portals[2]?.fixed?.forEach((rect,i)=>fixed.set(rect,i*4));
+    gl.uniform4fv(final.uniform.fixedViews,fixed);
+    gl.uniform4fv(final.uniform.pageRows,pages);
+    gl.uniform3fv(final.uniform.pageCounts,counts);
+    gl.uniform4fv(final.uniform.portalRows, rows);
+    gl.uniform4fv(final.uniform.moving, moving);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    // Capture before adding the local cancel button. Only this small part of
+    // the preview needs a second pass. Guide pages settle before recording.
+    if (capture) {
+      capture.clip.write(this.canvas);
+      gl.uniform4f(final.uniform.menuBounds, 0, 0, 0, 0);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(Math.floor(omit.x*scale), Math.floor(height-(omit.y+omit.height)*scale),
+        Math.ceil(omit.width*scale)+1, Math.ceil(omit.height*scale)+1);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.SCISSOR_TEST);
+    }
     if (travel) this.drawTravel(travel, scale);
+    for (const p of portals) if (p?.progress) this.drawTravel(p, scale);
   }
 
   drawTravel(menu, scale) {
@@ -438,6 +488,7 @@ export class Renderer {
     const { object, uniform } = this.travel;
     gl.useProgram(object);
     gl.uniform1i(uniform.mask, 2);
+    gl.uniform4fv(uniform.fixedViews,this.fixedViews);
     gl.uniform4f(uniform.surface, this.canvas.width, this.canvas.height, scale, menu.progress);
     const step = Math.max(1, scale);
     const columns = Math.ceil(menu.width * scale / step);

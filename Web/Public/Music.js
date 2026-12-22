@@ -16,14 +16,16 @@ function timeLabel(seconds, precise) {
 export class Music {
   constructor(host) {
     this.host = host;
-    this.orbit = host.querySelector(".music-orbit");
-    this.level = host.querySelector(".music-volume");
-    this.muteButton = host.querySelector('[data-music="mute"]');
-    this.scrubber = host.querySelector(".music-seek");
-    this.playButton = host.querySelector('[data-music="play"]');
-    this.repeatButton = host.querySelector('[data-music="repeat"]');
-    this.buffers = [];
-    this.pending = [];
+    this.songs = songs.map((t,i)=>({...t,key:'song'+i}));
+    this.bundled=this.songs.slice();
+    if (host) {
+      this.orbit = host.querySelector(".music-orbit");
+      this.level = host.querySelector(".music-volume");
+      this.muteButton = host.querySelector('[data-music="mute"]');
+      this.scrubber = host.querySelector(".music-seek");
+      this.playButton = host.querySelector('[data-music="play"]');
+      this.repeatButton = host.querySelector('[data-music="repeat"]');
+    }
     this.index = 0;
     this.repeat = 2;
     this.volume = .65;
@@ -50,6 +52,7 @@ export class Music {
     this.orbitBeat = 0;
     this.soft = { bass: 0, mids: 0, treble: 0, level: 0, brightness: 0, stereo: 0 };
 
+    if (!host) return;
     this.playButton.addEventListener("click", () => {
       if (this.playing) this.pause();
       else this.play();
@@ -92,29 +95,43 @@ export class Music {
     }, { passive: false });
   }
 
-  get title() { return songs[this.index].title; }
-  get duration() { return this.buffers[this.index]?.duration ?? 0; }
+  get title() { return this.songs[this.index].title; }
+  get duration() { return this.songs[this.index].audio?.duration ?? 0; }
   get position() {
     return this.voice ? Math.min(this.duration, this.context.currentTime - this.started) : this.offset;
   }
 
-  prepare(index) {
+  prepare(index,track=this.songs[index]) {
     if (!this.context) {
       this.context = new AudioContext();
       this.gain = this.context.createGain();
       this.setGain();
       this.gain.connect(this.context.destination);
     }
-    if (this.buffers[index]) return Promise.resolve(this.buffers[index]);
-    this.pending[index] ??= (async () => {
-      const url = new URL("./Shared/" + encodeURIComponent(songs[index].file), import.meta.url);
-      const response = await fetch(url);
-      if (!response.ok) throw Error("Could not load music");
-      const audio = await this.context.decodeAudioData(await response.arrayBuffer());
-      this.buffers[index] = audio;
+    if (track.audio) return Promise.resolve(track.audio);
+    track.pending ??= (async () => {
+      let source=track.local;
+      if (!source) {
+        if (!track.file) throw Error("Add the missing song first");
+        const url=new URL("./Shared/"+encodeURIComponent(track.file),import.meta.url);
+        source=await fetch(url);
+        if (!source.ok) throw Error("Could not load music");
+      }
+      const audio=await this.context.decodeAudioData(await source.arrayBuffer());
+      track.duration=audio.duration;
+      if (track===this.songs[this.index]) track.audio=audio;
       return audio;
-    })().finally(() => { delete this.pending[index]; });
-    return this.pending[index];
+    })().finally(()=>{delete track.pending;});
+    return track.pending;
+  }
+
+  replace(tracks) {
+    const resume = this.playing;
+    this.pause();
+    delete this.songs[this.index].audio;
+    this.songs=tracks.slice();
+    this.index=0;
+    this.select(0,resume);
   }
 
   setGain() {
@@ -215,7 +232,8 @@ export class Music {
 
   select(direction, resume = this.playing) {
     this.pause();
-    this.index = (this.index + direction + songs.length) % songs.length;
+    delete this.songs[this.index].audio;
+    this.index = (this.index + direction + this.songs.length) % this.songs.length;
     this.offset = 0;
     this.scrubbing = false;
     this.error = "";
@@ -237,14 +255,14 @@ export class Music {
     if (this.offset >= duration) {
       this.stopVoice();
       this.advance();
-    } else this.startVoice(this.buffers[this.index]);
+    } else this.startVoice(this.songs[this.index].audio);
   }
 
   advance() {
     if (this.repeat === 1) {
       this.offset = 0;
-      this.startVoice(this.buffers[this.index]);
-    } else if (this.index + 1 < songs.length || this.repeat === 2) this.select(1, true);
+      this.startVoice(this.songs[this.index].audio);
+    } else if (this.index + 1 < this.songs.length || this.repeat === 2) this.select(1, true);
     else this.playing = false;
   }
 
@@ -278,7 +296,7 @@ export class Music {
   measure() {
     // The same centered PCM window used by the desktop renderer. The
     // visualizer follows the track even when the output volume is zero.
-    const audio = this.buffers[this.index];
+    const audio = this.songs[this.index].audio;
     const left = audio.getChannelData(0);
     const right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : left;
     const start = Math.max(0, Math.floor(this.position * audio.sampleRate) - fftSize / 2);
@@ -353,7 +371,7 @@ export class Music {
   analyze(dt, reduced) {
     this.pulseAge = Math.min(this.pulseAge + dt, 1);
     this.untilAnalysis -= dt;
-    if (!this.voice || this.context.state !== "running" || reduced) {
+    if (this.host && (!this.voice || this.context.state !== "running" || reduced)) {
       this.targets.fill(0);
       this.targetLoudness = this.targetBrightness = this.targetStereoWidth = 0;
       this.resetSpectrum();
@@ -375,9 +393,10 @@ export class Music {
   // the interface canvas is repainted). Form parameters use slow envelopes
   // (attack about 0.35 s, release about 0.65 s) so transients swell the cloud
   // instead of snapping it, and the beat decays continuously across onsets.
-  orbitFrame(reduced) {
+  orbitFrame(reduced, fixed) {
+    const s = this.settings;
     const now = performance.now();
-    const dt = Math.min(.1, (now - (this.lastDraw ?? now)) / 1000);
+    const dt = fixed ?? Math.min(.1, (now - (this.lastDraw ?? now)) / 1000);
     this.lastDraw = now;
     this.analyze(dt, reduced);
     const soft = this.soft;
@@ -386,14 +405,14 @@ export class Music {
       soft[key] += (target - soft[key]) * (1 - Math.exp(-dt / (target > soft[key] ? attack : release)));
       return soft[key];
     };
-    const sBass = glide("bass", reduced ? 0 : this.bands[0], .35, .65);
-    const sMids = glide("mids", reduced ? 0 : this.bands[1], .35, .65);
-    const sTreble = glide("treble", reduced ? 0 : this.bands[2], .30, .60);
-    const sLevel = glide("level", reduced ? 0 : this.loudness, .35, .65);
+    const sBass = glide("bass", reduced ? 0 : this.bands[0]*s.bassGain*s.sensitivity, .35, .65);
+    const sMids = glide("mids", reduced ? 0 : this.bands[1]*s.sensitivity, .35, .65);
+    const sTreble = glide("treble", reduced ? 0 : this.bands[2]*s.trebleGain*s.sensitivity, .30, .60);
+    const sLevel = glide("level", reduced ? 0 : this.loudness*s.sensitivity, .35, .65);
     const sBright = glide("brightness", reduced ? 0 : this.brightness, .45, .80);
-    const sWidth = glide("stereo", reduced ? 0 : this.stereoWidth, .50, .80);
+    const sWidth = glide("stereo", reduced ? 0 : this.stereoWidth*s.widthGain, .50, .80);
     const age = Math.min(1, this.pulseAge / .56);
-    const onset = reduced ? 0 : this.pulseStrength;
+    const onset = reduced ? 0 : this.pulseStrength*s.beatGain;
     const rise = Math.max(0, Math.min(1, age / .22));
     const fall = Math.max(0, Math.min(1, (age - .24) / .76));
     const envelope = onset * (rise * rise * (3 - 2 * rise)) * (1 - fall * fall * (3 - 2 * fall));
@@ -403,12 +422,13 @@ export class Music {
     const swell = Math.sqrt(sBass * sLevel);
     if (!reduced) {
       this.orbitTime += dt;
-      this.orbitFlow += dt * (.42 + 3.65 * drive + 2.20 * this.orbitBeat);
-      this.orbitTurn += dt * (.075 + .30 * swell + .37 * this.orbitBeat);
+      this.orbitFlow += dt * s.flow * (.42 + 3.65 * drive + 2.20 * this.orbitBeat);
+      this.orbitTurn += dt * s.tumble * (.075 + .30 * swell + .37 * this.orbitBeat);
     }
     return {
       drive: [this.orbitFlow, this.orbitBeat, drive, swell],
       tone: [sBass, sMids, sTreble, sBright],
+      style: [s.glow,s.hue,0,0],
       state: [spread, this.orbitTime, this.orbitTurn, envelope],
     };
   }

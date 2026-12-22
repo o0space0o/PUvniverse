@@ -1,3 +1,5 @@
+import {fixedViews} from "./Menu%20travel.js";
+import portalShader from "./Shared/Portals.js";
 import blackHoleShader from "./Shared/Black%20hole.js";
 import electronShader from "./Shared/Electron.js";
 
@@ -31,6 +33,8 @@ vec3 saturate(vec3 value) { return clamp(value, 0.0, 1.0); }
 const float kTwoPi = 6.28318530718;
 uniform vec4 cloudCenter, shutterRotation, shutterTravel;
 uniform vec4 binaryCenters[32], binaryKeys[8];
+uniform vec4 starStyle, lensStyle, gasStyle;
+uniform float meteorRates[24];
 uniform vec4 starOffset[3], camRight, camUp, camForward, viewport, quality, palette[4], tuning;
 uniform ivec4 counts, counts2;
 uniform vec4 frameRows[21];
@@ -152,8 +156,10 @@ StarVaryings MeteorVS(uint vertexId, uint slot)
     uint eventKey = slotKey + uint(cycle) * 0x85ebca6bu;
     vec3 event = ParticleRandom(eventKey + 0xc13fa9a9u);
     float duration = mix(0.50, 1.85, event.x);
-    float wakeDuration = mix(0.045, 0.115, event.y);
+    float wakeDuration = mix(0.045, 0.115, event.y) * lensStyle.w;
     if (age >= duration + wakeDuration) return o;
+    int bin = int(mod(floor((cloudCenter.w-age)*10.0),24.0));
+    if (float(slot) + schedule.z >= meteorRates[bin] * 48.0) return o;
 
     vec3 location = ParticleRandom(eventKey + 0x91e10da5u);
     vec3 flight = ParticleRandom(eventKey + 0xd192ed03u);
@@ -380,29 +386,27 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
     peak *= fade * gateFade * (pair ? 1.0 : axisMax * axisMax) * falloff;
 
     float halfSize = max(sigma * 4.2, haloScale * 3.6);
+    spikeStrength *= lensStyle.x;
+    spikeHalf *= lensStyle.y;
     if (spikeStrength > 0.0001) halfSize = max(halfSize, spikeHalf);
     halfSize = max(halfSize, 1.8 * pixel);
 
     // Temperature from a blackbody approximation biased toward warm giants.
     float temp = 2650.0 + 15500.0 * pow(source.z, 1.80);
     vec3 tint = SrgbToLinear(BlackbodySrgb(temp));
-    // Photographic chroma: boost the blackbody saturation slightly, then let a
-    // minority of stars fall into lavender-violet, rose-pink and deep green
-    // spectral families. Violet needs a hot continuum, rose sits on the cooler
-    // half of the sequence, and the green family is dimmed toward a dark forest
-    // hue between the cool and intermediate temperatures.
-    float tintLuma = dot(tint, vec3(0.2126, 0.7152, 0.0722));
-    tint = max(mix(vec3(tintLuma), tint, 1.34), vec3(0.0));
-    float violetAmount = smoothstep(0.80, 0.94, source.y) * smoothstep(4200.0, 8200.0, temp);
-    float roseAmount = smoothstep(0.14, 0.05, source.y) * smoothstep(12500.0, 4800.0, temp);
-    float greenAmount = smoothstep(0.20, 0.26, source.y) * (1.0 - smoothstep(0.31, 0.37, source.y))
-        * smoothstep(3000.0, 4000.0, temp) * (1.0 - smoothstep(9500.0, 12000.0, temp));
-    vec3 greenTint = SrgbToLinear(vec3(0.13, 0.55, 0.23));
-    tint = mix(tint, SrgbToLinear(vec3(0.60, 0.44, 1.00)), 0.80 * violetAmount);
-    tint = mix(tint, SrgbToLinear(vec3(1.00, 0.40, 0.72)), 0.62 * roseAmount);
-    tint = mix(tint, greenTint / max(dot(greenTint, vec3(0.2126, 0.7152, 0.0722)), 0.02), 0.88 * greenAmount);
-    peak *= 1.0 + 0.22 * violetAmount + 0.10 * roseAmount - 0.58 * greenAmount;
-    spikeStrength *= 1.0 - 0.45 * greenAmount;
+    float tintLuma = dot(tint, vec3(0.2126,0.7152,0.0722));
+    // Stable per-star membership. Temperature still drives the underlying spectrum.
+    vec3 family = ParticleRandom(key + 0x5c28a31du);
+    float strength = family.x < starStyle.x ? starStyle.y : 0.0;
+    vec3 accent;
+    if (family.y < starStyle.z)
+        accent = mix(vec3(0.08,0.24,1.0),vec3(0.57,0.93,1.0),family.z)
+               + vec3(0.0,0.19,0.0) * sin(3.14159 * family.z);
+    else if (source.y < 0.33) accent = mix(vec3(1.0,0.12,0.26),vec3(1.0,0.68,0.26),family.z);
+    else if (source.y < 0.59) accent = mix(vec3(0.05,0.49,0.21),vec3(0.43,1.0,0.77),family.z);
+    else accent = mix(vec3(0.35,0.14,1.0),vec3(0.95,0.52,1.0),family.z);
+    float luminosity = max(0.18,dot(accent,vec3(0.2126,0.7152,0.0722)));
+    tint = mix(tint,accent * (tintLuma / luminosity),strength);
     if (spikeStrength > 0.0001 && temp < 4400.0 && h2.y < 0.65)
     {
         float outburst = CoolStarOutburst(key, h2, cloudCenter.w);
@@ -431,7 +435,7 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
         float phase = 6.2831853 * h3.x + dot(2.0 * view / divisor, vec2(9.0, -6.5));
         float period = 2.45 + 1.05 * h3.z;
         float clock = cloudCenter.w * (6.2831853 / period) + 6.2831853 * h3.x;
-        float drift = 0.63 + 0.37 * smoothstep(0.0, 1.5, length(motion) / pixel);
+        float drift = starStyle.w * (0.63 + 0.37 * smoothstep(0.0, 1.5, length(motion) / pixel));
         float shimmer = 0.56 * sin(clock) + 0.27 * sin(1.71 * clock + 1.13 * phase) + 0.17 * sin(2.63 * clock - 0.71 * phase + 2.1);
         float focus = 1.0 + 0.115 * shimmer * drift;
         sigma *= focus;
@@ -662,7 +666,7 @@ vec3 Transport(vec3 rest, float distance, CloudFrame frame)
 {
     // Broad waves carry neighboring wisps together along all three world axes.
     // Stronger motion in the inner strata gives visible incoming and lateral flow.
-    float t = cloudCenter.w;
+    float t = gasStyle.w;
     vec3 p = rest / tuning.z;
     float inner = 1.0 - smoothstep(410.0, 1060.0, distance);
     vec3 drift = (24.0 + 56.0 * inner) * sin(3.2 * p.yzx + 2.4 * p.zxy + t * vec3(0.14, -0.12, 0.16));
@@ -713,7 +717,7 @@ MergeFlow MergeCurrents(vec3 rest)
     float coverSum = 0.0;
     float compress = 0.0;
     vec3 q = rest / tuning.z;
-    float t = cloudCenter.w;
+    float t = gasStyle.w;
     ivec3 base = ivec3(floor(q));
     for (int i = 0; i < 8; i++)
     {
@@ -855,6 +859,7 @@ ${cloudLighting}
 float saturate(float value) { return clamp(value, 0.0, 1.0); }
 vec3 saturate(vec3 value) { return clamp(value, 0.0, 1.0); }
 uniform vec4 cloudCenter, cloudOffset;
+uniform vec4 starStyle, lensStyle, gasStyle;
 uniform vec4 starOffset[3], camRight, camUp, camForward, viewport, quality, palette[4], tuning;
 uniform ivec4 counts, counts2;
 uniform vec4 frameRows[21];
@@ -1133,6 +1138,7 @@ ${cloudLighting}
 float saturate(float value) { return clamp(value, 0.0, 1.0); }
 vec3 saturate(vec3 value) { return clamp(value, 0.0, 1.0); }
 uniform vec4 cloudCenter, cloudOffset;
+uniform vec4 starStyle, lensStyle, gasStyle;
 uniform vec4 starOffset[3], camRight, camUp, camForward, viewport, quality, palette[4], tuning;
 uniform ivec4 counts, counts2;
 uniform vec4 frameRows[21];
@@ -1230,7 +1236,9 @@ GasVaryings GasVS(uint vertexId)
                   + palette[2].rgb * 0.19 + palette[3].rgb * 0.09;
     float seedGlow = 0.050 * (merge.condense + 0.8 * merge.compress) * tuning.x * (32.0 / radius);
     float glow = seedGlow * (1.0 - 1.88 * fract(site.light.w));
-    vec3 mergedEmission = emission * (1.0 + 1.00 * merge.condense + 0.75 * merge.compress) + glowTint * glow;
+    vec3 mergedEmission = (emission + vec3(0.045,0.33,1.25) * gasStyle.x *
+        (site.weights.x + 0.5 * site.weights.y + 0.26 * site.light.x)) *
+        max(0.15, 1.0 + (gasStyle.y-1.0) * (smoothstep(0.0001,0.018,site.weights.z) - 0.28)) * (1.0 + 1.00 * merge.condense + 0.75 * merge.compress) + glowTint * glow;
     // Single scattering with a Henyey-Greenstein phase: looking toward the
     // key light brightens the wisps on their lit faces and adds a soft
     // forward-scattered halo, the visual cue of a volume rather than a decal.
@@ -1269,12 +1277,12 @@ GasVaryings GasVS(uint vertexId)
     vec3 closeCore2 = mix(coreEmission2, radiance * 1.04 * vec3(0.84, 0.92, 1.0), 0.52 * mist);
     float closeDust = (dustDepth + 0.20 * mist * radiance) * (1.0 - 0.36 * mist);
     float extentFade = clearance * quality.x;
-    o.color = vec4(closeEmission * (1.0 - 0.46 * mist), closeDust) * extentFade;
+    o.color = vec4(closeEmission * (1.0 - 0.46 * mist), closeDust * gasStyle.z) * extentFade;
     o.core = vec4(closeCore * (1.0 - 0.46 * mist), coreStrength) * extentFade;
     o.core2 = vec4(closeCore2 * (1.0 - 0.46 * mist) * extentFade, angle * 1.9 + site.geometry.w * 0.07);
     o.spriteChannel = uint(site.light.w);
     float seed = angle / kTwoPi;
-    float t = cloudCenter.w * (0.78 + 0.46 * seed);
+    float t = gasStyle.w * (0.78 + 0.46 * seed);
     o.currents = fract(seed * vec4(1.0, 3.61, 4.28, 2.77) + t * vec4(0.127, -0.101, -0.193, 0.179));
     return o;
 }
@@ -1616,12 +1624,16 @@ vec3 saturate(vec3 value) { return clamp(value, 0.0, 1.0); }
 in vec2 uv;
 out vec4 outputColor;
 uniform vec4 target, postParams, extras, bloomParams;
-uniform sampler2D SourceA, SourceB, InterfaceMask, BloomWide;
+uniform sampler2D SourceA, SourceB, InterfaceMask, BloomWide, MenuLight;
 uniform vec2 interfaceFrame; // CSS pixel scale and animation time
-uniform vec4 menuBounds;
-uniform vec4 videoBounds;
+uniform vec4 grade;
+uniform vec4 menuBounds, portalRows[3], moving[3];
+uniform vec4 pageRows[3];
+uniform vec3 pageCounts;
+uniform vec4 videoBounds, gridRects[12];
+${fixedViews}
 uniform vec4 electronBounds;
-uniform vec4 electronDrive, electronTone, electronState;
+uniform vec4 electronDrive, electronTone, electronState, electronStyle;
 uniform vec2 videoRadii;
 struct FullscreenVaryings { vec2 uv; };
 vec3 LinearToSrgb(vec3 c)
@@ -1688,7 +1700,7 @@ vec4 FinalPS(FullscreenVaryings i)
     vec3 bloom = texture(SourceB, uv).rgb;
     vec3 wide = texture(BloomWide, uv).rgb;
     vec3 halation = wide * vec3(1.0, 0.36, 0.15) * 0.30;
-    hdr += (bloom + halation) * postParams.y;
+    hdr += (bloom + halation * grade.y) * postParams.y;
     hdr *= exp2(postParams.x);
 
     vec3 x = ToneMap(hdr / 0.6);
@@ -1709,10 +1721,14 @@ vec4 FinalPS(FullscreenVaryings i)
     // Fine luminance grain and triangular output dither remove banding in dark gradients.
     vec2 px = vec2(uv.x, 1.0 - uv.y) * target.xy;
     float grain = Hash21(px + extras.x * 73.1) - 0.5;
-    srgb += grain * 0.016 * (1.0 - luma * 0.65);
+    srgb += grain * grade.x * 0.016 * (1.0 - luma * 0.65);
     float dither = (Hash21(px * 1.37 + 7.1) + Hash21(px * 0.73 + extras.x * 3.7) - 1.0) / 255.0;
     return vec4(saturate(srgb + dither), 1.0);
 }
+#define PORTAL_ONLY
+#define PORTAL_REFRACTION
+${blackHoleShader}
+${portalShader}
 ${electronShader}
 // The particle composite from Shaders/Interface.hlsl, using the browser's
 // bottom-left texture coordinates and the same premultiplied interface mask.
@@ -1721,10 +1737,23 @@ vec4 InterfaceAt(vec2 position)
     return texture(InterfaceMask, vec2(position.x / target.x, 1.0 - position.y / target.y));
 }
 
+// Small portals have the same bent, moving light as the primary menu.
+vec3 PageLight(vec3 sky, vec2 p, vec4 row, float count) {
+    if (count < 1.0 || abs(p.y-row.y) > 15.0) return sky;
+    float slot = floor((p.x-row.x)/row.z);
+    if (slot < 0.0 || slot >= count) return sky;
+    vec2 center = vec2(row.x+(slot+.5)*row.z,row.y);
+    float radius = .63 * min(1.0, row.z / 36.0);
+    if (abs(p.x-center.x)>24.0*radius) return sky;
+    return PortalLight(sky,center+(p-center)/radius,row,interfaceFrame.y,count);
+}
+
 vec3 ParticleInterface(vec3 scene)
 {
     vec2 position = vec2(gl_FragCoord.x, target.y - gl_FragCoord.y);
     if (all(greaterThanEqual(position, menuBounds.xy)) && all(lessThan(position, menuBounds.zw))) return scene;
+    for(int i=0;i<3;++i)
+        if(all(greaterThanEqual(position,moving[i].xy)) && all(lessThan(position,moving[i].zw)) && (i!=2 || !pinned(position))) return scene;
     float pitch = max(1.55, 1.60 * interfaceFrame.x);
     vec2 cell = floor(position / pitch);
     vec2 anchor = (cell + 0.5) * pitch;
@@ -1735,10 +1764,10 @@ vec3 ParticleInterface(vec3 scene)
         vec2 orbitSize = max(electronBounds.zw - electronBounds.xy, vec2(1.0));
         vec2 orbitUv = (position - electronBounds.xy) / orbitSize;
         vec2 q = vec2(orbitUv.x * 2.0 - 1.0, 1.0 - orbitUv.y * 2.0);
-        vec4 field = ElectronField(q, 2.0 / orbitSize, electronDrive, electronTone, electronState);
+        vec4 field = ElectronField(q, 2.0 / orbitSize, electronDrive, electronTone, electronState, electronStyle);
         scene = saturate(scene * (1.0 - 0.82 * field.a) + field.rgb);
     }
-    if (pixel.a == 0.0 && inkSample.a == 0.0 && position.y >= 48.0 * interfaceFrame.x) return scene;
+    if (interfaceFrame.y < 0.0 || (pixel.a == 0.0 && inkSample.a == 0.0 && position.y >= 48.0 * interfaceFrame.x)) return scene;
 
     float coverage = smoothstep(0.96, 1.0, pixel.a);
     float phase = Hash21(cell) * 6.2831853 + interfaceFrame.y * 2.5 * (1.0 - coverage);
@@ -1751,11 +1780,27 @@ vec3 ParticleInterface(vec3 scene)
     vec4 darkBed = pixel * (1.0 - smoothstep(0.20, 0.45, pixelInk)) * 0.86;
     vec2 distanceFromCenter = abs(position - anchor - offset);
     float footprint = 1.0 - smoothstep(pitch * 0.29, pitch * 0.54, max(distanceFromCenter.x, distanceFromCenter.y));
+    for(int i=0;i<12;i++) {
+        vec4 rect=gridRects[i];
+        if(rect.z<=0.) break;
+        if (all(greaterThanEqual(position, rect.xy)) && all(lessThan(position, rect.zw))) {
+            vec2 corner=max(vec2(7.0*interfaceFrame.x)-min(position-rect.xy,rect.zw-position),vec2(0));
+            if(length(corner)<=7.0*interfaceFrame.x) return mix(pixel.rgb,inkSample.rgb,.24)*(.87+.16*footprint);
+        }
+    }
     if (all(greaterThanEqual(position, videoBounds.xy)) && all(lessThan(position, videoBounds.zw))) {
         vec2 edge = min(position - videoBounds.xy, videoBounds.zw - position);
         vec2 corner = max(1.0 - edge / videoRadii, 0.0);
         if (dot(corner, corner) <= 1.0) return mix(pixel.rgb, inkSample.rgb, .24) * (.87 + .16 * footprint);
     }
+    // The soft bloom level responds to clusters over a whole label. Keep
+    // single bright cores from shining through the gaps between strokes.
+    float underGlass = smoothstep(0.06,0.19,pixel.a);
+    float glare = max(max(backdrop.r,backdrop.g),backdrop.b);
+    float light = dot(textureLod(MenuLight,uv,0.0).rgb,luma) * exp2(postParams.x);
+    float adapt = underGlass * smoothstep(0.002,0.047,light*(0.75+0.45*postParams.y));
+    float peak = underGlass * smoothstep(0.14,0.98,glare);
+    backdrop /= 1.0 + 1.85*peak + adapt*(0.64+0.82*peak);
     vec3 background = backdrop * (1.0 - darkBed.a) + darkBed.rgb;
     float brightness = dot(background, luma);
     if (position.y < 48.0 * interfaceFrame.x && pixel.a < 0.45) {
@@ -1773,11 +1818,17 @@ vec3 ParticleInterface(vec3 scene)
     float edge = saturate(length(inkSample.rgb - pixel.rgb) * 2.8);
     float fine = smoothstep(0.25, 0.55, pixelInk);
     vec3 pixelColor = pixel.rgb / max(pixel.a, 0.001);
-    vec3 lightInk = max(pixelColor, vec3(0.65, 0.72, 0.86));
+    vec3 lightInk = max(pixelColor, vec3(0.65, 0.72, 0.86) + adapt * vec3(0.14, 0.11, 0.08));
     vec3 highContrast = mix(lightInk, vec3(0.055, 0.074, 0.13), smoothstep(0.55, 0.78, brightness));
     vec3 pixelParticle = mix(pixelColor, highContrast, fine * max(0.58 + 0.20 * edge, smoothstep(0.40, 0.68, brightness)));
     vec3 fineParticles = mix(backdrop, pixelParticle, saturate(pixel.a));
-    return mix(particles, fineParticles, saturate(0.24 + 0.39 * fine + 0.29 * edge));
+    vec3 result = mix(particles, fineParticles, saturate(0.24 + 0.39 * fine + 0.29 * edge));
+    if(position.y<48.0*interfaceFrame.x) return result;
+    result = PortalLight(result, position/interfaceFrame.x, portalRows[0], interfaceFrame.y, 4.0);
+    result = PortalLight(result, position/interfaceFrame.x, portalRows[1], interfaceFrame.y, 5.0);
+    result = PortalLight(result, position/interfaceFrame.x, portalRows[2], interfaceFrame.y, 2.0);
+    for (int i=0; i<3; ++i) result=PageLight(result,position/interfaceFrame.x,pageRows[i],pageCounts[i]);
+    return result;
 }
 
 void main()

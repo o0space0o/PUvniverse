@@ -1,0 +1,62 @@
+// Three strands of bent light around a particle-sampled shadow. Row coordinates are in DIPs.
+#ifdef GL_ES
+#define float2 vec2
+#define float3 vec3
+#define float4 vec4
+#define lerp mix
+#define frac fract
+#define atan2 atan
+#endif
+float3 PortalLight(float3 sky, float2 coord, float4 row, float time, float count)
+{
+    // A negative stride distinguishes the six Chillzone portals from the five sky controls.
+    if (row.z < 0.0) { count = 6.0; row.z = -row.z; }
+    if (row.z < 1.0 || abs(coord.y - row.y) > 22.0) return sky;
+    float slot = floor((coord.x - row.x) / row.z);
+    if (slot < 0.0 || slot >= count) return sky;
+    float2 center = float2(row.x + (slot + 0.5) * row.z, row.y);
+    float hot = floor(row.w) == slot + 1.0 ? 1.0 - 2.0 * frac(row.w) : 0.0;
+    float id = slot + 4.0 * (count - 4.0);
+    float2 local = (coord - center) / (1.0 + hot * 0.14);
+    if (abs(local.x) > 24.0 || abs(local.y) > 18.5) return sky;
+    float2 grain = floor(local * 1.22);
+    float noise = BlackHoleHash(float3(grain, id));
+    float2 p = (grain + 0.5) / 1.22;
+    float th = 0.28 * sin(2.2 * id + 0.34 * time) - 0.15;
+    float2 q = float2(cos(th)*p.x + sin(th)*p.y, -sin(th)*p.x + cos(th)*p.y);
+    float r = length(q);
+    float phase = atan2(q.y, q.x) - time * 1.4 + id - hot * 0.58;
+    float warp = 6.6 * exp(-q.x*q.x / 62.0);
+    float lane = q.y + warp * (q.y < -1.0 ? 1.0 : -0.75);
+    float arc = exp(-abs(lane) * 0.82) * exp(-abs(q.x) * 0.065);
+    float ring = exp(-abs(r - 6.65) * 1.45);
+    float swirl = sin(phase * 3.0 + r * 2.8) * sin(phase * 7.0 - r);
+    float fire = (arc * 1.65 + ring * 0.86 + 0.38 * exp(-abs(r - 8.0) * 0.31)) *
+        (0.95 - q.x * 0.03 + 0.23 * swirl + 0.38 * noise + 0.21 * sin(phase));
+    float3 disk = BlackHoleColorMap(fire + hot * 0.14, 0.63 + 0.33 * cos(id * 1.8));
+    float dotMask = 1.0 - smoothstep(0.29, 0.68, length(frac(local * 1.22) - 0.5));
+    float edge = 1.0 - smoothstep(15.0, 21.0, r);
+    float shadow = smoothstep(5.2, 6.65, r);
+#ifdef PORTAL_REFRACTION
+    // Lens only the sky. Never pull text, video or other controls into the disk.
+    float2 radial = coord - center;
+    float2 bent = coord - radial * (50.0 / max(dot(radial,radial), 6.0));
+    float3 behind = textureLod(SourceA, vec2(0.0,1.0) + bent * interfaceFrame.x * target.zw * vec2(1.0,-1.0), 0.0).rgb;
+    sky = lerp(sky, sqrt(max(behind,vec3(0.0))/(1.0+max(behind,vec3(0.0)))), edge * 0.58);
+#elif !defined(GL_ES)
+    float2 radial = coord - center;
+    float2 bent = coord - radial * (50.0 / max(dot(radial,radial), 6.0));
+    sky = lerp(sky, Scene.SampleLevel(LinearClamp,bent*surface.z/surface.xy,0).rgb,edge*.58);
+#endif
+    float3 stars = sky * (0.09 + 0.91 * smoothstep(6.0, 17.0, r));
+    return lerp(sky, (stars + disk * (0.25 + 0.58 * dotMask) + float3(0.31,0.64,1.0) *
+        (0.34 + hot * 0.49) * ring) * shadow, edge);
+}
+#ifdef GL_ES
+#undef float2
+#undef float3
+#undef float4
+#undef lerp
+#undef frac
+#undef atan2
+#endif

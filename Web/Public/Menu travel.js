@@ -1,3 +1,13 @@
+import transfer from "./Shared/Transfer.js";
+export const fixedViews = `uniform vec4 fixedViews[12];
+bool pinned(vec2 p) {
+  for(int i=0;i<12;i++){
+    vec4 r=fixedViews[i];
+    if(r.z<=0.) break;
+    if(all(greaterThanEqual(p,r.xy)) && all(lessThan(p,r.zw))) return true;
+  }
+  return false;
+}`;
 // Sample the live mask once per particle and land on the strokes of the title glyph.
 export const travelVertex = `#version 300 es
 precision highp float;
@@ -6,6 +16,8 @@ uniform vec4 surface;
 uniform vec4 source;
 uniform vec3 dock;
 out vec4 ink;
+${transfer}
+${fixedViews}
 
 vec2 iconPoint(float k, float row) {
   float a = k * 6.2831853;
@@ -31,6 +43,19 @@ void main() {
   float t = smoothstep(.19 * seed, .82 + .16 * seed, surface.w);
   ink = textureLod(mask, vec2(origin.x / surface.x, 1. - origin.y / surface.y), 0.);
   gl_PointSize = source.w;
+  if (abs(dock.z)>1.5) {
+    vec2 at = Transfer(origin / surface.z, dock.xy, surface.w, seed, sign(dock.z));
+    gl_Position = ink.a < .01 || length(at-dock.xy)<5.6 || pinned(origin) || pinned(at*surface.z) ? vec4(2.,2.,0.,1.) :
+        vec4(at*surface.z / surface.xy * vec2(2., -2.) + vec2(-1.,1.),0.,1.);
+    float fall=smoothstep(.03,.78,abs(surface.w));
+    float light=smoothstep(.07,.55,max(ink.r,max(ink.g,ink.b)));
+    // Shed dim backing grains first so they cannot become an opaque wedge.
+    ink*=mix(1.,mix(.035,.95,light),fall);
+    ink.rgb=mix(ink.rgb,vec3(.23,.65,1.)*ink.a,fall*.55);
+    float overLabel=1.-smoothstep(13.,31.,abs(at.y-dock.y-28.));
+    ink*=1.-.78*overLabel*fall;
+    return;
+  }
   if (ink.a < .01 || (t > .997 && seed > .006)) {
     gl_Position = vec4(2.,2.,0.,1.);
     return;

@@ -8,6 +8,9 @@ const colors = [
   [0.055, 0.235, 1, 0.50, 0.78, 1, 1, 0.37, 0.09, 1, 0.17, 0.38],
   [0.030, 0.400, 0.340, 0.56, 1, 0.78, 1, 0.70, 0.24, 0.28, 0.95, 0.54],
   [0.240, 0.110, 0.860, 1, 0.60, 0.54, 1, 0.29, 0.06, 1, 0.12, 0.29],
+  [.016,.085,.73, .30,.71,1, .19,.43,1, .54,.22,.92],
+  [.027,.44,.83, .83,1,1, .39,.66,.96, .06,.96,.94],
+  [.13,.06,.75, .79,.66,1, .86,.25,.54, .60,.18,1],
 ];
 
 function randomInt(index, salt) {
@@ -22,27 +25,31 @@ function sectorAt(position) {
 }
 
 function biome([x, y, z], selected, regionSeed) {
-  return selected === 3 ? randomInt(Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ regionSeed, 7) % 3 : selected;
+  return selected === 3 ? randomInt(Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ regionSeed, 7) % 6 : selected - Number(selected > 3);
 }
 
 // Each 4,096-unit sector has its own colour signature. Adaptive sectors mix
 // the biome palette with a hashed partner palette and weight the four channel
 // families unevenly, so every sector reveals a distinct mood. Keep in sync
 // with Universe::SectorPalette in Source/Universe.cpp.
-function sectorPalette(position, selected, regionSeed) {
+function sectorPalette(position, selected, regionSeed, options) {
+  const custom=selected===7;
+  const base=custom ? options.colors.flatMap(c=>[c>>16,(c>>8)&255,c&255].map(n=>n/255)) : null;
+  if (custom && !options.vary) return base;
   const [x, y, z] = sectorAt(position);
   const sectorKey = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ regionSeed) >>> 0;
   const index = biome([x, y, z], selected, regionSeed);
-  const adaptive = selected === 3;
+  const adaptive = selected === 3 || custom;
   const sample = salt => (randomInt(sectorKey, salt) & 65535) / 65535;
-  let result = colors[index].slice();
+  let result = base ?? colors[index].slice();
   let range = 0.14;
   if (adaptive) {
-    const partner = (index + 1 + (randomInt(sectorKey, 59) & 1)) % 3;
-    const mix = 0.12 + 0.30 * sample(60);
+    const partner = (index + 1 + randomInt(sectorKey, 59) % 5) % 6;
+    const mix = (options.variation??1)*(0.12 + 0.30 * sample(60));
     result = result.map((value, i) => value + (colors[partner][i] - value) * mix);
     range = 0.30;
   }
+  range *= options.variation ?? 1;
   const bias = [0, 1, 2, 3].map(k => 1 - range + 2 * range * sample(61 + k));
   const normalize = 4 / bias.reduce((sum, value) => sum + value, 0);
   const energy = adaptive ? 0.92 + 0.16 * sample(65) : 0.95 + 0.10 * sample(65);
@@ -121,15 +128,30 @@ export function projectHoles(camera, projection, aspect, time, field, universe) 
 }
 
 export class Universe {
-  constructor(palette = 3) {
+  constructor(palette = 3, options = {}, seeds) {
     // Sample once per page load, independent of clock precision and frame rate.
-    const [particles, regions] = crypto.getRandomValues(new Uint32Array(2));
+    this.options=options;
+    this.abundance = [options.pairs??1,options.holes??1];
+    const [particles, regions] = seeds ?? crypto.getRandomValues(new Uint32Array(2));
     this.particleSeed = particles & 0x7fffffff;
     this.regionSeed = regions;
     this.discoveries = [];
+    // A meteor lives for at most 2.2 simulation seconds. Remember the
+    // requested rate at launch so existing trails can finish naturally.
+    this.rates=new Float32Array(24);
+    this.rates.fill(options.meteors??1);
+    this.lastRate=-1;
     this.cloudOrigin = [(regions & 1023) / 16 - 32, ((regions >>> 10) & 2047) / 32 - 32, (regions >>> 21) / 32 - 32];
     this.palette = new Float32Array(16);
     this.reset(initialPosition, palette);
+  }
+
+  updateRates(time,rate) {
+    const current=Math.floor(time*10);
+    if(current<this.lastRate) this.rates.fill(rate);
+    for(let n=Math.max(current-23,this.lastRate+1);n<=current;n++)
+      this.rates[n%24]=rate;
+    this.lastRate=current;
   }
 
   survey(position, time, kind) {
@@ -142,6 +164,7 @@ export class Universe {
       if (system) systems.push(system);
     };
     const sites = (seed, density) => {
+      density *= this.abundance[Number(hole)];
       const [px, py, pz] = position.map((n, axis) => n / cell + (randomInt(seed, 3 + axis) & 65535) / 65536);
       const cx = Math.floor(px), cy = Math.floor(py), cz = Math.floor(pz);
       // Jitter stays within .18 cell, so no other site can enter the .77-cell sphere.
@@ -185,7 +208,7 @@ export class Universe {
   }
 
   update(position, selected, dt) {
-    const target = sectorPalette(position, selected, this.regionSeed);
+    const target = sectorPalette(position, selected, this.regionSeed, this.options);
     const blend = 1 - Math.exp(-1.6 * dt);
     let difference = 0;
     for (let i = 0; i < 12; i++) {
@@ -197,7 +220,7 @@ export class Universe {
   }
 
   reset(position, selected) {
-    const target = sectorPalette(position, selected, this.regionSeed);
+    const target = sectorPalette(position, selected, this.regionSeed, this.options);
     for (let i = 0; i < 12; i++) this.palette[i + (i / 3 | 0)] = target[i];
   }
 }
@@ -265,7 +288,7 @@ export class Camera {
     if (settings.paused) return;
 
     const inputLength = Math.max(1, Math.hypot(forward, strafe, lift));
-    const speed = settings.speed * (settings.autoFlight ? 1.3 : 1) * (boost ? 3.6 : 1) / inputLength;
+    const speed = settings.speed * (settings.autoFlight ? 1.3 : 1) * (boost ? settings.boostGain : 1) / inputLength;
     const response = -Math.expm1(-dt * 7.5);
     const shutter = Math.expm1(exposure * 7.5) / 7.5;
     const travel = [0, 0, 0];

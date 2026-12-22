@@ -3,6 +3,7 @@ import { DurableObject } from "cloudflare:workers";
 const desktopOrigin = "https://chillzone.puvniverse.invalid";
 const roomLimit = 64;
 const voiceLimit = 6;
+const maxVideoTiles = 12;
 const viewersPerSource = 6;
 
 function send(socket, packet) {
@@ -49,16 +50,96 @@ export class Chillzone extends DurableObject {
     super(ctx, env);
     this.members = new Map();
     this.sockets = new Map();
-    // Persist only the authorization to signal. SDP and ICE candidates pass through in memory.
+    // Keep a keyed digest of each guest credential and optional hint. No chat or media history.
+    this.sql = ctx.storage.sql;
+    this.sql.exec("CREATE TABLE IF NOT EXISTS guests (owner TEXT PRIMARY KEY, alias TEXT UNIQUE NOT NULL, hint TEXT UNIQUE, findAt INTEGER DEFAULT 0, editAt INTEGER DEFAULT 0)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS roomKey (key BLOB NOT NULL)");
+    const stored = this.sql.exec("SELECT key FROM roomKey").toArray()[0];
+    const key = stored?.key ?? crypto.getRandomValues(new Uint8Array(32)).buffer;
+    if (!stored) this.sql.exec("INSERT INTO roomKey VALUES(?)", key);
+    this.secret = crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
     for (const ws of ctx.getWebSockets()) {
       if (ws.readyState !== WebSocket.OPEN) continue;
       const peer = ws.deserializeAttachment();
+      if (!peer.owner) { ws.close(1012, "Reconnect"); continue; }
       this.members.set(ws, peer);
       this.sockets.set(peer.id, ws);
     }
   }
 
-  fetch() {
+  // A device key proves ownership. Public connection IDs are never credentials.
+  async fingerprint(kind, value) {
+    const bytes = new TextEncoder().encode(kind + "\0" + value);
+    const signature = await crypto.subtle.sign("HMAC", await this.secret, bytes);
+    return Array.from(new Uint8Array(signature), byte => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  join(ws, peer, owner = null) {
+    const read = () => this.sql.exec("SELECT alias, hint IS NOT NULL AS enabled FROM guests WHERE owner=?", owner).toArray()[0];
+    let guest = owner && read();
+    while (!guest) {
+      const suffix = Array.from(crypto.getRandomValues(new Uint32Array(6)), n => (n % 36).toString(36)).join("");
+      const alias = "Alien " + suffix;
+      if ([...this.members.values()].some(member => member.alias === alias)) continue;
+      if (owner) {
+        this.sql.exec("INSERT OR IGNORE INTO guests(owner,alias) VALUES(?,?)", owner, alias);
+        guest = read();
+      } else if (!this.sql.exec("SELECT 1 FROM guests WHERE alias=?", alias).toArray().length) {
+        guest = { alias };
+      }
+    }
+    peer.owner = owner ?? "session:" + peer.id;
+    peer.alias = guest.alias;
+    ws.serializeAttachment(peer);
+    send(ws, { type: "welcome", id: peer.id, mark: peer.mark, alias: peer.alias, enabled: !!guest.enabled });
+    this.presence();
+  }
+
+  async guest(ws, peer, packet, now) {
+    const lookup = packet.type === "find";
+    const temporary = peer.owner.startsWith("session:");
+    if (temporary && !lookup) throw Error("Profile storage required");
+    const hint = packet.hint;
+    const clear = packet.type === "clear";
+    if (!clear && (typeof hint !== "string" || hint.length < 6 || hint.length > 48 ||
+        hint !== hint.trim() || /[\p{C}\u2028\u2029]/u.test(hint))) {
+      throw Error("Use 6–48 visible characters");
+    }
+    // Count requests across tabs and reconnects. Never include a hint in a reply.
+    const action = lookup ? "findAt" : "editAt";
+    const next = now + (lookup ? 1800 : 2500);
+    const allowed = temporary ? now >= (peer.findAt ?? 0) :
+      this.sql.exec("UPDATE guests SET "+action+"=? WHERE owner=? AND "+action+"<=?", next, peer.owner, now).rowsWritten;
+    if (temporary && allowed) peer.findAt = next;
+    if (!allowed) throw Error("Wait a moment and try again");
+    const digest = clear ? null : await this.fingerprint("hint", hint);
+    if (!this.members.has(ws)) return;
+    if (lookup) {
+      const guest = this.sql.exec("SELECT owner FROM guests WHERE hint=?", digest).toArray()[0];
+      const match = guest && [...this.members.values()].find(person => person.owner === guest.owner);
+      peer.found = match?.owner;
+      send(ws, { type: "found", alias: match?.alias });
+      return;
+    }
+    if (!this.sql.exec("UPDATE OR IGNORE guests SET hint=? WHERE owner=?", digest, peer.owner).rowsWritten) {
+      throw Error("Hint unavailable");
+    }
+    for (const [socket, person] of this.members) {
+      if (person.owner === peer.owner) send(socket, { type: "hint", enabled: !clear });
+    }
+    this.forget(peer.owner);
+  }
+
+  forget(owner) {
+    for (const [ws, person] of this.members) {
+      if (person.found !== owner) continue;
+      delete person.found;
+      ws.serializeAttachment(person);
+      send(ws, { type: "found" });
+    }
+  }
+
+  fetch(request) {
     const [client, ws] = Object.values(new WebSocketPair());
     if (this.members.size >= roomLimit) {
       ws.accept();
@@ -77,21 +158,31 @@ export class Chillzone extends DurableObject {
     ws.serializeAttachment(peer);
     this.members.set(ws, peer);
     this.sockets.set(peer.id, ws);
-    send(ws, { type: "welcome", id: peer.id, mark });
-    this.presence();
+    if (new URL(request.url).searchParams.has("guest")) {
+      send(ws, { type: "identify" });
+      setTimeout(() => {
+        if (this.members.has(ws) && !peer.owner) ws.close(1008, "Guest key required");
+      }, 10000);
+    } else {
+      // Installed clients from before guest profiles have no persistent key.
+      this.join(ws, peer);
+    }
     return new Response(null, { status: 101, webSocket: client });
   }
 
   broadcast(packet) {
-    for (const ws of this.members.keys()) send(ws, packet);
+    for (const [ws, peer] of this.members) if (peer.owner) send(ws, packet);
   }
 
   presence() {
     const live = [];
-    for (const { id, mark, sources } of this.members.values()) {
-      for (const source of Object.values(sources)) live.push({ id, mark, ...source });
+    let count = 0;
+    for (const { id, mark, alias, sources } of this.members.values()) {
+      if (!alias) continue;
+      count++;
+      for (const source of Object.values(sources)) live.push({ id, mark, alias, ...source });
     }
-    this.broadcast({ type: "presence", count: this.members.size, live });
+    this.broadcast({ type: "presence", count, live });
   }
 
   end(viewer, linkId, by, message) {
@@ -118,6 +209,10 @@ export class Chillzone extends DurableObject {
   publish(peer, packet) {
     const { source, key } = packet;
     if (!["mic", "camera", "screen"].includes(source) || !isId(key)) throw Error("Unknown source");
+    // A view, pin or volume change must always refer to the same source.
+    for (const member of this.members.values()) {
+      if (Object.values(member.sources).some(stream => stream.key === key)) throw Error("Stream already exists");
+    }
     const sourceSlot = slot(source);
     if (sourceSlot === "mic" && !peer.sources.mic &&
         [...this.members.values()].filter(member => member.sources.mic).length >= voiceLimit) {
@@ -146,8 +241,9 @@ export class Chillzone extends DurableObject {
     const kind = mediaKind(stream.source);
     const offer = description(packet.sdp, "offer", kind);
     const active = Object.values(peer.incoming);
-    if (kind === "video" ? active.some(item => item.kind === "video")
-      : active.some(item => item.publisher === publisher && item.kind === "audio")) {
+    if (kind === "video" && active.filter(item=>item.kind==="video").length>=maxVideoTiles)
+      throw Error("Camera grid is full");
+    if (active.some(item => item.publisher===publisher && item.kind===kind)) {
       throw Error("Already connected");
     }
     let viewers = 0;
@@ -189,7 +285,7 @@ export class Chillzone extends DurableObject {
     }
   }
 
-  webSocketMessage(ws, message) {
+  async webSocketMessage(ws, message) {
     const peer = this.members.get(ws);
     if (!peer || typeof message !== "string" || message.length > 32768) return ws.close(1008, "Invalid message");
     let packet;
@@ -202,7 +298,18 @@ export class Chillzone extends DurableObject {
         peer.credit = 0;
         throw Error("Please slow down");
       }
+      if (!peer.owner) {
+        if (packet?.type !== "identify" || !isId(packet.key)) return ws.close(1008, "Guest key required");
+        const owner = packet.temporary === true ? null : await this.fingerprint("device", packet.key);
+        if (this.members.has(ws) && !peer.owner) this.join(ws, peer, owner);
+        return;
+      }
       switch (packet?.type) {
+        case "find":
+        case "hint":
+        case "clear":
+          await this.guest(ws, peer, packet, now);
+          break;
         case "ping":
           send(ws, { type: "pong" });
           break;
@@ -211,7 +318,7 @@ export class Chillzone extends DurableObject {
           if (!chat || chat.length > 280 || /[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/u.test(chat)) throw Error("Invalid message");
           if (now - peer.chatAt < 650) throw Error("Please slow down");
           peer.chatAt = now;
-          this.broadcast({ type: "chat", mark: peer.mark, text: chat });
+          this.broadcast({ type: "chat", alias: peer.alias, mark: peer.mark, text: chat });
           break;
         }
         case "publish":
@@ -233,6 +340,10 @@ export class Chillzone extends DurableObject {
       }
     } catch (error) {
       const response = { type: "error", message: error.constructor === Error ? error.message.slice(0, 70) : "Request failed" };
+      if (["hint","clear","find"].includes(packet?.type)) {
+        response.operation = packet.type;
+        if (!["Profile storage required", "Hint unavailable", "Wait a moment and try again", "Use 6–48 visible characters", "Please slow down"].includes(response.message)) response.message = "Request failed";
+      }
       if (packet?.type === "publish" && isId(packet.key)) response.key = packet.key;
       if (packet?.type === "subscribe" && isId(packet.link)) response.link = packet.link;
       send(ws, response);
@@ -246,6 +357,8 @@ export class Chillzone extends DurableObject {
     if (!peer) return;
     this.members.delete(ws);
     this.sockets.delete(peer.id);
+    if (!peer.owner) return;
+    if (![...this.members.values()].some(other => other.owner === peer.owner)) this.forget(peer.owner);
     for (const id of Object.keys(peer.incoming)) this.end(peer, id, peer.id);
     for (const viewer of this.members.values()) {
       for (const [id, link] of Object.entries(viewer.incoming)) {

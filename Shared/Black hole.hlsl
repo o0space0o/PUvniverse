@@ -71,6 +71,7 @@ float3 BlackHoleColorMap(float t, float temperature)
     return lerp(lerp(color, gold, smoothstep(0.19, 0.58, heat)), blue, smoothstep(0.55, 0.95, heat));
 }
 
+#ifndef PORTAL_ONLY
 #if !defined(SKY_COMPOSITE)
 float BlackHoleKnot(float phi, float rho, float radius, float center, float width, float rhoWidth)
 {
@@ -292,6 +293,7 @@ float3 LensSky(float2 uv)
 }
 #endif
 
+#endif
 #undef lensY
 #ifdef GL_ES
 #undef float2
