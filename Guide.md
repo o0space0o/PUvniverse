@@ -71,11 +71,13 @@ Turn both **Milky Way** and **Distant clouds** down to zero for the original vie
 
 ### Watching shooting stars
 
-**Stars → Motion → Shooting stars** starts at **0.30×**, marked **0** at the center of the slider. Move left for fewer shooting stars or all the way left to turn them off. Move right for more, up to **0.90×**. Each ordinary shooting star travels for about 0.3 to 0.7 seconds before its remaining wake clears. **Trail length** changes how long that wake follows it.
+Under **Stars → Motion**, both **Shooting stars** and **Flyby boost** read **0%** at their defaults. The signed percentage shows how far you’ve moved the slider from the center. Small changes near the middle give fine control. Move either slider fully left for **Off**. **Restore defaults** centers both sliders.
+
+Move **Shooting stars** left for fewer streaks or right for more. Each ordinary shooting star travels for about 0.3 to 0.7 seconds. Its colored trail follows the tip into the same point in space. **Trail length** controls the length of the wake.
 
 Once a shooting star launches, it follows its path through the environment. Turning the camera can take it out of view. **Motion speed** changes the pace of the shower along with the rest of the environment. Press **Tab** to watch without the menus.
 
-Widening **Field of view** expands the launch region. At the widest setting, new shooting stars start about 2.14 times as often as at the narrowest setting. **Flyby boost** starts at **20%**, marked **0** at the center. It increases the apparent speed, trail length and brightness of ordinary flybys as the view widens. Slide all the way left to turn off that boost. A flyby keeps the boost it had at launch.
+Widening **Field of view** expands the launch region. At the widest setting, new shooting stars start about 2.14 times as often as at the narrowest setting. **Flyby boost** increases the apparent speed, trail length and brightness of ordinary flybys as the view widens. A flyby keeps the boost it had at launch.
 
 Watch a black hole for an occasional close encounter. A shooting star can curve around it and escape, or disappear into the shadow with its trail following. A passing star can also cross in front or disappear behind the shadow and reappear. Set **Shooting stars** to **Off** to stop new launches and let existing trails finish. **Trail length** stays independent.
 
@@ -98,7 +100,7 @@ The app keeps your saved slider values across updates. To try the new defaults, 
 
 Open **Universe** on the right and choose **Export settings**. On the other device or edition, choose **Universe → Import settings** and select the `.puvsettings` file. Use compatible versions of PUvniverse. The app checks the whole file before applying it.
 
-Version 3 adds the three distance controls. Version 1 and 2 files open with these set to 1.00×. Version 1 files also start with the telescope off and flyby boost at 20%. Imported shooting-star frequencies above 0.90× are set to 0.90×. Older installations need an update to read version 3 files.
+Version 3 adds the three distance controls. Version 1 and 2 files open with these set to 1.00×. Version 1 files also start with the telescope off and flyby boost at the center. Imported shooting-star frequencies above the current maximum are capped at +100%. Older installations need an update to read version 3 files.
 
 The file carries your space, camera and electron controls, including the palette, flight speed and field of view. It excludes guest identity, hints, online activity, songs, playlists, playback and video options. **Save environment** separately keeps a particular environment on this device.
 

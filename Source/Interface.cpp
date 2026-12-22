@@ -104,6 +104,32 @@ namespace star
         {
             return member == &Settings::meteors || member == &Settings::flybyMatch;
         }
+
+        // Both directions have the same sensitivity around zero. The upper
+        // half gradually reaches the remaining range of the physical control.
+        float FlybyValue(const Option& option, float adjustment)
+        {
+            if (adjustment >= 1.0f) return option.high;
+            const float positive = std::max(0.0f, adjustment);
+            return option.initial * (1.0f + adjustment)
+                + (option.high - 2.0f * option.initial) * positive * positive;
+        }
+
+        float FlybyAdjustment(const Option& option, float value)
+        {
+            if (value <= option.low) return -1.0f;
+            const float difference = value - option.initial;
+            float adjustment = difference / option.initial;
+            if (difference > 0.0f)
+            {
+                const float extra = option.high - 2.0f * option.initial;
+                adjustment = 2.0f * difference / (option.initial +
+                    std::sqrt(option.initial * option.initial + 4.0f * extra * difference));
+            }
+            // Reserve the left endpoint for a genuine Off, even on import.
+            return std::clamp(std::round(adjustment * 100.0f), -99.0f, 100.0f) / 100.0f;
+        }
+
         float ControlRowHeight(const Option& option)
         {
             if (option.member == &Settings::telescope) return 42.f;
@@ -1190,7 +1216,8 @@ namespace star
         const uint32_t colorLeft = accentWarm ? 0xFFD18A : kCyan;
         const uint32_t colorRight = accentWarm ? 0xFF8B7A : kViolet;
         // Centered controls fill away from their default position.
-        const bool bipolar = IsDustSlider(id) || IsOption(id, &Settings::meteors) || IsOption(id, &Settings::flybyMatch);
+        const bool flyby = IsFlybySlider(id);
+        const bool bipolar = IsDustSlider(id) || flyby;
         const float zeroX = 0.5f * (trackLeft + trackRight);
         const float fillLeft = bipolar ? std::min(zeroX, thumbX) : trackLeft;
         const float fillRight = bipolar ? std::max(zeroX, thumbX) : thumbX;
@@ -1212,11 +1239,11 @@ namespace star
         {
             ID2D1SolidColorBrush* axis = ColorBrush(rt, 0xFFFFFF, 0.24f);
             if (axis) rt->DrawLine(D2D1::Point2F(zeroX, centerY - 5.0f), D2D1::Point2F(zeroX, centerY + 5.0f), axis, 1.0f);
-            const auto mark = [&](const wchar_t* glyph, float cx) {
-                DrawText(rt, glyph, tooltipFormat_.Get(), {cx - 7, centerY + 12, cx + 7, centerY + 25}, kInkSoft, 0.96f);
+            const auto mark = [&](const wchar_t* glyph, float cx, float halfWidth = 7.0f) {
+                DrawText(rt, glyph, tooltipFormat_.Get(), {cx - halfWidth, centerY + 12, cx + halfWidth, centerY + 25}, kInkSoft, 0.96f);
             };
             mark(L"−", trackLeft);
-            mark(L"0", zeroX);
+            mark(flyby ? L"0%" : L"0", zeroX, 16.0f);
             mark(L"+", trackRight);
         }
 
@@ -1635,13 +1662,21 @@ namespace star
                     {x+width*.5f,y,x+width,y+19},on?kCyan:kInkSoft);
                 DrawSegmented(g,rt,id,x,y+27,width,bandLabels,bandCount,band,dt,opacity,on);
             } else {
-                const std::wstring text = IsFlybyControl(spec.member) && value == 0.0f ? L"Off"
-                    : spec.member == &Settings::meteors && value < 0.005f ? L"<0.01×"
-                    : spec.member == &Settings::flybyMatch && value < 0.005f ? L"<1%"
-                    : spec.member == &Settings::dust
-                    ? (value > 0.0005f ? FormatNumber(L"%+.2f", value) : FormatNumber(L"%.2f", value))
-                    : i==2 ? FormatNumber(L"%+.2f EV",value) : i==3 ? FormatNumber(L"%.2f",value) : (i==1 || spec.high == 1) ? FormatNumber(L"%.0f%%",value*100) : FormatNumber(L"%.2f×",value);
-                DrawSlider(g,rt,s,id,x,y,width,spec.name,text,GetSliderNormalized(id,s),i==0 || i==2 || i==3);
+                const float position = GetSliderNormalized(id, s);
+                std::wstring text;
+                if (IsFlybyControl(spec.member))
+                {
+                    const float percent = std::round(position * kFlybySteps) - 100.0f;
+                    if (value == 0.0f) text = L"Off";
+                    else if (percent == 0.0f) text = L"0%";
+                    else text = FormatNumber(L"%+.0f%%", percent);
+                }
+                else if (spec.member == &Settings::dust) text = FormatNumber(value > 0.0005f ? L"%+.2f" : L"%.2f", value);
+                else if (spec.member == &Settings::exposure) text = FormatNumber(L"%+.2f EV", value);
+                else if (spec.member == &Settings::bloom) text = FormatNumber(L"%.2f", value);
+                else if (spec.member == &Settings::overlayOpacity || spec.high == 1) text = FormatNumber(L"%.0f%%", value * 100);
+                else text = FormatNumber(L"%.2f×", value);
+                DrawSlider(g,rt,s,id,x,y,width,spec.name,text,position,i==0 || i==2 || i==3);
             }
             y += ControlRowHeight(spec);
         }
@@ -2307,6 +2342,12 @@ namespace star
         return index >= 0 && index < int(std::size(options)) && options[index].member == member;
     }
 
+    bool Interface::IsFlybySlider(int id)
+    {
+        const int index = id - optionId;
+        return index >= 0 && index < int(std::size(options)) && IsFlybyControl(options[index].member);
+    }
+
     float Interface::DustValue(float normalized)
     {
         // Count integer ticks from the centre for exact zero and signed hundredths.
@@ -2318,11 +2359,7 @@ namespace star
         if (id >= optionId && id < optionId + int(std::size(options))) {
             const auto& spec = options[id-optionId];
             const float value = settings.*spec.member;
-            if (IsFlybyControl(spec.member))
-            {
-                if (value <= spec.initial) return 0.5f * Clamp01((value - spec.low) / (spec.initial - spec.low));
-                return 0.5f + 0.5f * Clamp01((value - spec.initial) / (spec.high - spec.initial));
-            }
+            if (IsFlybyControl(spec.member)) return 0.5f * (FlybyAdjustment(spec, value) + 1.0f);
             return Clamp01((value - spec.low) / (spec.high-spec.low));
         }
         switch (id)
@@ -2344,8 +2381,8 @@ namespace star
             const auto& spec = options[id-optionId];
             if (IsFlybyControl(spec.member))
             {
-                settings.*spec.member = t < 0.5f ? std::lerp(spec.low, spec.initial, 2.0f * t)
-                    : std::lerp(spec.initial, spec.high, 2.0f * t - 1.0f);
+                const float percent = std::round(t * kFlybySteps) - 100.0f;
+                settings.*spec.member = FlybyValue(spec, percent / 100.0f);
             }
             else settings.*spec.member = spec.member == &Settings::dust ? DustValue(t) : Lerp(spec.low, spec.high, t);
             return;
@@ -2378,7 +2415,7 @@ namespace star
             return;
         }
         SetSliderNormalized(widget.id, finish, settings);
-        if (IsDustSlider(widget.id)) finish = GetSliderNormalized(widget.id, settings);
+        if (IsDustSlider(widget.id) || IsFlybySlider(widget.id)) finish = GetSliderNormalized(widget.id, settings);
         if (std::abs(start - finish) < 0.0001f) return;
         const float y = (widget.rect.top + widget.rect.bottom) * 0.5f;
         const bool warm = widget.id == optionId || widget.id == optionId+2 || widget.id == optionId+3;
@@ -2709,7 +2746,8 @@ namespace star
         }
         else
         {
-            const float step = widget->id == kIdFieldOfView ? 0.04f : 0.035f;
+            const float step = IsFlybySlider(widget->id) ? 5.0f / kFlybySteps :
+                widget->id == kIdFieldOfView ? 0.04f : 0.035f;
             MoveSlider(*widget, GetSliderNormalized(widget->id, settings) + notches * step, settings);
         }
         return true;

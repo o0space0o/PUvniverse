@@ -63,7 +63,9 @@ Each launch uses the camera position, forward direction, aspect ratio and lens r
 
 Ordinary meteors play at 72% of their original speed. They emit for about 0.31–0.71 simulated seconds, and at the default trail length their wakes last another 64–149 milliseconds. **Flyby boost** defaults to **20%**. Full boost compensates for the change in lens magnification, then increases initial apparent speed, projected trail limit and brightness in proportion to FOV / 80°. The launch rate stays independent of the boost. Close encounters keep their own timing.
 
-The meteor shader samples a narrow head and a tapered, cooling trail. It limits the brightest flashes before the camera adds bloom. This keeps the head distinct without adding a second halo along the trail. At the end of an event, a moving clip withdraws the wake from its front to its tail, so the streak shortens through the sky instead of fading as a whole.
+Both sliders show a signed adjustment from the center. At **0%**, the engine uses **0.30×** for frequency and **20%** for boost. The upper half of each slider increases sensitivity gradually. Settings files store the physical values.
+
+The meteor shader keeps a narrow, hot core inside a colored trail and limits the brightest flashes before bloom. At the end of the flight the renderer holds the endpoint in space and advances the light along the remaining wake into that point. The camera reprojects the endpoint as it moves. An escaping flyby uses the same treatment along its final orbital arc. Captures drain through the black hole’s shadow.
 
 [Encounters.hlsl](Shared/Encounters.hlsl) gives each resolved black hole an independent schedule tied to its seed and the shooting-star rate. A close approach follows a parabolic capture or a hyperbolic flyby in a world-space orbital plane. Three time samples bend the cooling wake. The renderer compares depth with the lens and clips the rear parts against the projected shadow. Ordinary stars behind the hole pass through the existing lens shader. Nearby foreground transits and close approaches are added after lensing and before bloom. These paths are visual approximations.
 

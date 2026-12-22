@@ -267,10 +267,7 @@ export class Portals {
         } else {
           const slider=([,id,label,min,max,initial])=>{
             const flyby = id === "meteors" || id === "flybyMatch";
-            const format = v=>flyby && v === 0 ? "Off" :
-              id==="meteors" && v<0.005 ? "<0.01×" :
-              id==="flybyMatch" && v<0.005 ? "<1%" :
-              id==="exposure" ? (v>=0?"+":"")+v.toFixed(2)+" EV" :
+            const format = v=>id==="exposure" ? (v>=0?"+":"")+v.toFixed(2)+" EV" :
               id==="dust" ? (v>0.0005?"+":"")+v.toFixed(2) :
               id==="overlayOpacity" || max===1 ? Math.round(100*v)+"%" : v.toFixed(2)+(id==="bloom"?"":"×");
             return makeSlider(body,id,label,min,max,format,["motionSpeed","exposure","bloom"].includes(id),flyby ? initial : undefined);

@@ -251,8 +251,10 @@ namespace star
         void DrawToggle(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* label, bool enabled, float deltaTime, float opacity);
         void DrawButton(Graphics& graphics, ID2D1RenderTarget* rt, int id, const D2D1_RECT_F& rect, const wchar_t* label, bool primary, int icon, float opacity);
         static constexpr float kDustSteps = 20.0f;
+        static constexpr float kFlybySteps = 200.0f;
         static bool IsOption(int id, float Settings::*member);
         static bool IsDustSlider(int id) { return IsOption(id,&Settings::dust); }
+        static bool IsFlybySlider(int id);
         static float DustValue(float normalized);
         void ApplySliderFromX(const Widget& widget, float x, Settings& settings);
         void MoveSlider(const Widget& widget, float value, Settings& settings);

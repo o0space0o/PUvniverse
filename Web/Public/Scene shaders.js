@@ -145,7 +145,7 @@ struct StarVaryings
     float kind;
     float foreground;
     vec2 optics; // x = vane sway, y = fringe slide
-    float exitPhase; // meteor exit front along the wake
+    float exitPhase; // signed time from contact in wake durations
 };
 out vec2 starLocal;
 flat out vec3 starColor;

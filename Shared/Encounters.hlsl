@@ -17,26 +17,21 @@ float MeteorEnvelope(float life)
 float3 MeteorSample(float2 local, float3 color, float3 shape, float4 wake, float2 projection, float exitPhase)
 {
     float width = shape.y;
-    float s = saturate(local.x / shape.z);
+    // At contact the geometry stops at the last point on the path. Move
+    // the light along that path into the cut, keeping the cut at x = 0.
+    float travel = exitPhase * max(shape.z, 1.0 + 3.5 * width);
+    float along = local.x + max(travel, 0.0);
+    float edge = smoothstep(0.0, max(0.75, width), local.x - min(travel, 0.0));
+    float s = saturate(along / shape.z);
     float projectedFraction = s * projection.x;
     // Interpolate the depth ratio along this short wake for emission time.
     float delay = wake.z * projectedFraction / lerp(projection.y, 1.0, projectedFraction);
     float pastEmission = MeteorEnvelope((wake.y - delay) / wake.w);
     float cooling = exp(-delay / (0.022 + 0.090 * wake.x));
     float taper = 1.0 - smoothstep(0.25, 1.0, s);
-    float trail = pastEmission * cooling * taper * smoothstep(-width, width, local.x);
+    float trail = pastEmission * cooling * taper * smoothstep(-width, width, along);
     float head = MeteorEnvelope(wake.y / wake.w)
-        * exp(-0.5 * local.x * local.x / (1.15 * width * width + 0.08333333));
-
-    // Erase the exiting streak from its front to its tail. The remaining
-    // material keeps its brightness and width, like a needle passing behind
-    // cloth, instead of fading as one sprite.
-    float feather = max(0.75, width);
-    float lead = 1.5 + 2.0 * width + feather;
-    float front = lerp(-lead, shape.z + lead, exitPhase);
-    float exitMask = smoothstep(front - feather, front + feather, local.x);
-    trail *= exitMask;
-    head *= exitMask;
+        * exp(-0.5 * along * along / (1.15 * width * width + 0.08333333));
 
     // Integrate the narrow profile over a sensor pixel to keep it visible
     // while it moves across pixel boundaries.
@@ -44,14 +39,15 @@ float3 MeteorSample(float2 local, float3 color, float3 shape, float4 wake, float
     float inverseSpread = rsqrt(sigma * sigma + 0.08333333);
     float across = local.y * inverseSpread;
     float filament = sigma * inverseSpread * exp(-0.5 * across * across);
-    float3 hot = lerp(color, float3(1.0, 0.97, 0.93), wake.x);
-    float3 coolingColor = lerp(color, hot, cooling);
+    // A small hot center sits inside a colored wake. Adding white to the
+    // entire streak washed out the emission lines after tone mapping.
+    float3 hot = lerp(color, float3(1.0, 0.97, 0.93), 0.18 * wake.x);
     // Let the camera supply the only glow. Roll off intense flashes before
     // bloom spreads them, keeping the dim end of the wake and its hue intact.
-    float3 light = shape.x * filament * (coolingColor * trail + hot * head * (1.0 + wake.x));
+    float3 light = shape.x * filament * (color * trail * 1.20 + hot * head * (1.0 + wake.x));
     float peak = max(light.r, max(light.g, light.b));
     float excess = max(peak - 1.0, 0.0);
-    return light * (1.0 - (excess / max(peak, 1.0)) * (excess / (1.45 + excess)));
+    return edge * light * (1.0 - (excess / max(peak, 1.0)) * (excess / (1.45 + excess)));
 }
 
 float3 TransitLight(float2 local, float3 color, float3 shape, float4 wake, float2 projection,
@@ -64,12 +60,6 @@ float3 TransitLight(float2 local, float3 color, float3 shape, float4 wake, float
     return MeteorSample(local, color, shape, wake, projection, exitPhase) * lerp(1.0, edge, behind);
 }
 #else
-float MeteorExit(float age, float duration, float wake)
-{
-    float begin = 0.68 * duration;
-    return saturate((age - begin) / max(duration + wake - begin, 0.0001));
-}
-
 float MeteorRate(uint bin)
 {
 #ifdef GL_ES
@@ -108,11 +98,11 @@ float TransitWeight(float2 head, float distanceToHead, float trail)
 // Visible meteoritic emission families. Mix them in linear light.
 float3 MeteorMaterial(float u)
 {
-    if (u < 0.29) return float3(1.00, 0.63, 0.17); // sodium
-    if (u < 0.55) return float3(0.20, 0.88, 0.64); // magnesium
-    if (u < 0.79) return float3(0.50, 0.68, 1.00); // iron line blend
-    if (u < 0.92) return float3(0.63, 0.41, 1.00); // ionized calcium
-    return float3(0.36, 1.00, 0.38);                // nickel
+    if (u < 0.29) return float3(1.00, 0.24, 0.012); // sodium
+    if (u < 0.55) return float3(0.01, 0.96, 0.54);  // magnesium
+    if (u < 0.79) return float3(0.045, 0.30, 1.00); // iron line blend
+    if (u < 0.92) return float3(0.46, 0.055, 1.00); // ionized calcium
+    return float3(0.12, 1.00, 0.035);                // nickel
 }
 
 void SetMeteorVertex(uint vertexId, uint slot, inout StarVaryings o)
@@ -181,8 +171,10 @@ void SetMeteorVertex(uint vertexId, uint slot, inout StarVaryings o)
     float speed = (0.34 + 0.39 * flight.z + 0.09 * fireball) * speedGain;
     float3 velocity = range * (tangent * (4.0 * baseLens * speed / (1.0 + dot(plane, plane)))
                               + ray * ((flight.y - 0.5) * 0.48));
-    float3 head = field.xyz + range * ray + velocity * age;
-    float history = min(age, wakeDuration);
+    // Keep the exit in the launch frame. Camera motion still reprojects it.
+    float flightAge = min(age, duration);
+    float3 head = field.xyz + range * ray + velocity * flightAge;
+    float history = min(flightAge, wakeDuration);
     float3 tail = head - velocity * history;
     float worldRange = length(head);
     if (worldRange <= 80.0) return;
@@ -218,18 +210,18 @@ void SetMeteorVertex(uint vertexId, uint slot, inout StarVaryings o)
 
     float distanceFade = smoothstep(80.0, 320.0, worldRange)
         * lerp(1.0, 0.80, smoothstep(850.0, 1580.0, worldRange));
-    float peakPhase = (age / duration - (0.36 + 0.30 * body.z)) * 8.0;
+    float peakPhase = (flightAge / duration - (0.36 + 0.30 * body.z)) * 8.0;
     float peak = 2.05 + 2.32 * body.x * body.x + fireball * 3.5 * exp(-peakPhase * peakPhase);
     float brightness = peak * distanceFade * boost;
     float3 material = MeteorMaterial(event.z);
     float3 trace = MeteorMaterial(body.z);
     o.position = float4(headNdc + offset * viewport.zw * 2.0, 0.5, 1.0);
     o.local = float2(along, across);
-    o.color = lerp(material, trace, 0.07 + 0.27 * body.y);
+    o.color = lerp(material, trace, 0.02 + 0.07 * body.y);
     o.shape = float3(brightness * passWeight, width, lenPx);
-    o.spikes = float4(0.32 + 0.27 * flight.z + 0.23 * fireball, age, history, duration);
+    o.spikes = float4(0.32 + 0.27 * flight.z + 0.23 * fireball, flightAge, history, duration);
     o.incidence = float2(visibleFraction, tailDepth / headDepth);
-    o.exitPhase = MeteorExit(age, duration, wakeDuration);
+    o.exitPhase = (age - duration) / wakeDuration;
 }
 
 // An inbound parabola ends inside the shadow. A flyby follows both branches
@@ -342,10 +334,13 @@ void SetEncounterVertex(uint vertexId, uint index, inout StarVaryings o)
     float r2 = dot(plane, plane);
     float3 ray = float3(2.0 * plane, 1.0 - r2) / (1.0 + r2);
     float radius = 2.0 * hole.z * hole.w * (1.0 + ray.z) * viewport.w / camUp.w;
-    float history = min(age, wake);
-    float4 head = EncounterProject(EncounterOrbit(age / duration, peri, eccentricity, span, capture),
+    // A capture drains through the shadow. An escaping flyby ends at a
+    // fixed orbital position, with all three samples on the same curve.
+    float flightAge = capture ? age : min(age, duration);
+    float history = min(flightAge, wake);
+    float4 head = EncounterProject(EncounterOrbit(flightAge / duration, peri, eccentricity, span, capture),
                                    axisA, axisB, ray, hole.w, radius, projection);
-    float4 tail = EncounterProject(EncounterOrbit((age - history) / duration, peri, eccentricity, span, capture),
+    float4 tail = EncounterProject(EncounterOrbit((flightAge - history) / duration, peri, eccentricity, span, capture),
                                    axisA, axisB, ray, hole.w, radius, projection);
     float2 delta = (tail.xy - head.xy) * viewport.xy * 0.5;
     float len = length(delta);
@@ -356,7 +351,7 @@ void SetEncounterVertex(uint vertexId, uint index, inout StarVaryings o)
 
     // A third sample bends the short wake toward the actual orbit. Retain
     // the unbent coordinates separately for per-pixel shadow clipping.
-    float4 mid = EncounterProject(EncounterOrbit((age - 0.5 * history) / duration, peri, eccentricity, span, capture),
+    float4 mid = EncounterProject(EncounterOrbit((flightAge - 0.5 * history) / duration, peri, eccentricity, span, capture),
                                   axisA, axisB, ray, hole.w, radius, projection);
     float2 halfDelta = (mid.xy - head.xy) * viewport.xy * 0.5;
     float fraction = saturate(dot(halfDelta, alongAxis) / len);
@@ -376,15 +371,15 @@ void SetEncounterVertex(uint vertexId, uint index, inout StarVaryings o)
     if (capture) flux *= 1.0 - smoothstep(duration, duration + wake, age);
     o.position = float4(head.xy + offset * viewport.zw * 2.0, 0.5, 1.0);
     o.local = float2(along, across);
-    o.color = lerp(MeteorMaterial(material.y), MeteorMaterial(material.z), 0.18);
+    o.color = lerp(MeteorMaterial(material.y), MeteorMaterial(material.z), 0.06);
     o.shape = float3(flux, width, len);
-    o.spikes = float4(lerp(0.22, 0.42, launch.z), age, history, capture ? 1.5 * duration : duration);
+    o.spikes = float4(lerp(0.22, 0.42, launch.z), flightAge, history, capture ? 1.5 * duration : duration);
     o.incidence = float2(1.0, tail.w / head.w);
     o.motion = float2(dot(center, alongAxis), dot(center, acrossAxis));
     o.halfSize = hole.z;
     o.foreground = curve;
     o.optics = capture ? float2(1.0, 0.0) : float2(head.z, (tail.z - head.z) / len);
-    o.exitPhase = capture ? 0.0 : MeteorExit(age, duration, wake);
+    o.exitPhase = capture ? -2.0 : (age - duration) / wake;
 }
 
 #endif

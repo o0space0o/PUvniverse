@@ -74,35 +74,60 @@ for (const [id, controls] of sliderGroups) {
   for (const spec of controls) refreshBase.push(makeSlider(byId(id),...spec));
 }
 
+// Match the Windows response. The two sides have equal sensitivity at the
+// center, with extra range added gradually toward the positive endpoint.
+function flybyValue(tick, center, max) {
+  if (tick === 200) return max;
+  const adjustment = (tick - 100) / 100;
+  return center * (1 + adjustment) + (max - 2 * center) * Math.max(0, adjustment) ** 2;
+}
+
+function flybyTick(value, center, max) {
+  if (value === 0) return 0;
+  const difference = value - center;
+  const extra = max - 2 * center;
+  const adjustment = difference <= 0 ? difference / center
+    : 2 * difference / (center + Math.sqrt(center * center + 4 * extra * difference));
+  // Only a stored zero can display Off.
+  return Math.max(1, Math.min(200, Math.round(100 + 100 * adjustment)));
+}
+
 function makeSlider(parent,key,name,min,max,format,warm,center) {
     const slider = document.createElement("div");
     const signedDust = key === "dust";
-    const bipolar = signedDust || center !== undefined;
+    const flyby = center !== undefined;
+    const bipolar = signedDust || flyby;
     slider.className = (warm ? "slider warm" : "slider") + (bipolar ? " bipolar" : "");
     const label = document.createElement("label");
     label.htmlFor = key;
     label.append(dotLabel(name));
     const output = document.createElement("output");
     output.htmlFor.add(key);
-    const value = dotLabel(format(settings[key]));
+    const value = dotLabel("");
     output.append(value);
     const input = document.createElement("input");
     input.id = key;
     input.type = "range";
-    // Signed fine-tune controls run -0.10 .. 0 .. +0.10 in 0.01 steps.
-    const steps = key === "fov" ? 100 : signedDust ? 20 : 1000;
+    const steps = flyby ? 200 : key === "fov" ? 100 : signedDust ? 20 : 1000;
     input.min = "0";
     input.max = String(steps);
     let previous;
+    const updateLabel = () => {
+      let text;
+      if (flyby) {
+        const percent = input.valueAsNumber - 100;
+        text = percent === -100 ? "Off" : (percent > 0 ? "+" : "") + percent + "%";
+      } else text = format(settings[key]);
+      input.setAttribute("aria-valuetext", text);
+      setLabel(value, text);
+    };
     const sync=()=>{
       const current = settings[key];
       if (key === "speed") previous = Math.log(current / min) / Math.log(max / min);
-      else if (center !== undefined) previous = current <= center ? 0.5 * (current - min) / (center - min)
-        : 0.5 + 0.5 * (current - center) / (max - center);
+      else if (flyby) previous = flybyTick(current, center, max) / steps;
       else previous = (current - min) / (max - min);
       input.value=String(Math.round(previous*steps));
-      input.setAttribute("aria-valuetext",format(settings[key]));
-      setLabel(value,format(settings[key]));
+      updateLabel();
     };
     sync();
     input.addEventListener("input", () => {
@@ -113,21 +138,17 @@ function makeSlider(parent,key,name,min,max,format,warm,center) {
       previous = ratio;
       if (key === "speed") settings[key] = min * (max / min) ** ratio;
       else if (signedDust) settings[key] = (input.valueAsNumber - steps / 2) / 100;
-      else if (center !== undefined) {
-        if (ratio === 1) settings[key] = max;
-        else if (ratio < 0.5) settings[key] = min + 2 * ratio * (center - min);
-        else settings[key] = center + (2 * ratio - 1) * (max - center);
-      }
+      else if (flyby) settings[key] = flybyValue(input.valueAsNumber, center, max);
       else settings[key] = min + (max - min) * ratio;
       saveControls();
-      setLabel(value, format(settings[key]));
-      input.setAttribute("aria-valuetext", format(settings[key]));
+      updateLabel();
       invalidate();
     });
     input.addEventListener("wheel", (event) => {
       event.preventDefault();
       if (!event.deltaY) return;
-      input.value = String(input.valueAsNumber - Math.sign(event.deltaY) * Math.round(steps * .035));
+      const step = flyby ? 5 : Math.round(steps * .035);
+      input.value = String(input.valueAsNumber - Math.sign(event.deltaY) * step);
       input.dispatchEvent(new Event("input"));
     }, { passive: false });
     slider.append(label, output, input);
@@ -135,7 +156,7 @@ function makeSlider(parent,key,name,min,max,format,warm,center) {
       const scale = document.createElement("div");
       scale.className = "slider-scale";
       scale.setAttribute("aria-hidden", "true");
-      scale.append(dotLabel("−"), dotLabel("0"), dotLabel("+"));
+      scale.append(dotLabel("−"), dotLabel(flyby ? "0%" : "0"), dotLabel("+"));
       slider.append(scale);
     }
     parent.append(slider);

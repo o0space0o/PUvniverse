@@ -130,6 +130,7 @@ h1 { font: 680 15px Oxanium, "Segoe UI", sans-serif; white-space: nowrap; }
 .slider.bipolar { height: 68px; }
 .slider-scale { position: absolute; inset: 53px 0 auto; display: flex; justify-content: space-between; font-size: 11px; line-height: 13px; color: var(--soft); pointer-events: none; }
 .slider-scale > span { width: 14px; text-align: center; }
+.slider-scale > span:nth-child(2) { width: 32px; }
 .flight-guide { color: var(--soft); }
 .look-guide { height: 24px; display: flex; align-items: center; gap: 8px; }
 .look-mouse { width: 17px; height: 24px; flex: none; }

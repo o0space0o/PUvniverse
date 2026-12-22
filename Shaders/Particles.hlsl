@@ -316,7 +316,7 @@ struct StarVaryings
     nointerpolation float kind : TEXCOORD7; // star, meteor, close encounter
     nointerpolation float foreground : TEXCOORD8;
     nointerpolation float2 optics : TEXCOORD9; // x = vane sway, y = fringe slide
-    nointerpolation float exitPhase : TEXCOORD10; // meteor exit front along the wake
+    nointerpolation float exitPhase : TEXCOORD10; // signed time from contact in wake durations
 };
 
 #include "../Shared/Encounters.hlsl"

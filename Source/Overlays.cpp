@@ -411,8 +411,12 @@ namespace star
             else ActivateButton(pageId+5*side+to,settings);
             return true;
         }
+        if(w->type==WidgetType::slider && IsFlybySlider(id) && (key==VK_HOME || key==VK_END)){
+            MoveSlider(*w, key==VK_HOME ? 0.0f : 1.0f, settings);
+            return true;
+        }
         if(w->type==WidgetType::slider && (dx || dy)){
-            const float step=IsDustSlider(id)?1.0f/kDustSteps:0.01f;
+            const float step=IsDustSlider(id)?1.0f/kDustSteps:IsFlybySlider(id)?1.0f/kFlybySteps:0.01f;
             MoveSlider(*w,GetSliderNormalized(id,settings)+step*(dx-dy),settings);
             return true;
         }
