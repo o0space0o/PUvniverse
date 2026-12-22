@@ -46,6 +46,10 @@ namespace star
             const bool discrete = member == &Settings::telescope || member == &Settings::spectrum;
             return value >= low && value <= high && (!discrete || std::floor(value) == value);
         }
+        inline double LimitOldMeteorRate(float Settings::*member, double value, double maximum)
+        {
+            return member == &Settings::meteors && value > maximum && value <= 3.0 ? maximum : value;
+        }
         inline void Load(Settings& s)
         {
             Colors colors(s);
@@ -53,7 +57,17 @@ namespace star
             Controls v{};
             // Only complete v1 and v2 records may be shorter. Appended controls retain their defaults.
             if(!Read(L"Controls 1",v,{offsetof(Controls,telescope),offsetof(Controls,milkyWay)})) return;
-#define PUV_CONTROL(page,id,label,low,high,initial) if(ValidControl(&Settings::id,v.id,float(low),float(high))) s.id=v.id;
+            // Older builds saved the original defaults even when the sliders
+            // were never changed. Move that exact pair to the new defaults.
+            if (v.meteors == 3.0f && v.flybyMatch == 1.0f)
+            {
+                v.meteors = Controls{}.meteors;
+                v.flybyMatch = Controls{}.flybyMatch;
+            }
+#define PUV_CONTROL(page,id,label,low,high,initial) { \
+                const double value = LimitOldMeteorRate(&Settings::id, v.id, float(high)); \
+                if (ValidControl(&Settings::id, value, float(low), float(high))) s.id = float(value); \
+            }
 #include "../Shared/Controls.inc"
 #undef PUV_CONTROL
         }

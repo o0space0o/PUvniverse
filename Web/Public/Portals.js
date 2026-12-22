@@ -10,8 +10,11 @@ export function preferences(settings) {
   const key="PUvniverse controls 1";
   try {
     const saved=JSON.parse(localStorage.getItem(key));
-    if(saved) for(const [,id,,min,max] of controls) {
-      const n=saved[id];
+    const oldDefaults = saved?.meteors === 3 && saved.flybyMatch === 1;
+    if(saved) for(const [,id,,min,max,initial] of controls) {
+      let n=saved[id];
+      if (id === "meteors" && n > max && n <= 3 && Number.isFinite(n)) n = oldDefaults ? initial : max;
+      if (id === "flybyMatch" && oldDefaults) n = initial;
       if((id==="telescope" || id==="spectrum") && !Number.isInteger(n)) continue;
       if(Number.isFinite(n) && n>=min && n<=max) settings[id]=n;
     }
@@ -262,11 +265,15 @@ export class Portals {
           for (const [title,page,n] of results.slice(leaf*5,leaf*5+5))
             action(body,!page||title===page?title:page+" · "+title,()=>navigate(page,n,true));
         } else {
-          const slider=([,id,label,min,max])=>{
-            const format = v=>id==="exposure" ? (v>=0?"+":"")+v.toFixed(2)+" EV" :
+          const slider=([,id,label,min,max,initial])=>{
+            const flyby = id === "meteors" || id === "flybyMatch";
+            const format = v=>flyby && v === 0 ? "Off" :
+              id==="meteors" && v<0.005 ? "<0.01×" :
+              id==="flybyMatch" && v<0.005 ? "<1%" :
+              id==="exposure" ? (v>=0?"+":"")+v.toFixed(2)+" EV" :
               id==="dust" ? (v>0.0005?"+":"")+v.toFixed(2) :
               id==="overlayOpacity" || max===1 ? Math.round(100*v)+"%" : v.toFixed(2)+(id==="bloom"?"":"×");
-            return makeSlider(body,id,label,min,max,format,["motionSpeed","exposure","bloom"].includes(id));
+            return makeSlider(body,id,label,min,max,format,["motionSpeed","exposure","bloom"].includes(id),flyby ? initial : undefined);
           };
           const section=list.filter((_,i)=>pageFor(name,i)===leaf);
           if (name==="Optics" && leaf===2) state.syncScope=scopeControls(body,section,settings,slider,save,invalidate);

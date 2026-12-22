@@ -100,11 +100,15 @@ namespace star
             return sequence;
         }();
         constexpr float kSliderRowStride = 64.0f;
+        bool IsFlybyControl(float Settings::*member)
+        {
+            return member == &Settings::meteors || member == &Settings::flybyMatch;
+        }
         float ControlRowHeight(const Option& option)
         {
             if (option.member == &Settings::telescope) return 42.f;
             if (option.member == &Settings::spectrum) return 75.f;
-            return kSliderRowStride + (option.member == &Settings::dust ? 12.0f : 0.0f);
+            return kSliderRowStride + (option.member == &Settings::dust || IsFlybyControl(option.member) ? 12.0f : 0.0f);
         }
 
         float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
@@ -1185,9 +1189,8 @@ namespace star
         const float thumbX = Lerp(trackLeft, trackRight, t);
         const uint32_t colorLeft = accentWarm ? 0xFFD18A : kCyan;
         const uint32_t colorRight = accentWarm ? 0xFF8B7A : kViolet;
-        // Signed controls fill from the centre: negative to the left, positive
-        // to the right, with - 0 + shown evenly on both sides.
-        const bool bipolar = IsDustSlider(id);
+        // Centered controls fill away from their default position.
+        const bool bipolar = IsDustSlider(id) || IsOption(id, &Settings::meteors) || IsOption(id, &Settings::flybyMatch);
         const float zeroX = 0.5f * (trackLeft + trackRight);
         const float fillLeft = bipolar ? std::min(zeroX, thumbX) : trackLeft;
         const float fillRight = bipolar ? std::max(zeroX, thumbX) : thumbX;
@@ -1632,7 +1635,10 @@ namespace star
                     {x+width*.5f,y,x+width,y+19},on?kCyan:kInkSoft);
                 DrawSegmented(g,rt,id,x,y+27,width,bandLabels,bandCount,band,dt,opacity,on);
             } else {
-                const auto text = spec.member == &Settings::dust
+                const std::wstring text = IsFlybyControl(spec.member) && value == 0.0f ? L"Off"
+                    : spec.member == &Settings::meteors && value < 0.005f ? L"<0.01×"
+                    : spec.member == &Settings::flybyMatch && value < 0.005f ? L"<1%"
+                    : spec.member == &Settings::dust
                     ? (value > 0.0005f ? FormatNumber(L"%+.2f", value) : FormatNumber(L"%.2f", value))
                     : i==2 ? FormatNumber(L"%+.2f EV",value) : i==3 ? FormatNumber(L"%.2f",value) : (i==1 || spec.high == 1) ? FormatNumber(L"%.0f%%",value*100) : FormatNumber(L"%.2f×",value);
                 DrawSlider(g,rt,s,id,x,y,width,spec.name,text,GetSliderNormalized(id,s),i==0 || i==2 || i==3);
@@ -2311,7 +2317,13 @@ namespace star
     {
         if (id >= optionId && id < optionId + int(std::size(options))) {
             const auto& spec = options[id-optionId];
-            return Clamp01((settings.*spec.member - spec.low) / (spec.high-spec.low));
+            const float value = settings.*spec.member;
+            if (IsFlybyControl(spec.member))
+            {
+                if (value <= spec.initial) return 0.5f * Clamp01((value - spec.low) / (spec.initial - spec.low));
+                return 0.5f + 0.5f * Clamp01((value - spec.initial) / (spec.high - spec.initial));
+            }
+            return Clamp01((value - spec.low) / (spec.high-spec.low));
         }
         switch (id)
         {
@@ -2330,9 +2342,12 @@ namespace star
         t = Clamp01(t);
         if (id >= optionId && id < optionId + int(std::size(options))) {
             const auto& spec = options[id-optionId];
-            settings.*spec.member = spec.member == &Settings::dust
-                ? DustValue(t)
-                : Lerp(spec.low,spec.high,t);
+            if (IsFlybyControl(spec.member))
+            {
+                settings.*spec.member = t < 0.5f ? std::lerp(spec.low, spec.initial, 2.0f * t)
+                    : std::lerp(spec.initial, spec.high, 2.0f * t - 1.0f);
+            }
+            else settings.*spec.member = spec.member == &Settings::dust ? DustValue(t) : Lerp(spec.low, spec.high, t);
             return;
         }
         switch (id)

@@ -2,9 +2,12 @@ import * as shader from "./Scene%20shaders.js";
 import { travelVertex, travelFragment } from "./Menu%20travel.js";
 import { profiles, projectHoles, systemSlots } from "./Universe.js";
 import expansion from "./Shared/Expansion.js";
+import controls from "./Shared/Controls.js";
 
 const periods = [8200, 4600, 2800];
-const meteorSlots = 10 * 4; // One second covers the longest ordinary flight plus a 3× wake.
+const meteorSlots = 2 * 13; // Two launch kinds per bin, through the longest slowed wake.
+const meteorDefault = controls.find(([, id]) => id === "meteors")[5];
+const flybyDefault = controls.find(([, id]) => id === "flybyMatch")[5];
 const zero = new Float32Array(4);
 const holeTile = 64;
 const cloudCells = 125; // 5x5x5 streaming window, see Source/Settings.h
@@ -280,7 +283,7 @@ export class Renderer {
     const send = (name, ...values) => gl.uniform4f(u[name] ?? null, ...values);
     if (u.spectrumWeights) gl.uniform4fv(u.spectrumWeights, this.bands);
     send("starStyle",settings.colored,settings.chroma??.76,settings.blue??.38,settings.twinkle??0);
-    send("lensStyle",settings.flare??1,settings.spikes??1,settings.meteors??3,settings.wake??1);
+    send("lensStyle",settings.flare??1,settings.spikes??1,settings.meteors??meteorDefault,settings.wake??1);
     send("gasStyle",settings.scatter??.25,settings.filaments??1,settings.dust??0,settings.cloudTime??time);
     send("cloudCenter", ...center, time);
     send("cloudOffset", ...offset, 0);
@@ -414,7 +417,7 @@ export class Renderer {
       gl.uniform4fv(stars.uniform.encounterHoles, this.encounterHoles, 0, 4 * count);
       gl.uniform4fv(stars.uniform.encounterKeys, this.encounterKeys, 0, 4 * Math.ceil(count / 4));
     }
-    universe.updateMeteors(time, settings.meteors ?? 3, settings.fov, settings.flybyMatch ?? 1, camera, width / height);
+    universe.updateMeteors(time, settings.meteors ?? meteorDefault, settings.fov, settings.flybyMatch ?? flybyDefault, camera, width / height);
     // Subtract in double precision before uploading camera-relative origins.
     for (let bin = 0; bin < universe.meteorLenses.length; ++bin) {
       for (let axis = 0; axis < 3; ++axis) {

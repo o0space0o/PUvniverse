@@ -119,28 +119,29 @@ void SetMeteorVertex(uint vertexId, uint slot, inout StarVaryings o)
 {
     o.kind = 1.0;
 
-    // Each tenth of a second has three independent starts plus one possible
-    // surge. At 3x the first is certain, even in the narrowest field. Jitter
-    // the timing inside the interval, without a gap between shower waves.
+    // At most one ordinary launch and one surge can start in each interval.
+    // Retain the original random keys for both kinds of launch.
     float ticks = cloudCenter.w * 10.0;
-    float start = floor(ticks) - float(slot / 4u);
+    float start = floor(ticks) - float(slot / 2u);
     uint birth = uint(start + 24.0);
     uint bin = birth % 24u;
-    uint lane = slot % 4u;
+    bool surgeSlot = (slot & 1u) != 0u;
+    uint lane = surgeSlot ? 3u : 0u;
     float rate = MeteorRate(bin) / 3.0;
     if (rate <= 0.0) return;
     uint eventKey = ParticleKey(4u * birth + lane + 0x632be5abu);
     float3 schedule = ParticleRandom(eventKey);
-    float age = (ticks - start - (0.02 + 0.96 * schedule.x)) * 0.1;
+    // Slow the whole flyby clock, including the wake, to keep its shape.
+    float age = (ticks - start - (0.02 + 0.96 * schedule.x)) * 0.072;
     if (age <= 0.0) return;
-    if (lane != 3u && float(lane) + schedule.z >= 1.24 * rate) return;
+    if (!surgeSlot && schedule.z >= 1.24 * rate) return;
 
     // A passing stream has a shared radiant, a soft peak and some scatter.
     // The everyday streaks continue between the denser groups.
     float3 stream = ParticleRandom(ParticleKey(birth / 68u + 0x21c5aee9u));
     float phase = float(birth % 68u) - (15.0 + 38.0 * stream.x);
     float surge = 1.0 - smoothstep(2.0, 7.0 + 7.0 * stream.z, abs(phase));
-    if (lane == 3u && schedule.z >= surge * min(1.0, rate)) return;
+    if (surgeSlot && schedule.z >= surge * min(1.0, rate)) return;
 
     float3 event = ParticleRandom(eventKey + 0xc13fa9a9u);
     float3 body = ParticleRandom(eventKey + 0xad90777du);
@@ -166,11 +167,11 @@ void SetMeteorVertex(uint vertexId, uint slot, inout StarVaryings o)
 
     // Keep room for the head to light up before reaching the edge. Additional
     // starts use more of the periphery, with a different depth for every ray.
-    float2 ndc = (location.xy * 2.0 - 1.0) * (lane == 0u ? float2(0.68, 0.72) : float2(0.91, 0.86));
+    float2 ndc = (location.xy * 2.0 - 1.0) * (surgeSlot ? float2(0.91, 0.86) : float2(0.68, 0.72));
     float2 plane = ndc * float2(min(view.w, 3.2), 1.0) * field.w;
     float3 ray = LaunchRay(view.xyz, right, up, plane);
     float angle = kTwoPi * flight.x;
-    if (lane == 3u || schedule.y < 0.53 * surge)
+    if (surgeSlot || schedule.y < 0.53 * surge)
         angle = kTwoPi * stream.y + (flight.x - 0.5) * 0.84;
     float2 heading = float2(cos(angle), sin(angle));
     // The local tangent of the birth ray prevents end-on flights from
@@ -281,8 +282,8 @@ void SetEncounterVertex(uint vertexId, uint index, inout StarVaryings o)
     float4 hole = encounterHoles[index];
     if (hole.z <= 0.45 || hole.w <= 0.0) return;
 
-    // Keep these rarer than field meteors. At the new 3x default and 80°
-    // each resolved lens still gets only one approach in 22–42 seconds.
+    // Keep these rarer than field meteors. The saved birth rate decides
+    // whether this lens produces an encounter in the current cycle.
     uint id = uint(encounterKeys[index / 4u][index % 4u]);
     uint slotKey = ParticleKey(id + 0xd27d4eb3u);
     float3 schedule = ParticleRandom(slotKey);

@@ -74,9 +74,10 @@ for (const [id, controls] of sliderGroups) {
   for (const spec of controls) refreshBase.push(makeSlider(byId(id),...spec));
 }
 
-function makeSlider(parent,key,name,min,max,format,warm) {
+function makeSlider(parent,key,name,min,max,format,warm,center) {
     const slider = document.createElement("div");
-    const bipolar = key === "dust";
+    const signedDust = key === "dust";
+    const bipolar = signedDust || center !== undefined;
     slider.className = (warm ? "slider warm" : "slider") + (bipolar ? " bipolar" : "");
     const label = document.createElement("label");
     label.htmlFor = key;
@@ -89,12 +90,16 @@ function makeSlider(parent,key,name,min,max,format,warm) {
     input.id = key;
     input.type = "range";
     // Signed fine-tune controls run -0.10 .. 0 .. +0.10 in 0.01 steps.
-    const steps = key === "fov" ? 100 : bipolar ? 20 : 1000;
+    const steps = key === "fov" ? 100 : signedDust ? 20 : 1000;
     input.min = "0";
     input.max = String(steps);
     let previous;
     const sync=()=>{
-      previous=key==="speed" ? Math.log(settings[key]/min)/Math.log(max/min) : (settings[key]-min)/(max-min);
+      const current = settings[key];
+      if (key === "speed") previous = Math.log(current / min) / Math.log(max / min);
+      else if (center !== undefined) previous = current <= center ? 0.5 * (current - min) / (center - min)
+        : 0.5 + 0.5 * (current - center) / (max - center);
+      else previous = (current - min) / (max - min);
       input.value=String(Math.round(previous*steps));
       input.setAttribute("aria-valuetext",format(settings[key]));
       setLabel(value,format(settings[key]));
@@ -106,8 +111,14 @@ function makeSlider(parent,key,name,min,max,format,warm) {
         controlOrbits.slider(input, previous, ratio, warm);
       }
       previous = ratio;
-      const next = key === "speed" ? min * (max / min) ** ratio : min + (max - min) * ratio;
-      settings[key] = bipolar ? (input.valueAsNumber - steps / 2) / 100 : next;
+      if (key === "speed") settings[key] = min * (max / min) ** ratio;
+      else if (signedDust) settings[key] = (input.valueAsNumber - steps / 2) / 100;
+      else if (center !== undefined) {
+        if (ratio === 1) settings[key] = max;
+        else if (ratio < 0.5) settings[key] = min + 2 * ratio * (center - min);
+        else settings[key] = center + (2 * ratio - 1) * (max - center);
+      }
+      else settings[key] = min + (max - min) * ratio;
       saveControls();
       setLabel(value, format(settings[key]));
       input.setAttribute("aria-valuetext", format(settings[key]));

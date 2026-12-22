@@ -18,6 +18,7 @@ const ranges = [
   ...controls.filter(([page]) => pages.has(page))
     .map(([, id, , min, max]) => [id, min, max, id === "telescope" || id === "spectrum"]),
 ];
+const maxMeteorRate = ranges.find(([id]) => id === "meteors")[2];
 
 function record(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -60,6 +61,8 @@ function parseValues(values, fileVersion) {
   // and limit older multipliers to the nearest available hundredth.
   if (Number.isFinite(values.dust) && values.dust > 0.10 && values.dust <= 2)
     values.dust = Math.min(10, Math.max(-10, Math.round(values.dust * 100) - 100)) / 100;
+  if (Number.isFinite(values.meteors) && values.meteors > maxMeteorRate && values.meteors <= 3)
+    values.meteors = maxMeteorRate;
   const result = snapshot(values);
   const keys = Object.keys(result);
   if (Object.keys(values).length !== keys.length ||

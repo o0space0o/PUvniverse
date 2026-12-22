@@ -123,6 +123,7 @@ namespace star::preferences
                 // range and limit older multipliers to the nearest available step.
                 if (field.member == &Settings::dust && value > field.high && value <= 2.0)
                     value = std::clamp((std::round(value * 100.0) - 100.0) / 100.0, field.low, field.high);
+                value = LimitOldMeteorRate(field.member, value, field.high);
                 if (!ValidControl(field.member, value, field.low, field.high))
                     return std::wstring(L"Invalid setting · ") + field.name;
                 next.*field.member = static_cast<float>(value);

@@ -22,8 +22,9 @@ namespace star
         constexpr float kDustAbsorption = 1.60f;
         constexpr float kSharpen = 0.34f;
         constexpr float kVignette = 0.28f;
-        // Ten 100 ms bins cover the longest ordinary flight and its 3× wake.
-        constexpr uint32_t kMeteorSlots = 4 * 10;
+        // Two launch kinds per 100 ms bin. Thirteen bins cover the slowed
+        // flight and its longest wake, even at the edge of a birth interval.
+        constexpr uint32_t kMeteorSlots = 2 * 13;
 
         std::wstring FormatError(const wchar_t* step, HRESULT hr)
         {
