@@ -170,6 +170,7 @@ export class Room {
     this.socket = null;
     this.selected=[];
     this.listening.clear();
+    this.sound=true;
     this.levels.clear();
     for (const link of this.peers.values()) this.remove(link, false);
     for (const slot of this.calls.keys()) this.stop(slot);
@@ -359,7 +360,7 @@ export class Room {
     link.player.play().then(() => { link.blocked = false; }).catch(() => {
       if (this.peers.get(link.id) !== link) return;
       link.blocked = true;
-      this.notify("Tap playback to enable sound");
+      this.notify("Select the guest again to enable sound");
     });
   }
 
@@ -413,6 +414,11 @@ export class Room {
     this.sync();
   }
   volume(id) { return this.levels.get(id)??1; }
+  voiceFor(id) { return this.live.find(e=>e.id===id && e.source==="mic"); }
+  audible(entry) {
+    return !!entry && this.sound && this.listening.has(entry.key) && this.volume(entry.id)>0 &&
+      !this.failedVoice.has(entry.key) && ![...this.peers.values()].some(p=>p.key===entry.key && p.blocked);
+  }
   setVolume(id,value) {
     this.levels.set(id,Math.min(1,Math.max(0,value)));
     this.sync();
@@ -421,25 +427,35 @@ export class Room {
         link.player.volume=this.volume(id);
   }
   listen(entry) {
-    if(this.listening.has(entry.key)) this.listening.delete(entry.key);
-    else this.listening.add(entry.key);
+    if (!entry || entry.source!=="mic") return;
+    if(this.audible(entry)) this.listening.delete(entry.key);
+    else {
+      // Unmuting one guest must never resume other muted voices.
+      if (!this.sound) this.listening.clear();
+      this.sound=true;
+      this.listening.add(entry.key);
+      if (!this.volume(entry.id)) this.levels.set(entry.id,1);
+      for (const link of this.peers.values()) {
+        if(link.key!==entry.key || !link.receiving || !link.player) continue;
+        link.player.muted=false;
+        if(link.blocked) this.play(link);
+      }
+    }
     this.failedVoice.delete(entry.key);
     this.sync();
   }
 
-  get playbackBlocked() {
-    return [...this.peers.values()].some(link => link.receiving && link.source === "mic" && link.blocked);
-  }
+  get audioAction() { return this.sound ? "Mute all" : "Restore audio"; }
 
   playback() {
-    if (this.playbackBlocked) this.sound = true;
-    else this.sound = !this.sound;
-    this.failedVoice.clear();
-    this.sync();
+    if (!this.listening.size) return;
+    // Silence every player immediately. Keep the chosen connections and their
+    // levels so restoring never waits for a new offer or a free viewer slot.
+    this.sound = !this.sound;
     for (const link of this.peers.values()) {
       if (!link.receiving || link.source !== "mic" || !link.player) continue;
       link.player.muted = !this.sound;
-      if (this.sound) this.play(link);
+      if (this.sound && link.blocked) this.play(link);
     }
   }
 
@@ -447,11 +463,13 @@ export class Room {
     const watched = this.watched;
     this.selected=watched.map(s=>s.key);
     for(const key of this.listening) if(!this.live.some(s=>s.key===key)) this.listening.delete(key);
+    if (!this.listening.size) this.sound=true;
     for(const id of this.levels.keys()) if(!this.live.some(s=>s.id===id)) this.levels.delete(id);
-    const voice = this.calls.get("mic")?.ready;
+    // Each new microphone stream starts silent, even when its camera is
+    // watched or the local user has joined voice. Subscribe only on opt-in.
     const desired = this.live.filter(entry => entry.source === "mic" &&
-      this.sound && this.volume(entry.id)>0 &&
-      (voice || this.listening.has(entry.key) || watched.some(s=>s.id===entry.id)) && !this.failedVoice.has(entry.key));
+      this.volume(entry.id)>0 &&
+      this.listening.has(entry.key) && !this.failedVoice.has(entry.key));
     desired.push(...watched);
     const missing = new Map(desired.map(entry => [entry.key, entry]));
     for (const link of this.peers.values()) {

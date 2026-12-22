@@ -1,24 +1,38 @@
-# PUvniverse browser guide
+# PUvniverse user guide
 
-Choose **Guide** in the title bar for a tour of the observatory. It advances every 5.6 seconds. Use **Back**, **Pause** or **Play**, **Next** and **Exit**, or the left and right arrow keys and **Esc**. The last step restores your flight, settings and menus. You can exit early for the same result. Reduced motion starts the tour paused.
+[Get PUvniverse](README.md#get-puvniverse) · [Flight and menus](#finding-a-control) · [Settings](#transferring-settings) · [Music](#music-and-the-electron) · [Video](#recording-a-music-video) · [Chillzone](#chillzone)
+
+The Windows app and [browser observatory](https://o0space0o.app/) open with a 14-second flight through the Big Bang. The controls become available when the particles settle. With reduced motion enabled, the sky appears gradually and starts paused. Press **P** to begin flying.
+
+## Taking the tour
+
+Choose **Guide** in the title bar. The tour advances every 5.6 seconds. Choose **Pause** to study a step and **Play** to resume. Use **Back** and **Next** or the left and right arrow keys to move between steps. **Home** and **End** jump to the first and last steps. **Finish**, **Exit** and **Esc** restore your flight, settings and menus. Reduced motion starts the tour paused.
 
 The tour moves sliders and shows where to find actions. It leaves local files, saved skies, broadcasts, messages and exports alone. The Chillzone example runs offline. If you already have an active call, the tour keeps it connected.
 
-### Recording one step in the browser
+### Recording one step
 
-Choose **Record 4K** on any step. The browser replays the whole 5.6-second explanation, including the sky, particle controls and demonstration. The MP4 uses 3840 × 2160 at 30 frames per second with H.264 video and no audio. The guide stays on that step, paused. Choose **Play** to resume.
+Choose **Record 4K** at any point in a step to capture the entire 5.6-second demonstration. The silent MP4 includes the sky, particle controls and explanation at 3840 × 2160 and 30 frames per second. The guide stays paused on that step. Choose **Play** to resume.
 
-The recording preview fits the 16∶9 frame into your window. **Cancel** or **Esc** stops the recording. Keep the tab visible until the export finishes. Slower graphics hardware can take longer than the clip’s playback time. The browser needs WebCodecs with 4K H.264 encoding.
+On Windows, choose where to save the MP4. In a browser, keep the tab visible until the download starts. Browser recording requires WebCodecs with 4K H.264 encoding. Rendering can take longer than the clip’s playback time. Choose **Cancel** or press **Esc** to stop.
 
 The clip includes only the observatory. Live conversations, cameras, hint text and recording controls stay out of the clip. Music and Video steps can show your song and playlist titles. Check those titles before sharing.
 
 ## Finding a control
 
-Choose a black hole by its label. The active one becomes **Return**. In the browser, smaller black holes below Search jump directly to a section. Use Tab to focus them and the left and right arrow keys to change pages. In playlists and search results, **Previous** and **Next** loop around the list. The number between them shows the current page and total. With either portal focused, Home and End jump to the first and last pages. Search works separately in each menu. For example, search for *blue* on the right, or *volume* in Chillzone. The other menu and the music player keep working while a page changes.
+Choose a black hole by its label to open a menu. The active portal becomes **Return**. Smaller portals below **Search** jump directly to a section. Search works separately in each menu. Try *blue* on the right or *volume* in Chillzone.
 
-The browser menus have a slowly moving, colored haze. **Camera → Overlay opacity** sets the transparency of the backing. Bright star clusters automatically dim behind controls without changing the slider. Reduced motion keeps the haze still.
+In playlists and search results, **Previous** and **Next** loop around the list. The number between them shows your page and the total. From the sky, press **Shift + Tab** to move focus to the controls. Use **Tab** or **Shift + Tab** to reach a portal. The left and right arrow keys change pages, and **Home** and **End** jump to the first and last pages.
 
-The browser keeps a 960 × 640 minimum workspace. Smaller windows have horizontal or vertical scrollbars as needed. On large displays the menus stay within a centered 1536 × 960 area while the sky fills the window.
+### Arranging the menus
+
+**Camera → Overlay opacity** adjusts the colored haze behind the menus. Bright star clusters automatically dim behind controls without changing the slider. Reduced motion keeps the haze still.
+
+Press **Hold to drag** until four arrows appear, then drag the menu and release. Flight stays on the left. Universe and Chillzone each have their own position on the right. Menus slow down as they approach a boundary. To move a menu with the keyboard, focus its grip and use the arrow keys. Hold Shift for larger steps. Home returns that menu to its starting position.
+
+Right-click the sky or press **Shift + F10** for flight, camera and interface shortcuts. **Reset menu positions** returns all three menus to their starting positions. Restarting the app or refreshing the page also resets their positions.
+
+The minimum workspace is 960 × 640. Windows limits how small you can resize the app. A smaller browser window adds scrollbars as needed. On large displays the menus stay within a centered 1536 × 960 area while the sky fills the window.
 
 ## Flying and changing the scene
 
@@ -26,19 +40,19 @@ The browser keeps a 960 × 640 minimum workspace. Smaller windows have horizonta
 | --- | --- |
 | Left menu | Start or stop **Auto flight** with **F**. Pause motion with **P**. Change speed or widen the field of view from 0% (80°) to 100% (120°). Reset with **R**. The animated binary star and black hole buttons aim once. A brief reticle confirms the turn. Flight continues in the same mode. |
 | Camera | Set motion speed, overlay opacity (20–80%), drag sensitivity, boost and portal motion. Zero portal motion makes page changes instant. Choose **Shortcuts** for the flight keys. |
-| In space | Drag to look. Use **W A S D** or the arrow keys to travel, **E** and **Q** to climb and descend, and **Shift** to boost. **Tab** hides the interface and **F11** toggles full screen. Leave text entry first. |
-| Right menu | Particle quality starts at **High**. Adjust it along with cloud density and star richness. **F12** or **Generate 4K image** saves a clean PNG. |
+| In space | Drag to look. Use **W A S D** or the arrow keys to travel, **E** and **Q** to climb and descend, and **Shift** to boost. With the sky in focus, **Tab** hides or reveals the interface and **F11** toggles full screen. |
+| Right menu | Particle quality starts at **High**. Adjust it along with cloud density and star richness. **F12** or **Generate 4K image** saves a 3840 × 2160 PNG without the controls. Windows saves it in `Pictures\PUvniverse`. Your browser downloads it. |
 | Colors | Try Adaptive, Nursery, Verdant, Ember, Deep blue, Glacier or Violet. Edit the cool, pale, warm and accent colors using the wheel, brightness and six-digit hex. Region tint varies the custom colors during flight. Save keeps your choice locally. Cancel restores the starting colors. Reset returns to Adaptive. |
-| Stars | Colored stars controls how many stars get extra tint. Color intensity and blue balance shape their hues. Adjust twinkle, shooting-star frequency and trail length independently. |
+| Stars | Use **Colored stars** to set the share of stars that receive extra tint. Color intensity and blue balance shape their hues. Adjust twinkle, shooting-star frequency and trail length independently. |
 | Clouds | Try blue scattering with a little dark dust. Change cloud motion, fine filament contrast and how much light the dust absorbs. |
 | Optics | Set exposure and bloom, flare strength, diffraction length, warm halation, grain, sharpening and vignette. |
-| Universe | Region variation adjusts color changes during travel. Black hole and binary abundance apply to a new sky. In the browser, **New environment** generates a fresh one. **Save environment** stores the current seeds and object rates on this device. **Load environment** brings that sky back. |
+| Universe | Region variation adjusts color changes during travel. Set black hole and binary star abundance, then choose **New environment** to generate a sky with those rates. **Save environment** stores the current seeds and object rates on this device. **Load environment** brings that sky back. |
 
-Use **Restore defaults** within a slider menu to reset that group. The browser stores your preferences on this device.
+Use **Restore defaults** within a slider menu to reset that group.
 
-## Transferring settings in the browser
+## Transferring settings
 
-Choose **Universe** on the right, then **Export settings**. To load a .puvsettings file, choose **Import settings**. Use compatible app versions. The browser checks the whole file before applying it.
+Open **Universe** on the right and choose **Export settings**. On the other device or edition, choose **Universe → Import settings** and select the `.puvsettings` file. Use compatible versions of PUvniverse. The app checks the whole file before applying it.
 
 The file carries your space, camera and electron controls, including the palette, flight speed and field of view. It excludes guest identity, hints, online activity, songs, playlists, playback and video options. **Save environment** separately keeps a particular sky on this device.
 
@@ -50,12 +64,13 @@ The transport below the electron controls playback, track selection, repeat, mut
 
 1. Open **Music** and browse **Queue**. Use **Previous**, **Next** or the mouse wheel to loop through tracks five at a time. Choose the current track heading to return to its page. Select a track to play it. **+1** moves a track directly after the current song. Move the current song up or down, or remove it from this list.
 2. Under **Manage**, name a playlist, add local MP3 or WAV recordings, shuffle or restore the six included songs. Save the list before closing. Duplicate makes an editable copy. Enter a new name before choosing Rename.
-3. Choose **Saved** to reopen a saved list. **Export** creates a .puvlist file with song names, durations, order and identifiers. **Import** opens the list. Select the matching original recording to relink missing tracks.
-4. Removing a song leaves its original file intact. Saving in the browser can retain the selected files in site storage. Clearing that storage removes the saved copies and lists. Playlist exports contain neither recording data nor local paths.
+3. Choose **Saved** to reopen a saved list. Under **Manage**, **Export** creates a `.puvlist` file with song names, durations, order and identifiers. **Import** opens the list. Select the matching original recording to relink missing tracks.
+
+On Windows, keep your original recordings in place. The app remembers where to find them. A browser can keep copies in site storage. Clearing that storage removes the saved copies and lists. Removing a song from a playlist leaves its original file intact. Playlist exports exclude audio data and local file paths.
 
 ## Recording a music video
 
-Open **Video**, choose a song and frame the flight. Enable **Electron** or **Big Bang** to include them. **Preview** renders up to three seconds. Export reuses that starting view. Use **Use current view** after reframing. **Export MP4** renders from the beginning of the song. The recording includes the flight and selected song. Menus, chat, shared video, microphone input and notifications stay out of it.
+Open **Video**, choose a song and frame the flight. Enable **Electron** or **Big Bang** to include them. **Preview 3 s** renders the opening seconds and remembers your starting view. To change it, reframe the flight and select **Use current view**. **Export MP4** renders from the beginning of the song. The recording includes the flight and selected song. Menus, chat, shared video, microphone input and notifications stay out of it.
 
 | Quality | Video target | About three minutes |
 | --- | --- | --- |
@@ -63,34 +78,44 @@ Open **Video**, choose a song and frame the flight. Enable **Electron** or **Big
 | Medium | 40 Mb/s | 904 MB |
 | High | 65 Mb/s | 1.47 GB |
 
-All three use 3840 × 2160 at 30 frames per second with H.264 and 48 kHz AAC stereo. Watch the frame count and estimated time remaining. Actual size and speed depend on the scene, hardware and encoder. Keep the app open until it finishes. Cancel stops the job. The browser needs WebGL 2, OffscreenCanvas and WebCodecs with H.264 and AAC encoding. Long exports may require extra local storage.
+All three use 3840 × 2160 at 30 frames per second with H.264 and 48 kHz AAC stereo. Watch the frame count and estimated time remaining. Actual size and speed depend on the scene, hardware and encoder. Keep the app open until it finishes. **Cancel export** stops the job. Windows uses Media Foundation. The browser needs WebGL 2, OffscreenCanvas and WebCodecs with H.264 and AAC encoding. Long exports may require extra local storage.
 
 ## Chillzone
 
-Open the speech bubble for public chat under your assigned guest name. Everyone in the room can read the messages. Media uses direct peer connections. Peers can see your public IP address. Some networks block direct calls. There is no media relay. Chat can still work independently.
+Open the speech bubble for public chat under your assigned guest name. On Windows, Chillzone requires Microsoft Edge WebView2. Everyone in the room can read the messages. Media uses direct peer connections. Peers can see your public IP address. Some networks block direct calls. There is no media relay. Chat can still work independently.
 
 | Portal | What it does |
 | --- | --- |
 | Live | Browse camera and screen shares, scroll, page or shuffle. Choose a feed to watch. Confirm the direct connection when prompted. |
 | Grid | Choose **8 equal**, **4 + 6** for four larger and six smaller views together, or **12 small**. **Watch grid** connects to a page. Selecting a layout alone in an empty session starts no broadcast. |
-| Audio | Listen without broadcasting, change a person's volume or mute playback. Voice can also follow the feeds you watch. |
+| Audio | Guests start muted. Select a name to hear that guest, confirm the direct connection if prompted, and use **−** or **+** to adjust their volume. Select the name again to mute them. |
 | Share | **Join voice**, **Go live** and **Share screen** request the corresponding device or picker. Confirm each source separately. Anyone in the room can watch a public stream. |
 | Chat | Adjust message spacing and participant markers. Return to the conversation while you watch. |
 | Guest | See your assigned name, manage a hidden hint or find someone by their exact hint. |
 
 ### Guest names and hidden hints
 
-- Chillzone assigns a name such as **Alien xc12s5**. Your browser profile keeps a private device key. The server reserves your name while you’re away. A different browser or Windows profile has a separate name. Clearing site data removes your key and prevents recovery of the previous profile.
+- Chillzone assigns a name such as **Alien xc12s5**. Your app or browser profile keeps a private device key. The server reserves your name while you’re away. Each profile has a separate name. Clearing that profile’s site data removes your key and prevents recovery of the previous name.
 - In **Guest**, choose a unique hint of 6–48 characters without spaces at the beginning or end. Use the eye at the right of either field to check what you typed. Leaving the field or submitting hides the text. **Save** sets the hint. **Replace** changes it. **Clear** asks for confirmation.
 - The room stores a keyed digest of the hint. You can replace a forgotten hint while you still have your profile. Keep the hint separate from passwords and share it privately.
 - Under **Find an online guest**, enter the exact hint, including capitalization, and choose **Find**. Only you receive the result. If the person is sharing, **Show in Live** or **Show in Audio** takes you to the relevant page. A lookup never opens a call. A missing or offline guest gives the same response.
+
+### Watching and listening
+
+Watching a camera or screen leaves guest audio muted until you choose to listen. Use the speaker beneath a preview or **Unmute guest** in the expanded view. **No audio** means the guest isn’t sharing a microphone. If they stop sharing and start again, the new audio stream starts muted.
+
+Choose **Mute all** or press **M** to silence guest voices immediately. Choose **Restore audio** or press **M** again to hear the same guests at their previous volumes. Find the button in **Audio**, beside **Hold to drag** on other Chillzone pages, or in the expanded video controls. The shortcut leaves typing in chat and search alone.
+
+To hear just one person after muting everyone, select their name instead. These controls leave your own microphone and music unchanged.
+
+Use the expand arrows on a preview or grid tile to open the viewer. Adjust **Size**, choose **Crop** to fill the frame or **Fit** to see the whole image. Double-click the video or press **F** to toggle full screen. The controls stay visible. **Back** returns to the previous view with your pins intact. **Stop watching** disconnects that video.
 
 ### Arranging the grid
 
 - The grid starts centered in the available sky. **Spread** gives each tile a random offset within its own area. Switch it off to return to the center.
 - The frame follows the video, including portrait cameras. **Crop** fills the available tile by trimming edges. **Captions** toggles the labels.
 - Drag one feed onto another to swap positions. Click a tile or use **Pin** to keep it in that position. Click it again to unpin. If you switch to a smaller layout, pins outside it move to available positions. Unpin extra feeds before switching to a layout with fewer slots than pins.
-- **Previous** and **Next** below the grid loop through the available streams. The unpinned views travel through the black holes. Old video connections close as the page changes. The smaller browser portals near Search show up to five page numbers. Longer lists use **Previous** and **Next** with a page count.
+- **Previous** and **Next** appear below the grid only when there’s another page of streams. The unpinned views travel through the black holes. Old video connections close as the page changes. The smaller portals near Search show up to five page numbers. Longer lists use **Previous** and **Next** with a page count.
 - **Remove** disconnects one view. **Stop grid** ends grid viewing. Switching back to universe settings or hiding the interface leaves Chillzone and stops sharing.
 
 A room can hold 64 people. Up to six can share voice, and each published source can serve up to six viewers. A viewer can watch up to twelve separate video sources. More feeds require more bandwidth and decoding power.

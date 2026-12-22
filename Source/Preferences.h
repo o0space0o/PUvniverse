@@ -1,0 +1,61 @@
+#pragma once
+#include "Settings.h"
+#include <windows.h>
+#include <array>
+#include <string>
+
+namespace star
+{
+    namespace preferences
+    {
+        std::wstring Export(const std::wstring& path, const Settings& settings);
+        std::wstring Import(const std::wstring& path, Settings& settings);
+
+        constexpr wchar_t root[]=LR"(Software\PUvniverse)";
+        template<class T> bool Read(const wchar_t* name,T& data)
+        {
+            DWORD bytes=sizeof(T);
+            return RegGetValueW(HKEY_CURRENT_USER,root,name,RRF_RT_REG_BINARY,nullptr,&data,&bytes)==ERROR_SUCCESS
+                && bytes==sizeof(T);
+        }
+        template<class T> bool Write(const wchar_t* name,const T& data)
+        {
+            return RegSetKeyValueW(HKEY_CURRENT_USER,root,name,REG_BINARY,&data,sizeof(T))==ERROR_SUCCESS;
+        }
+        struct Colors {
+            Palette palette;
+            unsigned vary;
+            unsigned rgb[4];
+            explicit Colors(const Settings& s):palette(s.palette),vary(s.vary) {std::copy_n(s.colors,4,rgb);}
+            void Apply(Settings& s) const {
+                if(palette<Palette::nursery || palette>=Palette::count || vary>1 ||
+                    std::any_of(rgb,rgb+4,[](auto color){return color>0xffffff;})) return;
+                s.palette=palette; s.vary=vary!=0;
+                std::copy_n(rgb,4,s.colors);
+            }
+        };
+        struct Controls {
+#define PUV_CONTROL(page,id,label,low,high,initial) float id;
+#include "../Shared/Controls.inc"
+#undef PUV_CONTROL
+        };
+        inline void Load(Settings& s)
+        {
+            Colors colors(s);
+            if(Read(L"Palette",colors)) colors.Apply(s);
+            Controls v{};
+            if(!Read(L"Controls 1",v)) return;
+#define PUV_CONTROL(page,id,label,low,high,initial) if(v.id>=float(low) && v.id<=float(high)) s.id=v.id;
+#include "../Shared/Controls.inc"
+#undef PUV_CONTROL
+        }
+        inline void Save(const Settings& s)
+        {
+            Controls v{};
+#define PUV_CONTROL(page,id,label,low,high,initial) v.id=s.id;
+#include "../Shared/Controls.inc"
+#undef PUV_CONTROL
+            Write(L"Controls 1",v);
+        }
+    }
+}

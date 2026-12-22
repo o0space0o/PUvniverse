@@ -19,23 +19,34 @@ namespace star
         D2D1_POINT_2F icon{};
         float progress = 0;
         bool chillzone = false;
+        struct Portal {
+            float x{}, y{}, stride{}, hot{};
+            D2D1_RECT_F bounds{};
+            float well{}, phase{}, direction{}, wellY{};
+        } portals[3];
+        struct Page { float x{}, y{}, stride{}, hot{}, count{}; } pages[3];
+        D2D1_RECT_F tiles[12]{}, fixedViews[12]{};
     };
 
     class Graphics
     {
     public:
+        ~Graphics() { Shutdown(); }
         bool Initialize(HWND window, uint32_t width, uint32_t height, bool cpuRendering, std::wstring& error);
         void Shutdown();
         bool Resize(uint32_t width, uint32_t height);
         void Present(bool vsync);
         void DrawParticleInterface(float dpi, float time, const MenuTravel& menu, const D2D1_RECT_F& electron,
-            const std::array<float, 12>& electronFrame);
+            const std::array<float, 16>& electronFrame);
         void CaptureFrame();
-        void DrawExpansion(float progress);
+        void DrawExpansion(float progress, bool quiet=false);
+        bool EnableInterface(std::wstring& error);
+        void SetMenuLighting(ID3D11ShaderResourceView* light, ID3D11ShaderResourceView* sky, float gain);
 
         ID3D11Device* Device() const { return device_.Get(); }
         ID3D11DeviceContext* Context() const { return context_.Get(); }
         bool CpuRendering() const { return cpuRendering_; }
+        ID3D11Texture2D* FrameTexture() const { return backBuffer_.Get(); }
         ID3D11RenderTargetView* BackBufferRtv() const { return backBufferRtv_.Get(); }
         uint32_t Width() const { return width_; }
         uint32_t Height() const { return height_; }
@@ -60,6 +71,7 @@ namespace star
 
         ID2D1Factory* D2DFactory() const { return d2dFactory_.Get(); }
         IDWriteFactory* DWriteFactory() const { return dwriteFactory_.Get(); }
+        IDWriteFontCollection* FontCollection() const { return fontCollection_.Get(); }
         ID2D1RenderTarget* D2DTarget() const { return d2dTarget_.Get(); }
 
     private:
@@ -101,9 +113,13 @@ namespace star
 
         Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory_;
         Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory_;
+        Microsoft::WRL::ComPtr<IDWriteFontFileLoader> fontLoader_;
+        Microsoft::WRL::ComPtr<IDWriteFontCollection> fontCollection_;
         Microsoft::WRL::ComPtr<ID2D1RenderTarget> d2dTarget_;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> sceneCopy_;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> sceneCopyView_;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> menuLight_, portalSky_;
+        float menuLightGain_ = 0;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> interfaceView_;
         Microsoft::WRL::ComPtr<ID3D11Buffer> interfaceConstants_;
 

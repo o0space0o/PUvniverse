@@ -1,3 +1,6 @@
+#include "Preferences.h"
+#include <iomanip>
+#include <shlobj.h>
 #include "Interface.h"
 
 
@@ -6,6 +9,11 @@
 #include <cstdio>
 #include <cstring>
 #include <numbers>
+#include <shlwapi.h>
+#include <commdlg.h>
+#include <filesystem>
+#include <fstream>
+#pragma comment(lib,"comdlg32.lib")
 
 using Microsoft::WRL::ComPtr;
 
@@ -22,8 +30,67 @@ namespace star
 
         constexpr float kControlOrbitDuration = 0.80f;
         constexpr float kRightWidth = 308.0f;
-        constexpr float kUniversePanelHeight = 500.0f;
-        constexpr float kSliderRowStride = 58.0f;
+        constexpr float kUniversePanelHeight = 452.0f;
+        enum Menu { Home, CameraPage, MusicPage, ElectronPage, VideoPage, ColorsPage, StarsPage, CloudsPage, OpticsPage, UniversePage };
+        const wchar_t* const pageNames[] = {L"", L"Camera", L"Music", L"Electron", L"Video", L"Colors", L"Stars", L"Clouds", L"Optics", L"Universe"};
+        int PageSize(int page) { return page==ElectronPage || page==StarsPage || page==CloudsPage ? 3 : 4; }
+        constexpr const wchar_t* sections[10][3] = {
+            {},{L"Movement",L"Shortcuts"},{L"Queue",L"Manage",L"Saved"},{L"Sound",L"Motion",L"Energy"},
+            {},{},{L"Starlight",L"Motion"},{L"Gas",L"Dust"},{L"Lens",L"Finish"},{}
+        };
+        struct Option { int page; float Settings::*member; const wchar_t* name; float low, high, initial; };
+        constexpr Option options[] = {
+#define PUV_CONTROL(page,id,label,low,high,initial) {page##Page, &Settings::id, L##label, float(low), float(high), float(initial)},
+#include "../Shared/Controls.inc"
+#undef PUV_CONTROL
+        };
+        struct Lesson {
+            int page, leaf;
+            const wchar_t* name;
+            const wchar_t* help;
+            float Settings::*member;
+            float low, high;
+            enum Effect { none, autoFlight, palette, spread, moveMenu } effect;
+        };
+        constexpr int HomePage=Home,SkyPage=10,RoomPage=11;
+        const auto tour=[] {
+            std::vector<Lesson> sequence;
+            auto section=[&](int page) {
+                int i=0;
+                for(const auto& item:options) if(item.page==page) {
+                    const wchar_t* text=nullptr;
+#define PUV_GUIDE(group,id,help) if(item.member==&Settings::id) text=L##help;
+#include "../Shared/Guide.inc"
+#undef PUV_GUIDE
+                    sequence.push_back({page,i++/PageSize(page),item.name,text,item.member,item.low,item.high,Lesson::none});
+                }
+            };
+#define STEP_moveMenu nullptr,0,0,Lesson::moveMenu
+#define STEP_spread nullptr,0,0,Lesson::spread
+#define STEP_none nullptr,0,0,Lesson::none
+#define STEP_autoFlight nullptr,0,0,Lesson::autoFlight
+#define STEP_palette nullptr,0,0,Lesson::palette
+#define STEP_speed &Settings::flightSpeed,4,60,Lesson::none
+#define STEP_fov &Settings::fieldOfView,kFovMin,kFovMax,Lesson::none
+#define STEP_density &Settings::density,kDensityMin,kDensityMax,Lesson::none
+#define STEP_stars &Settings::starRichness,kStarMin,kStarMax,Lesson::none
+#define PUV_STEP(page,n,id,title,help) sequence.push_back({page##Page,n,L##title,L##help,STEP_##id});
+#define PUV_SECTION(page) section(page##Page);
+#include "../Shared/Tour.inc"
+#undef PUV_SECTION
+#undef PUV_STEP
+#undef STEP_stars
+#undef STEP_density
+#undef STEP_fov
+#undef STEP_speed
+#undef STEP_palette
+#undef STEP_autoFlight
+#undef STEP_none
+#undef STEP_spread
+#undef STEP_moveMenu
+            return sequence;
+        }();
+        constexpr float kSliderRowStride = 64.0f;
 
         float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
         float Lerp(float a, float b, float t) { return a + (b - a) * t; }
@@ -78,7 +145,7 @@ namespace star
         auto createFormat = [&](const wchar_t* family, float size, DWRITE_FONT_WEIGHT weight,
             DWRITE_TEXT_ALIGNMENT alignment, DWRITE_PARAGRAPH_ALIGNMENT paragraph, ComPtr<IDWriteTextFormat>& format) -> bool
         {
-            HRESULT result = graphics.DWriteFactory()->CreateTextFormat(family, nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+            HRESULT result = graphics.DWriteFactory()->CreateTextFormat(family, graphics.FontCollection(), weight, DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL, size, L"en-us", &format);
             if (FAILED(result)) return false;
             format->SetTextAlignment(alignment);
@@ -89,15 +156,13 @@ namespace star
             return true;
         };
 
-        const wchar_t* display = L"Segoe UI Variable Display";
-        const wchar_t* text = L"Segoe UI Variable Text";
-        const wchar_t* mono = L"Cascadia Mono";
+        const wchar_t *display=L"Oxanium", *text=display, *mono=display;
         bool ok = true;
         ok = ok && createFormat(display, 14.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, brandFormat_);
         ok = ok && createFormat(display, 14.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, panelTitleFormat_);
         ok = ok && createFormat(text, 12.5f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, labelFormat_);
-        ok = ok && createFormat(mono, 11.0f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, valueFormat_);
-        ok = ok && createFormat(text, 10.5f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, smallFormat_);
+        ok = ok && createFormat(mono, 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, valueFormat_);
+        ok = ok && createFormat(text, 11.5f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, smallFormat_);
         ok = ok && createFormat(mono, 11.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, keyFormat_);
         ok = ok && createFormat(text, 11.8f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, segmentFormat_);
         ok = ok && createFormat(text, 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, buttonFormat_);
@@ -109,21 +174,26 @@ namespace star
             error = L"DirectWrite text format creation failed.";
             return false;
         }
-        music_.Play();
         return true;
     }
 
     void Interface::ReleaseTarget()
     {
+        smoke_.Reset();
+        for(auto& mask:shades_) mask.Reset();
         chillzone_.ReleaseTarget();
+        lesson_.ReleaseTarget();
         brushes_.clear();
         cachedTarget_ = nullptr;
     }
 
     void Interface::Shutdown()
     {
+        clip_.Cancel();
+        movie_.Stop();
         music_.Shutdown();
         chillzone_.Shutdown();
+        lesson_.Shutdown();
         ReleaseTarget();
         roundStroke_.Reset();
         brandFormat_.Reset();
@@ -249,13 +319,19 @@ namespace star
         }
     }
 
-    void Interface::Draw(Graphics& graphics, const Settings& settings, const UiFrame& frame, float deltaTime)
+    void Interface::Draw(Graphics& graphics, Settings& settings, const UiFrame& frame, float deltaTime)
     {
         ID2D1RenderTarget* rt = graphics.D2DTarget();
         if (!rt) return;
         ClearTargetCacheIfNeeded(rt);
+        if(movie_.worker.valid() && movie_.worker.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
+            auto result=movie_.worker.get();
+            ShowToast(result.empty()?L"MP4 saved":result,result.empty());
+        }
         BeginFrame(frame, settings);
-        music_.Update(deltaTime, !settings.hideInterface && particleMotion_, capturedId_ == kIdMusicSeek);
+        aimTime_=std::max(0.f,aimTime_-deltaTime);
+        if (clip_.Active()) clip_.Tick(*this);
+        if (!recordingScene_) music_.Update(deltaTime, !settings.hideInterface && particleMotion_, capturedId_ == kIdMusicSeek);
 
         rt->BeginDraw();
         rt->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
@@ -271,60 +347,76 @@ namespace star
             controlOrbit_.age = kControlOrbitDuration;
             chillzone_.Close();
         }
+        const bool viewer=Viewing();
+        if (viewer) titleBarVisible_=false;
         if (titleBarVisible_)
         {
             DrawTitleBar(rt, settings, deltaTime);
         }
-        if (!settings.hideInterface)
-        {
-            DrawFlightPanel(graphics, rt, settings, frame, deltaTime);
-            const float step = particleMotion_ ? deltaTime / 0.44f : 1.0f;
-            const bool departing = wantRoom_ != showingRoom_;
-            if (departing)
-            {
-                menuPhase_ = std::min(1.0f, menuPhase_ + step);
-                if (menuPhase_ >= 1.0f)
-                {
+        if (viewer) {
+            quick_=false;
+            if(chillzone_.Draw(rt,{0,0,viewWidth_,viewHeight_},dpiScale_,settings.overlayOpacity,settings.portalSpeed,fullscreen_))
+                chillzone_.Decorate(menu);
+        } else if (!settings.hideInterface) {
+            const float step = particleMotion_ ? deltaTime / .44f : 1.f;
+            const bool departing = !Guiding() && wantRoom_ != showingRoom_;
+            if (departing) {
+                menuPhase_ = std::min(1.f, menuPhase_ + step);
+                if (menuPhase_ >= 1.f) {
                     showingRoom_ = wantRoom_;
                     if (!showingRoom_) chillzone_.Close();
                 }
             }
-            const float roomHeight = std::min(860.0f, viewHeight_ - (viewWidth_ <= 1410.0f ? 120.0f : 78.0f));
-            const auto room = D2D1::RectF(viewWidth_ - 434.0f, 56.0f, viewWidth_, 56.0f + roomHeight);
-            bool waiting = false;
-            if (showingRoom_)
-            {
-                if (chillzone_.Draw(rt, room, dpiScale_, settings.overlayOpacity)) menu.video = chillzone_.VideoPreview();
-                else
-                {
-                    waiting = !chillzone_.Failed();
-                    DrawText(rt, waiting ? L"Opening Chillzone…" : L"Chillzone requires WebView2",
-                        panelTitleFormat_.Get(), D2D1::RectF(room.left + 130, 80, room.right, 120), kCyan);
+            const bool roomActive=Guiding()?demoRoom_>=-1:showingRoom_;
+            auto& panel=Guiding()?lesson_:chillzone_;
+            const float gx=GutterX(), gy=GutterY();
+            const float roomWidth=std::min(434.f,viewWidth_/2-gx-152);
+            const float flightWidth=kLeftWidth+std::clamp(viewWidth_*.5f-480,0.f,36.f);
+            const bool grid=roomActive && panel.Grid();
+            const bool cover=grid && viewWidth_-2*gx-roomWidth-16-flightWidth<425;
+            gridShown_=grid && !cover;
+            const bool drawLeft=!cover && (!Guiding() || tour[tourStep_].page<ColorsPage);
+            if(drawLeft) DrawPage(graphics, rt, settings, frame, deltaTime, 0, menu);
+            bool waiting=false;
+            if (roomActive) {
+                const auto room=D2D1::RectF(gx+12,gy+48,viewWidth_-gx,viewHeight_-gy);
+                const float edge=drawLeft?docks_[0].bounds.right:Guiding()?gx+350:0;
+                lessonReady_=panel.Draw(rt,room,dpiScale_,settings.overlayOpacity,settings.portalSpeed,fullscreen_,edge);
+                if(lessonReady_) {
+                    panel.Decorate(menu);
+                    chromeRects_.push_back(panel.Bounds());
+                } else {
+                    waiting=!panel.Failed();
+                    DrawText(rt,waiting?L"Opening Chillzone…":L"Chillzone requires WebView2",
+                        panelTitleFormat_.Get(),{room.right-290,gy+80,room.right,gy+120},kCyan);
                 }
+            } else if (!Guiding() || tour[tourStep_].page>=ColorsPage) {
+                const size_t count=widgets_.size();
+                DrawPage(graphics,rt,settings,frame,deltaTime,1,menu);
+                if (menuPhase_>0) widgets_.resize(count);
             }
-            else
-            {
-                const size_t count = widgets_.size();
-                DrawUniversePanel(graphics, rt, settings, deltaTime);
-                if (menuPhase_ > 0) widgets_.resize(count);
+            if (!departing && !waiting) menuPhase_ = std::max(0.f, menuPhase_ - step);
+            if (!Guiding() && menuPhase_>0 && !waiting) {
+                const auto* icon=FindWidget(showingRoom_?kIdChillzone:kIdUniverse);
+                menu.bounds=showingRoom_?panel.Bounds():docks_[1].bounds;
+                menu.icon={(icon->rect.left+icon->rect.right)*.5f,32};
+                menu.progress=menuPhase_;
+                menu.chillzone=showingRoom_;
+                menu.portals[1]=menu.portals[2]={};
+                menu.pages[1]={};
             }
-            if (!departing && !waiting) menuPhase_ = std::max(0.0f, menuPhase_ - step);
-            if (menuPhase_ > 0 && !waiting)
-            {
-                const auto* icon = FindWidget(showingRoom_ ? kIdChillzone : kIdUniverse);
-                const float panelTop = kTitleBarHeight + kChromeInset;
-                const float panelRight = viewWidth_ - kChromeInset;
-                menu.bounds = showingRoom_ ? room :
-                    D2D1::RectF(panelRight - kRightWidth, panelTop, panelRight, panelTop + kUniversePanelHeight);
-                menu.icon = D2D1::Point2F((icon->rect.left + icon->rect.right) * .5f, 32);
-                menu.progress = menuPhase_;
-                menu.chillzone = showingRoom_;
-            }
-            electron = DrawMusic(rt, deltaTime);
+            orbit_.Advance(deltaTime,music_,particleMotion_,settings);
+            electron=DrawMusic(rt,deltaTime);
         }
-        DrawToast(rt, deltaTime, settings);
-        DrawTooltip(graphics, rt, settings.overlayOpacity);
-        DrawControlOrbit(rt, deltaTime);
+        if(Guiding()) DrawGuide(graphics,rt,settings,deltaTime);
+        if (!recordingScene_ && !viewer) {
+            DrawToast(rt,deltaTime,settings);
+            DrawTooltip(graphics,rt,settings.overlayOpacity);
+            DrawControlOrbit(rt,deltaTime);
+            if(quick_) DrawQuick(rt,settings);
+            if(const auto* active=FindWidget(keyFocus_))
+                StrokeRounded(rt,Inset(active->rect,1,1),8,Rgba(kCyan,.85f),1.3f);
+        }
 
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
         const HRESULT hr = rt->EndDraw();
@@ -335,7 +427,101 @@ namespace star
         if (SUCCEEDED(hr))
         {
             if (particleMotion_) particleTime_ = std::fmod(particleTime_ + deltaTime, 4096.0f);
-            graphics.DrawParticleInterface(dpiScale_, particleTime_, menu, electron, electronFrame_);
+            graphics.DrawParticleInterface(dpiScale_, particleTime_, menu, electron, orbit_.electronFrame_);
+        }
+    }
+
+    void Interface::EndGuide(Settings& settings)
+    {
+        if(!Guiding()) return;
+        settings=*beforeTour_;
+        clip_.Cancel();
+        demoMove_=0;
+        beforeTour_.reset();
+        std::copy_n(restoreMenu_,2,navigation_);
+        demoRoom_=-2;
+        lesson_.Close();
+        hotId_=capturedId_=0;
+    }
+
+    void Interface::Visit(int index,Settings& s)
+    {
+        if(index>=int(tour.size())) { EndGuide(s);return; }
+        if(!Guiding()) {
+            beforeTour_=s;
+            std::copy_n(navigation_,2,restoreMenu_);
+            navigation_[0].query.clear();
+            navigation_[1].query.clear();
+            holdTour_=!particleMotion_;
+            editing_=-1;
+        }
+        s=*beforeTour_;
+        s.hideInterface=false;
+        demoMove_=0;
+        tourTime_=0;
+        tourStep_=std::max(0,index);
+        const auto& step=tour[tourStep_];
+        demoRoom_=step.page==RoomPage?step.leaf:-2;
+        if(demoRoom_>=-1) {
+            lesson_.Open(window_,demoRoom_);
+            return;
+        }
+        lesson_.Close();
+        const int page=step.page==SkyPage?Home:step.page;
+        int side=step.page>=ColorsPage;
+        auto& nav=navigation_[side];
+        nav.elapsed=1;
+        if(nav.page!=page || nav.leaf[page]!=step.leaf) Navigate(side,page,step.leaf);
+        else {nav.target=page;nav.nextLeaf=step.leaf;}
+    }
+
+    void Interface::DrawGuide(Graphics& g,ID2D1RenderTarget* rt,Settings& s,float dt)
+    {
+        if(!holdTour_) tourTime_+=dt;
+        if(tourTime_>=5.6f) {Visit(tourStep_+1,s);return;}
+        const auto& step=tour[tourStep_];
+        const auto& saved=*beforeTour_;
+        {
+            float wave=std::sin(Clamp01((tourTime_-.82f)/4.3f)*std::numbers::pi_v<float>);
+            wave=particleMotion_?wave*wave:float(tourTime_>=1.6f && tourTime_<4.2f);
+            if(step.effect==Lesson::moveMenu) demoMove_=wave;
+            if(step.effect==Lesson::spread) lesson_.Spread(wave>.24f);
+            if(step.member) {
+                float base=saved.*step.member;
+                float target=Lerp(step.low,step.high,base>Lerp(step.low,step.high,.6f)?.19f:.84f);
+                s.*step.member=Lerp(base,target,wave);
+            } else if(step.effect==Lesson::autoFlight) s.autoFlight=wave>.35f?!saved.autoFlight:saved.autoFlight;
+            else if(step.effect==Lesson::palette) s.palette=wave>.73f?Palette::glacier:wave>.25f?Palette::deepBlue:saved.palette;
+        }
+        const float x=step.page>=ColorsPage?GutterX()+16:viewWidth_-GutterX()-350;
+        const float y=GutterY()+64,alpha=std::min(.99f,s.overlayOpacity+.4f);
+        const auto box=D2D1::RectF(x,y,x+334,y+(recordingScene_?120:164));
+        FillRounded(rt,box,16,Rgba(0x071426,alpha));
+        Smoke(rt,box,.44f,143);
+        StrokeRounded(rt,box,16,Rgba(0x92e9ff,.43f));
+        auto title=std::wstring(step.name)+L"   ·   "+std::to_wstring(tourStep_+1)+L" / "+std::to_wstring(tour.size());
+        DrawText(rt,title.c_str(),toastFormat_.Get(),{x+15,y+11,x+319,y+35},kCyan);
+        std::wstring msg=step.help;
+        for(int i=0;i<3 && !msg.empty();++i) {
+            auto pos=msg.size()>49?msg.rfind(L' ',49):msg.size();
+            if(pos==std::wstring::npos) pos=49;
+            const float top=y+39+16.f*i;
+            DrawText(rt,msg.substr(0,pos).c_str(),smallFormat_.Get(),{x+15,top,x+319,top+17},kInk);
+            msg.erase(0,pos+1);
+        }
+        float progress=clip_.Active()?clip_.Progress():tourTime_/5.6f;
+        FillRounded(rt,{x+15,y+100,x+319,y+103},1.5f,Rgba(kInkSoft,.3f));
+        if(progress>0) FillRounded(rt,{x+15,y+100,x+15+304*progress,y+103},1.5f,Rgba(kCyan));
+        if(recordingScene_) return;
+        if(clip_.Active()) {
+            auto text=FormatNumber(L"Recording 4K · %.0f%% · Cancel",progress*100);
+            DrawButton(g,rt,654,{x+15,y+118,x+319,y+149},text.c_str(),true,0,alpha);
+            return;
+        }
+        const wchar_t* actions[]={L"Back",holdTour_?L"Play":L"Pause",tourStep_+1==int(tour.size())?L"Finish":L"Next",L"Exit",L"Record 4K"};
+        for(int i=0;i<5;++i){
+            float left=x+15+i*53;
+            DrawButton(g,rt,650+i,{left,y+118,i==4?x+319:left+47,y+149},actions[i],i==4,0,alpha);
         }
     }
 
@@ -422,6 +608,7 @@ namespace star
     bool Interface::IsTitleBarButtonAt(float x, float y) const
     {
         if (!titleBarVisible_ || y < 0.0f || y >= kTitleBarHeight) return false;
+        if (auto* guide=FindWidget(kIdGuide); guide && Contains(guide->rect,x,y)) return true;
         for (int id = kIdClose; id <= kIdUniverse; ++id)
         {
             const Widget* widget = FindWidget(id);
@@ -433,71 +620,6 @@ namespace star
     // -----------------------------------------------------------------------
     // Glass panels and vector artwork
     // -----------------------------------------------------------------------
-    void Interface::FillGlassPanel(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, float radius, float opacity)
-    {
-        // Layered soft shadow.
-        for (int layer = 0; layer < 7; ++layer)
-        {
-            const float spread = 2.0f + static_cast<float>(layer) * 1.7f;
-            const float alpha = opacity * 0.060f * std::pow(1.0f - static_cast<float>(layer) / 7.0f, 1.65f);
-            const D2D1_RECT_F shadow = D2D1::RectF(rect.left - spread, rect.top - spread + 4.0f, rect.right + spread, rect.bottom + spread + 6.0f);
-            FillRounded(rt, shadow, radius + spread, Rgba(0x000000, alpha));
-        }
-
-        D2D1_GRADIENT_STOP stops[3] = {
-            { 0.00f, Rgba(0x101A31) },
-            { 0.48f, Rgba(0x0A1225) },
-            { 1.00f, Rgba(0x060A17) },
-        };
-        ComPtr<ID2D1GradientStopCollection> collection;
-        if (FAILED(rt->CreateGradientStopCollection(stops, 3, &collection))) return;
-        const D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES properties = D2D1::LinearGradientBrushProperties(
-            D2D1::Point2F(rect.left, rect.top), D2D1::Point2F(rect.left + 34.0f, rect.bottom));
-        ComPtr<ID2D1LinearGradientBrush> brush;
-        if (SUCCEEDED(rt->CreateLinearGradientBrush(&properties, nullptr, collection.Get(), &brush)))
-        {
-            brush->SetOpacity(opacity);
-            const float maxRadius = std::min(rect.right - rect.left, rect.bottom - rect.top) * 0.5f;
-            rt->FillRoundedRectangle(D2D1::RoundedRect(rect, std::min(radius, maxRadius), std::min(radius, maxRadius)), brush.Get());
-        }
-    }
-
-    void Interface::StrokeGlassBorder(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, float radius)
-    {
-        D2D1_GRADIENT_STOP stops[4] = {
-            { 0.00f, Rgba(0xA8E6FF, 0.42f) },
-            { 0.34f, Rgba(0x7AA8FF, 0.14f) },
-            { 0.70f, Rgba(0x9A8CFF, 0.12f) },
-            { 1.00f, Rgba(0xFFFFFF, 0.07f) },
-        };
-        ComPtr<ID2D1GradientStopCollection> collection;
-        if (FAILED(rt->CreateGradientStopCollection(stops, 4, &collection))) return;
-        const D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES properties = D2D1::LinearGradientBrushProperties(
-            D2D1::Point2F(rect.left, rect.top), D2D1::Point2F(rect.right, rect.bottom));
-        ComPtr<ID2D1LinearGradientBrush> brush;
-        if (SUCCEEDED(rt->CreateLinearGradientBrush(&properties, nullptr, collection.Get(), &brush)))
-        {
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(Inset(rect, 0.5f, 0.5f), radius, radius), brush.Get(), 1.0f);
-        }
-        // Fine top-edge highlight.
-        D2D1_GRADIENT_STOP edgeStops[3] = {
-            { 0.0f, Rgba(0xFFFFFF, 0.00f) },
-            { 0.5f, Rgba(0xD7F2FF, 0.22f) },
-            { 1.0f, Rgba(0xFFFFFF, 0.00f) },
-        };
-        ComPtr<ID2D1GradientStopCollection> edgeCollection;
-        if (SUCCEEDED(rt->CreateGradientStopCollection(edgeStops, 3, &edgeCollection)))
-        {
-            const D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES edgeProps = D2D1::LinearGradientBrushProperties(
-                D2D1::Point2F(rect.left + radius, rect.top + 1.0f), D2D1::Point2F(rect.right - radius, rect.top + 1.0f));
-            ComPtr<ID2D1LinearGradientBrush> edgeBrush;
-            if (SUCCEEDED(rt->CreateLinearGradientBrush(&edgeProps, nullptr, edgeCollection.Get(), &edgeBrush)))
-            {
-                rt->DrawLine(D2D1::Point2F(rect.left + radius, rect.top + 1.0f), D2D1::Point2F(rect.right - radius, rect.top + 1.0f), edgeBrush.Get(), 1.0f);
-            }
-        }
-    }
-
     void Interface::DrawSeparator(ID2D1RenderTarget* rt, float x0, float x1, float y)
     {
         D2D1_GRADIENT_STOP stops[3] = {
@@ -729,6 +851,7 @@ namespace star
             DrawText(rt, label, tooltipFormat_.Get(), rect, hover > 0.5f ? kInk : kInkSoft, 0.95f);
             markHot(id, rect, tooltip);
         };
+        drawLink(kIdGuide, 532.0f,L"Guide",L"Take the guided tour");
         drawLink(kIdGitHub, 473.0f, L"GitHub", L"Windows app on GitHub");
         drawLink(kIdSupport, 414.0f, L"Support", L"Email support");
         const auto storeStatus = titleRect(controlsRight - 403.0f, controlsRight - 328.0f);
@@ -1054,9 +1177,13 @@ namespace star
             if (gloss) rt->DrawLine(D2D1::Point2F(shifted.left + 14.0f, shifted.top + 1.2f), D2D1::Point2F(shifted.right - 14.0f, shifted.top + 1.2f), gloss, 1.0f);
             StrokeRounded(rt, Inset(shifted, 0.5f, 0.5f), radius, Rgba(0xFFFFFF, 0.24f + 0.16f * hover), 1.0f);
 
-            const float iconX = cx - textWidth * 0.5f - 13.0f;
-            DrawActionIcon(rt, icon, iconX, cy + offsetY, Rgba(0xFFFFFF, 0.96f));
-            DrawText(rt, label, format, D2D1::RectF(cx - textWidth * 0.5f, shifted.top, cx + textWidth * 0.5f + 8.0f, shifted.bottom), 0xFFFFFF, 0.99f);
+            if (icon)
+            {
+                const float iconX = cx - textWidth * 0.5f - 13.0f;
+                DrawActionIcon(rt, icon, iconX, cy + offsetY, Rgba(0xFFFFFF, 0.96f));
+                DrawText(rt, label, format, D2D1::RectF(cx - textWidth * 0.5f, shifted.top, cx + textWidth * 0.5f + 8.0f, shifted.bottom), 0xFFFFFF, 0.99f);
+            }
+            else DrawText(rt, label, format, shifted, 0xFFFFFF, 0.99f);
         }
         else
         {
@@ -1088,46 +1215,748 @@ namespace star
     // -----------------------------------------------------------------------
     // Panels
     // -----------------------------------------------------------------------
+    bool Interface::DrawPage(Graphics& g, ID2D1RenderTarget* rt, const Settings& s,
+        const UiFrame& frame, float dt, int side, MenuTravel& menu)
+    {
+        auto& nav = navigation_[side];
+        const float wing=std::clamp(viewWidth_*.5f-480,0.f,36.f);
+        const float width=(side?kRightWidth:kLeftWidth)+wing,curve=33+wing*.75f;
+        const int slots=side?5:4,first=side?ColorsPage:CameraPage;
+        const float stride=(width-12-curve)/slots;
+        const size_t count = widgets_.size();
+        nav.elapsed = particleMotion_ && s.portalSpeed>0 ?
+            std::min(1.f,nav.elapsed+dt*s.portalSpeed/(nav.level>=2?.42f:.70f)):1;
+        if(nav.elapsed>=.5f && !nav.swapped) {
+            nav.swapped=true;
+            if(nav.level==3) {
+                (nav.leaf[MusicPage]==2?savedStart_:listStart_)=nav.destination*5;
+            } else if(nav.level==2) nav.resultOffset=nav.destination;
+            else {
+                nav.page=nav.target;
+                nav.leaf[nav.page]=nav.nextLeaf;
+            }
+        }
+        const int page=nav.page,leaf=nav.leaf[page],perPage=PageSize(page);
+        const int total=int(std::count_if(std::begin(options),std::end(options),
+            [&](auto& item){return item.page==page;}));
+        nav.count=page==MusicPage?3:std::max(1,(total+perPage-1)/perPage);
+        const float start=nav.count>1?191.f:138.f;
+        float height=side?kUniversePanelHeight:kFlightPanelHeight;
+        if(page) height=start+55+64.f*std::clamp(total-leaf*perPage,0,perPage);
+        if(page==CameraPage && leaf) height+=188;
+        if(page==MusicPage) height=leaf==0?524.f:leaf==1?472.f:487.f;
+        if(page==ColorsPage) {
+            height=488;
+            if(!lastColors_ && !Guiding()) lastColors_=s;
+        } else if(side && !Guiding()) lastColors_.reset();
+        if(page==UniversePage) height=518;
+        if(page==VideoPage) height=movie_.worker.valid()?296.f:movie_.snapshot?426.f:386.f;
+        nav.matches.clear();
+        if (!nav.query.empty()) {
+            auto match = [&](const wchar_t* name,int page,int sheet=0) {
+                if (StrStrIW(name,nav.query.c_str()))
+                    nav.matches.push_back({std::wstring(pageNames[page])+(page && name!=pageNames[page]?L" · ":L"")+
+                        (name==pageNames[page]?L"":name),page,sheet});
+            };
+            for (int p=first;p<first+slots;p++) {
+                match(pageNames[p],p);
+                for(int i=0;i<3 && sections[p][i];i++) match(sections[p][i],p,i);
+                int n=0;
+                for (auto& spec : options) if(spec.page==p) {match(spec.name,p,n/PageSize(p));++n;}
+            }
+            if (side) {
+                for (auto text:{L"Particle quality",L"Volumetric density",L"Star richness",L"Generate 4K image"}) match(text,Home);
+                for (auto text:{L"Palette",L"Deep blue",L"Glacier",L"Violet",L"Adaptive",L"Custom color",L"Region tint",L"Nursery",L"Verdant",L"Ember"}) match(text,ColorsPage);
+                for (auto text:{L"Save environment",L"Load environment",L"New environment",L"Import settings",L"Export settings"}) match(text,UniversePage);
+            } else {
+                for (auto text:{L"Auto flight",L"Pause motion",L"Flight speed",L"Field of view",L"Binary star",L"Black hole",L"Reset view"}) match(text,Home);
+                match(L"Keyboard guide",CameraPage,1);
+                match(L"Playlist",MusicPage);
+                match(L"Saved playlists",MusicPage,2);
+                match(L"Play next",MusicPage);
+                for (auto text:{L"Rename",L"Duplicate",L"Shuffle",L"Add tracks",L"Save",L"Import",L"Export",L"Restore songs"}) match(text,MusicPage,1);
+                for (auto text:{L"Song",L"Quality",L"Export MP4",L"Preview",L"4K",L"Big Bang"}) match(text,VideoPage);
+            }
+            nav.count=std::max(1,(int(nav.matches.size())+4)/5);
+            nav.resultOffset=std::clamp(nav.resultOffset,0,nav.count-1);
+            height=(nav.count>1?206.f:153.f)+40.f*std::clamp(int(nav.matches.size())-5*nav.resultOffset,1,5);
+        }
+        const bool searching=!nav.query.empty();
+        auto& dock=docks_[side];
+        if(drag_.side==side && GetTickCount64()-drag_.start>=350) drag_.held=true;
+        MoveDock(side,width,height);
+        const float x=dock.bounds.left,y=dock.bounds.top;
+        const float l=x+(side?curve+1:18),r=x+width-(side?18:curve+1);
+        dock.content={l,y+138,r,y+height-19};
+        auto& row=menu.portals[side];
+        row.x=x+(side?curve+1:10);
+        row.y=y+31;row.stride=stride;
+        chromeRects_.push_back(dock.bounds);
+        PanelGlass(rt,side,curve-10,s.overlayOpacity);
+        for(int i=0;i<slots;i++) {
+            const int dest=first+i,id=portalId+dest;
+            float left=row.x+i*stride;
+            const auto rect=D2D1::RectF(left,y+8,left+stride,y+72);
+            bool active=page==dest,hot=hotId_==id || keyFocus_==id || (nav.elapsed<1 && !nav.level && nav.slot==dest);
+            if(hot) row.hot=float(i+1);
+            if(hot || active) FillRounded(rt,Inset(rect,2,2),10,Rgba(0x5395bb,(active?.21f:.14f)*s.overlayOpacity));
+            DrawText(rt,active?L"Return":pageNames[dest],segmentFormat_.Get(),
+                {left,y+49,rect.right,y+69},hot||active?kCyan:kInkSoft);
+            AddWidget(id,WidgetType::button,rect);
+        }
+        DrawSeparator(rt,l,r,y+76);
+        auto field=D2D1::RectF(l,y+87,r-123,y+117);
+        FillRounded(rt,field,8,Rgba(0x101A32,s.overlayOpacity));
+        StrokeRounded(rt,field,8,Rgba(editing_==side?kCyan:0xffffff,editing_==side?.85f:.13f));
+        AddWidget(600+side*20,WidgetType::button,field);
+        auto hint=editing_==side?nav.query+L"|":searching?nav.query:(side?L"Search universe":L"Search flight");
+        DrawText(rt,hint.c_str(),smallFormat_.Get(),Inset(field,9,0),editing_==side?kCyan:kInkSoft);
+        DrawGrip(rt,side,s.overlayOpacity);
+        float body=y+138;
+        auto links=[&](int level,int pages,int current) {
+            bool loop=level>=2;
+            int n=loop?2:pages;
+            float cell=(r-l)*(loop?.32f:1.f/n),spacing=loop?(r-l-cell):cell;
+            auto& line=menu.pages[level==3?2:side];
+            line={l+(cell-spacing)*.5f,body+16,spacing,0,float(n)};
+            if(loop) {
+                auto indicator=std::to_wstring(current+1)+L" / "+std::to_wstring(pages);
+                DrawText(rt,indicator.c_str(),segmentFormat_.Get(),{l+cell,body,r-cell,body+48},kInkSoft);
+            }
+            for(int i=0;i<n;i++){
+                int id=pageId+side*5+(level==3?3:0)+i;
+                float a=l+spacing*i;
+                D2D1_RECT_F target{a,body,a+cell,body+48};
+                bool active=!loop && i==current,hot=hotId_==id || keyFocus_==id;
+                if(active || hot) {
+                    if(hot || !line.hot) line.hot=float(i+1);
+                    FillRounded(rt,Inset(target,2,1),9,Rgba(0x538ec5,.17f*s.overlayOpacity));
+                }
+                AddWidget(id,WidgetType::button,target);
+                DrawText(rt,loop?(i?L"Next":L"Previous"):sections[page][i],segmentFormat_.Get(),
+                    {a,body+28,a+cell,body+45},active||hot?kCyan:kInkSoft);
+            }
+            if(nav.elapsed<1 && nav.level==level) {
+                line.hot=float(nav.link+1);
+                row.well=line.x+(nav.link+.5f)*spacing;
+                row.wellY=line.y;
+            }
+            body+=level==3?56:59;
+        };
+        if(nav.count>1) {
+            body=y+132;
+            links(searching?2:1,nav.count,searching?nav.resultOffset:leaf);
+        }
+        if(!searching && page==MusicPage && leaf!=1) {
+            if(leaf==2 && !listsRead_) ReadPlaylists();
+            int pages=((leaf==2?int(lists_.size()):music_.Count())+4)/5;
+            int& index=leaf==2?savedStart_:listStart_;
+            index=std::clamp(index/5,0,std::max(0,pages-1))*5;
+            if(pages>1) links(3,pages,index/5);
+        }
+        if(searching){
+            if(nav.matches.empty()) DrawText(rt,L"No matching controls",labelFormat_.Get(),{l,body,r,body+28},kInkSoft);
+            for(int i=0;i<5 && nav.resultOffset*5+i<int(nav.matches.size());i++) {
+                float v=body+i*40;
+                DrawButton(g,rt,603+side*20+i,{l,v,r,v+32},nav.matches[nav.resultOffset*5+i].label.c_str(),false,0,s.overlayOpacity);
+            }
+        } else if(page) DrawTools(g,rt,s,frame,dt,page,l,body,r-l);
+        else if(side) DrawUniversePanel(g,rt,s,dt);
+        else DrawFlightPanel(g,rt,s,frame,dt);
+        if(nav.elapsed<1) {
+            float cut=nav.level==3?y+242:nav.level?y+183:y+119;
+            row.bounds={x-1,cut,x+width+1,y+height+1};
+            if(!row.wellY) row.well=row.x+(nav.slot-first+.5f)*stride;
+            row.phase=nav.elapsed<.5f?2*nav.elapsed:2*nav.elapsed-2;
+            row.direction=nav.returning?-1.f:1.f;
+            widgets_.resize(count);
+        }
+        return nav.page != Home;
+    }
+
+    void Interface::DrawTools(Graphics& g, ID2D1RenderTarget* rt, const Settings& s, const UiFrame& frame,
+        float dt, int page, float x, float y, float width)
+    {
+        const float opacity = s.overlayOpacity;
+        const auto button = [&](int id, const wchar_t* name, int col, int columns, float top) {
+            float step = (width+6)/columns;
+            DrawButton(g,rt,id,D2D1::RectF(x+step*col,top,x+step*(col+1)-6,top+32),name,false,0,opacity);
+        };
+        const auto label = [&](const std::wstring& name, float top) {
+            DrawText(rt,name.c_str(),labelFormat_.Get(),D2D1::RectF(x,top,x+width,top+24),kInkSoft);
+        };
+        int leaf=navigation_[page>4].leaf[page], position=0;
+        for (int i=0; i<int(std::size(options)); ++i)
+        {
+            const auto& spec = options[i];
+            if (spec.page != page || position++/PageSize(page) != leaf) continue;
+            float value = s.*spec.member;
+            const auto text = i==2 ? FormatNumber(L"%+.2f EV",value) : i==3 ? FormatNumber(L"%.2f",value) : (i==1 || spec.high == 1) ? FormatNumber(L"%.0f%%",value*100) : FormatNumber(L"%.2f×",value);
+            DrawSlider(g,rt,s,optionId+i,x,y,width,spec.name,text,GetSliderNormalized(optionId+i,s),i==0 || i==2 || i==3);
+            y += 64;
+        }
+        if (page == CameraPage && leaf) { DrawFlightGuide(rt,x,y+14,width,frame,opacity); y+=188; }
+        if (page == MusicPage) DrawLibrary(g,rt,opacity,x,y,width,leaf);
+        if (page == UniversePage) {
+            button(300+page,L"Restore defaults",0,1,y+3);
+            button(350,L"New environment",0,1,y+43);
+            button(351,L"Save environment",0,2,y+83);
+            button(352,L"Load environment",1,2,y+83);
+            button(353,L"Export settings",0,2,y+123);
+            button(354,L"Import settings",1,2,y+123);
+            DrawText(rt,L"Other app versions may be incompatible.",tooltipFormat_.Get(),{x,y+162,x+width,y+181},kInkSoft);
+            return;
+        }
+        if (page==VideoPage) {
+            int index=movie_.selected>=0 && movie_.selected<music_.Count()?movie_.selected:music_.Index();
+            auto& track=music_.At(index);
+            if(movie_.worker.valid()) {
+                const auto n=movie_.completed.load(), total=movie_.total.load();
+                double seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-movie_.started).count();
+                label(total?std::to_wstring(n)+L" / "+std::to_wstring(total)+L" frames":L"Preparing audio",y);
+                if(n>0) {
+                    float rate=float(n/std::max(.01,seconds));
+                    label(FormatNumber(L"%.1f fps",rate)+L" · "+std::to_wstring(int((total-n)/rate))+L" s remaining",y+32);
+                }
+                for(int i=0;i<80;i++) {
+                    float u=x+i*width/80;
+                    FillRounded(rt,D2D1::RectF(u,y+73,u+2,y+78),1,Rgba(i*total<n*80?kCyan:kInkSoft));
+                }
+                button(459,movie_.cancel?L"Canceling…":L"Cancel export",0,1,y+102);
+                return;
+            }
+            DrawButton(g,rt,450,D2D1::RectF(x,y,x+30,y+32),L"‹",false,0,opacity);
+            DrawButton(g,rt,451,D2D1::RectF(x+36,y,x+width-36,y+32),track.title.c_str(),false,0,opacity);
+            DrawButton(g,rt,452,D2D1::RectF(x+width-30,y,x+width,y+32),L"›",false,0,opacity);
+            button(453,movie_.electron?L"• Electron":L"Electron",0,2,y+40);
+            button(454,movie_.opening?L"• Big Bang":L"Big Bang",1,2,y+40);
+            const wchar_t* names[]={L"Low",L"Medium",L"High"};
+            for(int i=0;i<3;i++) button(455+i,(std::wstring(movie_.quality==i?L"• ":L"")+names[i]).c_str(),i,3,y+80);
+            auto mb=int(std::ceil((Video::rates[movie_.quality]+.192)*track.duration/8));
+            label(L"4K  ·  30 fps  ·  ≈ "+std::to_wstring(mb)+L" MB",y+124);
+            label(L"Local encoder  ·  H.264 / AAC",y+153);
+            button(458,L"Preview 3 s",0,2,y+190);
+            DrawButton(g,rt,460,D2D1::RectF(x+(width+6)/2,y+190,x+width,y+222),L"Export MP4",false,0,opacity);
+            if(movie_.snapshot) button(461,L"Use current view",0,1,y+234);
+        }
+        if (page == ColorsPage) DrawColors(g,rt,s,x,y,width);
+        if (page != ColorsPage && page != VideoPage && page != MusicPage)
+            button(300+page,L"Restore defaults",0,1,y+3);
+    }
+
+    void Interface::Navigate(int side,int page,int leaf)
+    {
+        auto& nav=navigation_[side];
+        if (nav.elapsed<1) return;
+        editing_=-1;
+        nav.query.clear();
+        nav.resultOffset=0;
+        nav.slot=page?page:(nav.page?nav.page:(side?ColorsPage:CameraPage));
+        nav.returning=!page || (page==nav.page && leaf<nav.leaf[page]);
+        nav.target=page;
+        nav.nextLeaf=leaf;
+        nav.level=0;nav.swapped=false;
+        nav.elapsed=0;
+        controlOrbit_.age=kControlOrbitDuration;
+    }
+
+    bool Interface::HandleText(UINT message,WPARAM key,Settings& s)
+    {
+        if(message==WM_KILLFOCUS) {quick_=false;keyFocus_=0;}
+        if(message==WM_KEYDOWN && showingRoom_ && editing_<0 && !chillzone_.Typing() &&
+           (key=='M' || (!Guiding() && key==VK_ESCAPE)) && GetKeyState(VK_CONTROL)>=0 &&
+           GetKeyState(VK_MENU)>=0 && chillzone_.Key(key)) return true;
+        if(message==WM_KEYDOWN && !Guiding()) {
+            if(Viewing()) {chillzone_.Key(key);return true;}
+            if(editing_<0 && NavigateKey(key,s)) return true;
+        }
+        if(Guiding() && message==WM_KEYDOWN && key!=VK_F11) {
+            if(clip_.Active()) {if(key==VK_ESCAPE) clip_.Cancel();return true;}
+            if(key==VK_HOME){ Visit(0,s);return true;}
+            if(key==VK_END){ Visit(int(tour.size())-1,s);return true;}
+            if(key==VK_ESCAPE) EndGuide(s);
+            else if(key==VK_RIGHT || key==VK_RETURN) Visit(tourStep_+1,s);
+            else if(key==VK_LEFT) Visit(tourStep_-1,s);
+            else if(key==VK_SPACE) holdTour_=!holdTour_;
+            return true;
+        }
+        if(Guiding() && message==WM_MOUSEWHEEL) return true;
+        if(!Guiding() && editing_<0 && message==WM_KEYDOWN && navigation_[0].page==MusicPage &&
+           !navigation_[0].leaf[MusicPage] && !s.hideInterface && !chillzone_.Typing() && (GetKeyState(VK_CONTROL)<0)) {
+            if(key==VK_UP || key==VK_DOWN) {
+                ToolAction(key==VK_UP?406:407,s);
+                return true;
+            }
+        }
+        if (editing_<0 || s.hideInterface) return false;
+        if (message==WM_KILLFOCUS) editing_=-1;
+        if (message==WM_KEYDOWN) return true;
+        if (message!=WM_CHAR || editing_<0) return false;
+        auto& nav=navigation_[editing_==1];
+        auto& text=editing_<2 ? nav.query : editing_==2 ? hex_ : listName_;
+        if (key==VK_ESCAPE || key==VK_RETURN || key==VK_TAB) {
+            if (editing_<2 && key==VK_RETURN && !nav.matches.empty()) {
+                auto& item=nav.matches[nav.resultOffset*5];
+                Navigate(editing_,item.destination,item.sheet);
+            } else if (editing_<2) { nav.resultOffset=0; nav.query.clear(); }
+            editing_=-1;
+            return true;
+        }
+        if (key==VK_BACK && !text.empty()) text.pop_back();
+        else if (key>=32 && key!=127 && text.size()<(editing_==2?6u:24u) &&
+            (editing_!=2 || iswxdigit(wchar_t(key)))) text+=wchar_t(key);
+        if (editing_==2 && text.size()==6) {
+            s.colors[channel_]=wcstoul(text.c_str(),nullptr,16);
+            s.palette=Palette::custom;
+        }
+        if (editing_<2) nav.resultOffset=0;
+        return true;
+    }
+
+    namespace
+    {
+        std::wstring ChooseFile(HWND owner,const wchar_t* filter,const wchar_t* ext,const wchar_t* suggested=nullptr)
+        {
+            wchar_t path[4096]{};
+            if(suggested) wcsncpy_s(path,suggested,_TRUNCATE);
+            OPENFILENAMEW dialog{sizeof(dialog)};
+            dialog.hwndOwner=owner; dialog.lpstrFile=path; dialog.nMaxFile=DWORD(std::size(path));
+            dialog.lpstrFilter=filter; dialog.lpstrDefExt=ext;
+            dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(suggested?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
+            if (suggested?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog)) return path;
+            return {};
+        }
+        std::vector<std::wstring> ChooseTracks(HWND owner)
+        {
+            std::vector<wchar_t> paths(65536);
+            OPENFILENAMEW dialog{sizeof(dialog)};
+            dialog.hwndOwner=owner;
+            dialog.lpstrFile=paths.data();
+            dialog.nMaxFile=DWORD(paths.size());
+            dialog.lpstrFilter=L"Local audio\0*.mp3;*.wav\0";
+            dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_FILEMUSTEXIST|OFN_ALLOWMULTISELECT;
+            if(!GetOpenFileNameW(&dialog)) return {};
+
+            const wchar_t* name=paths.data()+wcslen(paths.data())+1;
+            if(!*name) return {paths.data()};
+            const std::filesystem::path folder(paths.data());
+            std::vector<std::wstring> files;
+            for(;*name;name+=wcslen(name)+1) files.push_back((folder/name).wstring());
+            return files;
+        }
+
+        std::filesystem::path LibraryFolder()
+        {
+            PWSTR local=nullptr;
+            if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&local))) return {};
+            std::filesystem::path folder(local);
+            CoTaskMemFree(local);
+            return folder/L"PUvniverse"/L"Playlists";
+        }
+
+        bool ValidName(const std::wstring& name)
+        {
+            return !name.empty() && name.size()<=64 && name.back()!=L'.' && name.back()!=L' ' &&
+                name.find_first_of(L"/\\:<>\"|?*")==std::wstring::npos;
+        }
+
+        constexpr wchar_t playlistFilter[]=L"PUvniverse playlist\0*.puvlist\0";
+        constexpr wchar_t colorFilter[]=L"PUvniverse colors\0*.puvcolors\0";
+
+        std::wstring Hex(unsigned rgb)
+        {
+            wchar_t value[8]{};
+            swprintf_s(value,L"%06X",rgb);
+            return value;
+        }
+    }
+
+    void Interface::BeginGuideClip(Settings& s,const Camera& camera,const Universe& universe,double time,bool cpu)
+    {
+        if(!Guiding() || clip_.Active()) return;
+        if(movie_.worker.valid()) {ShowToast(L"Finish the current export first",false);return;}
+        std::wstring name=L"PUvniverse - Guide "+std::to_wstring(tourStep_+1)+L" - "+tour[tourStep_].name;
+        auto path=ChooseFile(window_,L"MPEG-4 video\0*.mp4\0",L"mp4",name.c_str());
+        if(path.empty()) return;
+        if(_wcsicmp(std::filesystem::path(path).extension().c_str(),L".mp4")) {ShowToast(L"Choose an MP4 file",false);return;}
+        holdTour_=true;
+        Visit(tourStep_,s);
+        clip_.Start(*this,FlightSnapshot{camera,universe,*beforeTour_,time,{}},path,cpu);
+    }
+
+    void Interface::BeginMovie(const Settings& settings,const Camera& camera,const Universe& universe,double time,bool preview,bool cpu)
+    {
+        if(movie_.worker.valid() || !music_.Count()) return;
+        const int index=movie_.selected>=0 && movie_.selected<music_.Count()?movie_.selected:music_.Index();
+        auto track=music_.At(index);
+        if(!track.resource && track.path.empty()) { ShowToast(L"Relink the song in Music first",false);return; }
+        auto path=ChooseFile(window_,L"MPEG-4 video\0*.mp4\0", L"mp4", preview?L"PUvniverse preview":L"PUvniverse");
+        if(path.empty()) return;
+        if(_wcsicmp(std::filesystem::path(path).extension().c_str(),L".mp4")) { ShowToast(L"Choose an MP4 file",false);return; }
+        if(preview || !movie_.snapshot || movie_.snapshot->song!=track.key)
+            movie_.snapshot=FlightSnapshot{camera,universe,settings,time,track.key};
+        movie_.selected=index;
+        try { movie_.Start(track,path,preview,cpu); }
+        catch(...) { ShowToast(L"Could not start video export",false); }
+    }
+
+    void Interface::ReadPlaylists()
+    {
+        lists_.clear();
+        auto folder=LibraryFolder();
+        std::error_code ec;
+        if(!folder.empty()) {
+            std::filesystem::directory_iterator it(folder,ec),end;
+            for(;!ec && it!=end;it.increment(ec))
+                if(it->path().extension()==L".puvlist" && it->is_regular_file(ec) && !it->is_symlink(ec))
+                    lists_.push_back(it->path().stem().wstring());
+        }
+        std::sort(lists_.begin(),lists_.end());
+        listsRead_=true;
+    }
+
+    void Interface::TurnList(int delta)
+    {
+        auto& nav=navigation_[0];
+        if(nav.elapsed<1) return;
+        bool saved=nav.leaf[MusicPage]==2;
+        int pages=((saved?int(lists_.size()):music_.Count())+4)/5;
+        if(pages<2) return;
+        int index=(saved?savedStart_:listStart_)/5;
+        nav.destination=(index+pages+delta)%pages;
+        nav.returning=delta<0;
+        nav.link=int(delta>0);
+        nav.level=3; nav.swapped=false;nav.elapsed=0;
+    }
+
+    void Interface::DrawLibrary(Graphics& g,ID2D1RenderTarget* rt,float opacity,float x,float y,float width,int leaf)
+    {
+        auto button=[&](int id,const wchar_t* name,int i,int count,float top) {
+            float step=(width+6)/count;
+            DrawButton(g,rt,id,D2D1::RectF(x+i*step,top,x+(i+1)*step-6,top+31),name,false,0,opacity);
+        };
+        auto title=[&](const std::wstring& name,float top) {
+            DrawText(rt,name.c_str(),labelFormat_.Get(),D2D1::RectF(x,top,x+width,top+24),kInkSoft);
+        };
+        if (leaf==2) {
+            title(lists_.empty()?L"No playlists saved yet":L"Saved on this device",y);
+            for(int i=0;i<5 && savedStart_+i<int(lists_.size());i++)
+                button(430+i,lists_[savedStart_+i].c_str(),0,1,y+32+i*38);
+            return;
+        }
+        if (leaf) {
+            title(L"Playlist name",y);
+            button(420,(listName_+(editing_==3?L"|":L"")).c_str(),0,1,y+28);
+            button(410,L"Add track",0,2,y+71); button(411,L"Shuffle",1,2,y+71);
+            button(412,L"Save",0,3,y+112); button(413,L"Import",1,3,y+112); button(414,L"Export",2,3,y+112);
+            button(415,L"Restore six songs",0,1,y+153);
+            button(421,L"Duplicate",0,2,y+195);
+            if(!savedName_.empty()) button(422,L"Rename",1,2,y+195);
+            else button(423,L"Saved lists",1,2,y+195);
+            title(L"Local files stay on this device",y+238);
+            return;
+        }
+        auto shortName=[&](const std::wstring& title,float limit){
+            // Preserve the suffix so numbered takes stay identifiable.
+            float w,h;
+            MeasureText(g,title.c_str(),ghostFormat_.Get(),4096,w,h);
+            if(w<=limit || title.size()<8) return title;
+            size_t low=1,high=title.size()-6;
+            while(low<high) {
+                size_t mid=(low+high+1)/2;
+                auto label=title.substr(0,mid)+L"…"+title.substr(title.size()-5);
+                MeasureText(g,label.c_str(),ghostFormat_.Get(),4096,w,h);
+                if(w>limit) high=mid-1; else low=mid;
+            }
+            if(IS_HIGH_SURROGATE(title[low-1])) --low;
+            size_t end=title.size()-5;
+            if(IS_LOW_SURROGATE(title[end])) ++end;
+            return title.substr(0,low)+L"…"+title.substr(end);
+        };
+        auto playing=shortName(music_.Title(),width-92)+L"    "+std::to_wstring(music_.Index()+1)+L" / "+std::to_wstring(music_.Count());
+        DrawButton(g,rt,417,{x,y,x+width,y+30},playing.c_str(),false,0,opacity);
+        for (int i=0;i<5 && listStart_+i<music_.Count();++i) {
+            int index=i+listStart_;
+            auto& item=music_.At(index);
+            auto text=shortName(item.title,width-58-(item.duration>0?54:0)-(!item.resource && item.path.empty()?55:0));
+            if(!item.resource && item.path.empty()) text=L"Locate · "+text;
+            if(index==music_.Index()) FillRounded(rt,{x,y+38+i*38,x+width-39,y+69+i*38},10,Rgba(0x438cff,.32f*opacity));
+            const float top=y+38+i*38;
+            if(item.duration>0) {
+                int seconds=int(item.duration);
+                wchar_t time[32]{};
+                swprintf_s(time,L"  ·  %d:%02d",seconds/60,seconds%60);
+                text+=time;
+            }
+            DrawButton(g,rt,400+i,D2D1::RectF(x,top,x+width-39,top+31),text.c_str(),false,0,opacity);
+            if(index!=music_.Index() && index!=music_.Index()+1 && (item.resource || !item.path.empty()))
+                DrawButton(g,rt,440+i,D2D1::RectF(x+width-34,top,x+width,top+31),L"+1",false,0,opacity);
+        }
+        button(406,L"Move ↑",0,4,y+228);button(407,L"Move ↓",1,4,y+228);
+        button(408,L"Remove",2,4,y+228);button(410,L"Add",3,4,y+228);
+    }
+
+    namespace
+    {
+        unsigned Wheel(float x,float y,float brightness)
+        {
+            float h = std::atan2(y,x)*3/std::numbers::pi_v<float>+6;
+            float sat=Clamp01(std::hypot(x,y));
+            auto c=[&](float offset) {
+                float v=Clamp01(std::abs(std::fmod(h+offset,6.f)-3)-1);
+                return unsigned(std::round(255*brightness*Lerp(1,v,sat)));
+            };
+            return (c(0)<<16)|(c(4)<<8)|c(2);
+        }
+    }
+
+    void Interface::PickColor(float x,float y,const Widget& widget,Settings& s)
+    {
+        unsigned& color=s.colors[channel_];
+        auto r=widget.rect;
+        if(widget.id==328) {
+            float value=std::max({color>>16,(color>>8)&255,color&255})/255.f;
+            color=Wheel((x-r.left)/55-1,(y-r.top)/55-1,value>0?value:1.f);
+        } else {
+            auto peak=std::max({color>>16,(color>>8)&255,color&255,1u});
+            float gain=std::max(.004f,Clamp01((x-r.left)/(r.right-r.left)));
+            auto scale=[&](int bit){return unsigned(std::round(float((color>>bit)&255)*255*gain/peak))<<bit;};
+            color=color?scale(16)|scale(8)|scale(0):unsigned(255*gain)*0x10101;
+        }
+        s.palette=Palette::custom;
+    }
+
+    void Interface::DrawColors(Graphics& g, ID2D1RenderTarget* rt,const Settings& s,float x,float y,float width)
+    {
+        const wchar_t* presets[]={L"Nursery",L"Verdant",L"Ember",L"Adaptive",L"Deep blue",L"Glacier",L"Violet",L"Custom"};
+        const wchar_t* channels[]={L"Cool",L"Pale",L"Warm",L"Accent"};
+        float step=(width+6)/4;
+        for(int i=0;i<12;i++){
+            int col=i%4;
+            float u=x+step*col,v=y+38*(i/4)+(i>=8?10:0);
+            auto b=D2D1::RectF(u,v,u+step-6,v+31);
+            int id=i<8?310+i:320+col;
+            bool selected=i<8?int(s.palette)==i:channel_==col;
+            FillRounded(rt,b,8,Rgba(0xffffff,s.overlayOpacity*(hotId_==id?.19f:.08f)));
+            StrokeRounded(rt,b,8,Rgba(i<8?kCyan:s.colors[col],selected?.94f:.22f));
+            DrawText(rt,i<8?presets[i]:channels[col],tooltipFormat_.Get(),b,selected?kCyan:kInk);
+            if(i>=8) FillRounded(rt,D2D1::RectF(u+9,v+27,u+step-15,v+29),1,Rgba(s.colors[col]));
+            AddWidget(id,WidgetType::button,b);
+        }
+        float cy=y+195,cx=x+58;
+        ComPtr<ID2D1SolidColorBrush> brush;
+        rt->CreateSolidColorBrush(Rgba(kInk),&brush);
+        if(brush) for(int j=-54;j<=54;j+=2) for(int i=-54;i<=54;i+=2){
+            if(i*i+j*j>3025) continue;
+            brush->SetColor(Rgba(Wheel(float(i)/55,float(j)/55,1)));
+            rt->FillEllipse(D2D1::Ellipse({cx+i,cy+j},1,1),brush.Get());
+        }
+        AddWidget(328,WidgetType::button,D2D1::RectF(cx-55,cy-55,cx+55,cy+55));
+        float r=x+width, l=x+132;
+        FillRounded(rt,D2D1::RectF(l,y+149,r,y+176),8,Rgba(s.colors[channel_]));
+        std::wstring code=editing_==2?L"#"+hex_+L"|":L"#"+Hex(s.colors[channel_]);
+        DrawButton(g,rt,325,D2D1::RectF(l,y+184,r,y+214),code.c_str(),false,0,s.overlayOpacity);
+        auto color=s.colors[channel_];
+        float value=std::max({color>>16,(color>>8)&255,color&255})/255.f;
+        FillRounded(rt,D2D1::RectF(l,y+233,r,y+237),2,Rgba(kInkSoft,.55f));
+        float u=Lerp(l,r,value);
+        FillRounded(rt,D2D1::RectF(u-5,y+230,u+5,y+240),5,Rgba(kInk));
+        AddWidget(329,WidgetType::button,D2D1::RectF(l,y+222,r,y+248));
+        DrawButton(g,rt,334,D2D1::RectF(x,y+258,x+width*.5f-3,y+290),s.vary?L"• Region tint":L"Region tint",false,0,s.overlayOpacity);
+        DrawButton(g,rt,335,D2D1::RectF(x+width*.5f+3,y+258,x+width,y+290),L"Cancel",false,0,s.overlayOpacity);
+        const wchar_t* actions[]={L"Save",L"Import",L"Export",L"Reset"};
+        for(int i=0;i<4;i++) DrawButton(g,rt,330+i,D2D1::RectF(x+i*step,y+298,x+(i+1)*step-6,y+330),actions[i],false,0,s.overlayOpacity);
+    }
+
+    void Interface::ToolAction(int id, Settings& s)
+    {
+        if (id==353 || id==354) {
+            bool save=id==353;
+            auto path=ChooseFile(window_,L"PUvniverse settings\0*.puvsettings\0",L"puvsettings",save?L"PUvniverse settings":nullptr);
+            if(path.empty()) return;
+            auto error=save?preferences::Export(path,s):preferences::Import(path,s);
+            ShowToast(error.empty()?(save?L"Settings exported":L"Settings imported"):error,error.empty());
+            return;
+        }
+        if (id>=600 && id<640) {
+            int side=(id-600)/20, command=(id-600)%20;
+            auto& nav=navigation_[side];
+            if (!command) editing_=side;
+            else if (command<=2) {
+                int step=command==1?-1:1;
+                if (nav.query.empty()) Navigate(side,nav.page,(nav.nextLeaf+step+nav.count)%nav.count);
+                else if(nav.elapsed>=1) {
+                    nav.destination=(nav.resultOffset+step+nav.count)%nav.count;
+                    nav.level=2;nav.swapped=false;nav.link=int(step>0);
+                    nav.elapsed=0;nav.returning=step<0;
+                }
+            } else {
+                int n=nav.resultOffset*5+command-3;
+                if (n<int(nav.matches.size())) {
+                    auto& item=nav.matches[n];
+                    Navigate(side,item.destination,item.sheet);
+                }
+            }
+            return;
+        }
+        if(id>=450 && id<=461) {
+            if(id==459) {movie_.cancel=true;return;}
+            if(movie_.worker.valid()) return;
+            if(id<=452) {
+                int n=music_.Count();
+                int current=movie_.selected<0?music_.Index():movie_.selected;
+                movie_.selected=id==451?music_.Index():(current+n+id-451)%n;
+                movie_.snapshot.reset();
+            }
+            if(id==453) movie_.electron=!movie_.electron;
+            if(id==454) movie_.opening=!movie_.opening;
+            if(id>=455 && id<=457) movie_.quality=id-455;
+            if(id==458) pendingActions_|=uiActionPreview;
+            if(id==460) pendingActions_|=uiActionVideo;
+            if(id==461) movie_.snapshot.reset();
+            return;
+        }
+        if (id>=350 && id<=352) pendingActions_|=uiActionNewSky<<(id-350);
+        if (id>=400 && id<405) {
+            int index=listStart_+id-400;
+            if(index>=music_.Count()) return;
+            auto& entry=music_.At(index);
+            if (!entry.resource && entry.path.empty()) {
+                auto path=ChooseFile(window_,L"Local audio\0*.mp3;*.wav\0",L"mp3");
+                if (path.empty()) return;
+                if (!music_.AddLocal(path,entry.key) || music_.At(index).path.empty()) {ShowToast(L"Select the matching audio file",false);return;}
+            }
+            music_.Pick(index);
+        }
+        if(id==417) listStart_=music_.Index()/5*5;
+        if (id==406 || id==407 || id==408 || id==411) {
+            music_.Edit(id==406?-1:id==407?1:id==408?2:3);
+            listStart_=music_.Index()/5*5;
+        }
+        if (id==410) {
+            const auto paths=ChooseTracks(window_);
+            if(paths.empty()) return;
+            size_t loaded=0;
+            for(const auto& path:paths) if(music_.AddLocal(path)) ++loaded;
+            if(loaded) listStart_=(music_.Count()-1)/5*5;
+            if(!loaded) ShowToast(L"Could not read the selected audio",false);
+            else if(loaded<paths.size()) ShowToast(L"Some tracks could not be added",false);
+            else ShowToast(loaded==1?L"Track added locally":L"Tracks added locally",true);
+        }
+        if(id>=440 && id<445) {
+            music_.PlayNext(listStart_+id-440);
+            listStart_=music_.Index()/5*5;
+        }
+        if(id==421) {
+            listName_=listName_.substr(0,19)+L" copy";
+            savedName_.clear();
+            ShowToast(L"Copy created · save to keep",true);
+        }
+        if(id==423) Navigate(0,MusicPage,2);
+        if(id==422 || id==412 || (id>=430 && id<435)) {
+            const auto folder=LibraryFolder();
+            std::error_code ec;
+            if(!folder.empty()) std::filesystem::create_directories(folder,ec);
+            if(ec || folder.empty()) {ShowToast(L"Cannot open the playlist library",false);return;}
+            if(id>=430) {
+                const int n=savedStart_+id-430;
+                if(n>=int(lists_.size())) return;
+                const auto& name=lists_[n];
+                if(ValidName(name) && music_.LoadList((folder/(name+L".puvlist")).wstring())) {
+                    savedName_=listName_=name;
+                    listStart_=0;
+                    Navigate(0,MusicPage,0);
+                } else ShowToast(L"Could not open this playlist",false);
+                return;
+            }
+            if(!ValidName(listName_)) {ShowToast(L"Enter a playlist name",false);return;}
+            auto file=folder/(listName_+L".puvlist");
+            if((listName_!=savedName_ || id==422) && std::filesystem::exists(file,ec)) {
+                ShowToast(L"That name is already in use",false);return;
+            }
+            bool ok;
+            if(id==422) ok=ValidName(savedName_) && MoveFileW((folder/(savedName_+L".puvlist")).c_str(),file.c_str());
+            else {
+                auto tmp=file.wstring()+L"."+std::to_wstring(GetCurrentProcessId())+L".tmp";
+                ok=music_.SaveList(tmp) && MoveFileExW(tmp.c_str(),file.c_str(),MOVEFILE_WRITE_THROUGH|
+                    (listName_==savedName_?MOVEFILE_REPLACE_EXISTING:0));
+                if(!ok) DeleteFileW(tmp.c_str());
+            }
+            if(ok) {savedName_=listName_;listsRead_=false;}
+            ShowToast(ok?id==422?L"Playlist renamed":L"Playlist saved":L"Cannot save this playlist",ok);
+            return;
+        }
+        if (id==414 || id==413) {
+            if (listName_.empty() || listName_.find_first_of(L"/\\:<>\"|?*")!=std::wstring::npos) listName_=L"My playlist";
+            auto path=ChooseFile(window_,playlistFilter,L"puvlist",id==413?nullptr:listName_.c_str());
+            if (!path.empty()) {
+                bool ok=id==413 ? music_.LoadList(path):music_.SaveList(path);
+                if (ok && id==413) {savedName_.clear();listName_=std::filesystem::path(path).stem().wstring();listStart_=0;}
+                ShowToast(ok?id==413?L"Playlist opened":L"Playlist saved":L"Check the playlist file",ok);
+            }
+        }
+        if (id==415) {music_.Restore(); listStart_=0; savedName_.clear();listName_=L"My playlist";}
+        if (id==420) {editing_=3;listName_.clear();}
+        if (id>=320 && id<324) {channel_=id-320;s.palette=Palette::custom;}
+        if (id==325) {editing_=2;hex_.clear();}
+        if (id==330) {
+            bool ok=preferences::Write(L"Palette",preferences::Colors(s));
+            if(ok) lastColors_=s;
+            ShowToast(ok?L"Colors saved on this device":L"Could not save colors",ok);
+        }
+        if (id==334) {s.vary=!s.vary; s.palette=Palette::custom;}
+        if (id==335 && lastColors_) preferences::Colors(*lastColors_).Apply(s);
+        if (id==332 || id==331) {
+            auto path=ChooseFile(window_,colorFilter,L"puvcolors",id==331?nullptr:L"My palette");
+            if (path.empty()) return;
+            bool ok;
+            if (id==331) {
+                std::ifstream in{std::filesystem::path(path)};
+                std::string header;
+                std::getline(in,header);
+                unsigned c[4]{};
+                ok=header=="PUvniverse colors 1";
+                for(auto& v:c) {
+                    std::string hex;
+                    if(!std::getline(in,hex) || hex.size()!=6 || hex.find_first_not_of("0123456789abcdefABCDEF")!=std::string::npos) {
+                        ok=false;break;
+                    }
+                    v=std::stoul(hex,nullptr,16);
+                }
+                in>>std::ws;
+                ok=ok && in.eof();
+                if (ok) {std::copy_n(c,4,s.colors);s.palette=Palette::custom;}
+            } else {
+                std::ofstream out(std::filesystem::path(path),std::ios::binary);
+                out<<"PUvniverse colors 1\n"<<std::hex;
+                for(auto v:s.colors) out<<std::setfill('0')<<std::setw(6)<<v<<'\n';
+                ok=bool(out.flush());
+            }
+            ShowToast(ok?id==331?L"Palette loaded":L"Palette saved":L"Check palette file",ok);
+        }
+        if (id==333) {s.vary=false;Settings defaults; std::copy_n(defaults.colors,4,s.colors);s.palette=Palette::adaptive;}
+        if (id > 300 && id < 310)
+            for (const auto& spec : options) if (spec.page == id-300) s.*spec.member = spec.initial;
+        if (id >= 310 && id <= 317) s.palette = Palette(id-310);
+    }
+
     void Interface::DrawFlightPanel(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, const UiFrame& frame, float deltaTime)
     {
-        const float left = kChromeInset;
-        const float top = kTitleBarHeight + kChromeInset;
-        const float panelHeight = kFlightPanelHeight;
-        const D2D1_RECT_F panel = D2D1::RectF(left, top, left + kLeftWidth, top + panelHeight);
-        chromeRects_.push_back(panel);
-
-        FillGlassPanel(rt, panel, kCorner, settings.overlayOpacity);
-        StrokeGlassBorder(rt, panel, kCorner);
-
-        const float innerX = panel.left + 18.0f;
-        const float innerWidth = kLeftWidth - 36.0f;
+        const auto& content=docks_[0].content;
+        const float top=content.top-19,innerX=content.left,innerWidth=content.right-innerX;
 
         // Motion toggles.
         DrawToggle(graphics, rt, kIdAutoFlight, innerX, top + 19.0f, innerWidth, L"Auto flight", settings.autoFlight, deltaTime, settings.overlayOpacity);
-        DrawToggle(graphics, rt, kIdPause, innerX, top + 57.0f, innerWidth, L"Pause motion", settings.paused, deltaTime, settings.overlayOpacity);
+        DrawToggle(graphics, rt, kIdPause, innerX, top + 59.0f, innerWidth, L"Pause motion", settings.paused, deltaTime, settings.overlayOpacity);
 
         // Flight sliders.
-        const float sliderTop = top + 113.5f;
+        const float sliderTop = top + 117.0f;
         DrawSlider(graphics, rt, settings, kIdSpeed, innerX, sliderTop, innerWidth, L"Flight speed",
             FormatNumber(L"%.0f u/s", settings.flightSpeed), GetSliderNormalized(kIdSpeed, settings), false);
         const float fov = GetSliderNormalized(kIdFieldOfView, settings);
         DrawSlider(graphics, rt, settings, kIdFieldOfView, innerX, sliderTop + kSliderRowStride, innerWidth, L"Field of view",
             FormatNumber(L"%.0f%%", fov * 100.0f), fov, false);
-        DrawSlider(graphics, rt, settings, kIdMotion, innerX, sliderTop + 2.0f * kSliderRowStride, innerWidth, L"Motion speed",
-            FormatNumber(L"%.2f×", settings.motionSpeed), GetSliderNormalized(kIdMotion, settings), true);
-
-        DrawSlider(graphics, rt, settings, kIdOverlayOpacity, innerX, sliderTop + 3.0f * kSliderRowStride, innerWidth, L"Overlay opacity",
-            FormatNumber(L"%.0f%%", settings.overlayOpacity * 100.0f), GetSliderNormalized(kIdOverlayOpacity, settings), false);
-
-        DrawFlightGuide(rt, innerX, top + 305.0f + kSliderRowStride, innerWidth, frame, settings.overlayOpacity);
-
-        const float y = top + 488.0f + kSliderRowStride;
-        const float middle = innerX + 100.0f;
-        const float end = innerX + innerWidth;
-        const float divider = (middle + end) * 0.5f;
-        DrawButton(graphics, rt, kIdResetView, D2D1::RectF(innerX, y, middle - 6, y + 34), L"Reset view", false, 2, settings.overlayOpacity);
-        DrawButton(graphics, rt, kIdBinaryStar, D2D1::RectF(middle, y, divider - 3, y + 34), L"Binary star", false, 0, settings.overlayOpacity);
-        DrawButton(graphics, rt, kIdBlackHole, D2D1::RectF(divider + 3, y, end, y + 34), L"Black hole", false, 0, settings.overlayOpacity);
+        DrawTargets(rt,innerX,content.top+230,innerWidth,settings.overlayOpacity);
     }
 
     void Interface::DrawFlightGuide(ID2D1RenderTarget* rt, float x, float y, float width, const UiFrame& frame, float opacity)
@@ -1195,45 +2024,24 @@ namespace star
 
     void Interface::DrawUniversePanel(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, float deltaTime)
     {
-        const float top = kTitleBarHeight + kChromeInset;
-        const float right = viewWidth_ - kChromeInset;
-        const D2D1_RECT_F panel = D2D1::RectF(right - kRightWidth, top, right, top + kUniversePanelHeight);
-        chromeRects_.push_back(panel);
-
-        FillGlassPanel(rt, panel, kCorner, settings.overlayOpacity);
-        StrokeGlassBorder(rt, panel, kCorner);
-
-        const float innerX = panel.left + 18.0f;
-        const float innerWidth = kRightWidth - 36.0f;
-
-        // Palette.
-        DrawText(rt, L"Palette", labelFormat_.Get(), D2D1::RectF(innerX, top + 19.0f, innerX + innerWidth, top + 38.0f), kInkSoft, 0.94f);
-        const wchar_t* paletteLabels[4] = { L"Nursery", L"Verdant", L"Ember", L"Adaptive" };
-        DrawSegmented(graphics, rt, kIdPalette, innerX, top + 46.0f, innerWidth, paletteLabels, 4, static_cast<int>(settings.palette), deltaTime, settings.overlayOpacity);
-
+        const auto& content=docks_[1].content;
+        const float top=content.top-19,innerX=content.left,innerWidth=content.right-innerX;
         // Quality.
-        DrawText(rt, L"Particle quality", labelFormat_.Get(), D2D1::RectF(innerX, top + 92.0f, innerX + innerWidth, top + 111.0f), kInkSoft, 0.94f);
+        DrawText(rt, L"Particle quality", labelFormat_.Get(), D2D1::RectF(innerX, top + 19.0f, innerX + innerWidth, top + 38.0f), kInkSoft, 0.94f);
         const wchar_t* qualityLabels[3] = { L"High", L"Ultra", L"Astronomical" };
-        DrawSegmented(graphics, rt, kIdQuality, innerX, top + 119.0f, innerWidth, qualityLabels, 3, static_cast<int>(settings.quality), deltaTime, settings.overlayOpacity);
+        DrawSegmented(graphics, rt, kIdQuality, innerX, top + 46.0f, innerWidth, qualityLabels, 3, static_cast<int>(settings.quality), deltaTime, settings.overlayOpacity);
 
-        DrawSeparator(rt, innerX, innerX + innerWidth, top + 166.0f);
+        DrawSeparator(rt, innerX, innerX + innerWidth, top + 93.0f);
 
         // Look and exposure controls.
-        const float sliderTop = top + 190.0f;
+        const float sliderTop = top + 132.0f;
         DrawSlider(graphics, rt, settings, kIdDensity, innerX, sliderTop, innerWidth, L"Volumetric density",
             FormatNumber(L"%.2f×", settings.density), GetSliderNormalized(kIdDensity, settings), false);
-        DrawSlider(graphics, rt, settings, kIdStars, innerX, sliderTop + kSliderRowStride, innerWidth, L"Star richness",
+        DrawSlider(graphics, rt, settings, kIdStars, innerX, sliderTop + 75.0f, innerWidth, L"Star richness",
             FormatNumber(L"%.2f×", settings.starRichness), GetSliderNormalized(kIdStars, settings), false);
 
-        wchar_t exposureText[32];
-        swprintf_s(exposureText, L"%+.2f EV", settings.exposure);
-        DrawSlider(graphics, rt, settings, kIdExposure, innerX, sliderTop + 2.0f * kSliderRowStride, innerWidth, L"Exposure",
-            exposureText, GetSliderNormalized(kIdExposure, settings), true);
-        DrawSlider(graphics, rt, settings, kIdBloom, innerX, sliderTop + 3.0f * kSliderRowStride, innerWidth, L"Bloom",
-            FormatNumber(L"%.2f", settings.bloom), GetSliderNormalized(kIdBloom, settings), true);
-
         // Primary capture action.
-        const D2D1_RECT_F stillRect = D2D1::RectF(innerX, top + 438.0f, innerX + innerWidth, top + 480.0f);
+        const D2D1_RECT_F stillRect = D2D1::RectF(innerX, top + 272.0f, innerX + innerWidth, top + 314.0f);
         DrawButton(graphics, rt, kIdRenderStill, stillRect, kGenerateImageLabel, true, 1, settings.overlayOpacity);
     }
 
@@ -1242,16 +2050,16 @@ namespace star
     // -----------------------------------------------------------------------
     float Interface::GetSliderNormalized(int id, const Settings& settings) const
     {
+        if (id >= optionId && id < optionId + int(std::size(options))) {
+            const auto& spec = options[id-optionId];
+            return Clamp01((settings.*spec.member - spec.low) / (spec.high-spec.low));
+        }
         switch (id)
         {
         case kIdSpeed: return Clamp01(SpeedToNormalized(settings.flightSpeed));
         case kIdFieldOfView: return Clamp01((settings.fieldOfView - kFovMin) / (kFovMax - kFovMin));
-        case kIdMotion: return Clamp01((settings.motionSpeed - kMotionMin) / (kMotionMax - kMotionMin));
-        case kIdOverlayOpacity: return Clamp01((settings.overlayOpacity - kOverlayOpacityMin) / (kOverlayOpacityMax - kOverlayOpacityMin));
         case kIdDensity: return Clamp01((settings.density - kDensityMin) / (kDensityMax - kDensityMin));
         case kIdStars: return Clamp01((settings.starRichness - kStarMin) / (kStarMax - kStarMin));
-        case kIdExposure: return Clamp01((settings.exposure - kExposureMin) / (kExposureMax - kExposureMin));
-        case kIdBloom: return Clamp01((settings.bloom - kBloomMin) / (kBloomMax - kBloomMin));
         case kIdMusicSeek: return music_.Duration() > 0.0f ? Clamp01(music_.Position() / music_.Duration()) : 0.0f;
         case kIdMusicVolume: return music_.Volume();
         default: return 0.0f;
@@ -1261,16 +2069,17 @@ namespace star
     void Interface::SetSliderNormalized(int id, float t, Settings& settings) const
     {
         t = Clamp01(t);
+        if (id >= optionId && id < optionId + int(std::size(options))) {
+            const auto& spec = options[id-optionId];
+            settings.*spec.member = Lerp(spec.low,spec.high,t);
+            return;
+        }
         switch (id)
         {
         case kIdSpeed: settings.flightSpeed = NormalizedToSpeed(t); break;
         case kIdFieldOfView: settings.fieldOfView = kFovMin + std::round(t * 100.0f) * (kFovMax - kFovMin) / 100.0f; break;
-        case kIdMotion: settings.motionSpeed = kMotionMin + t * (kMotionMax - kMotionMin); break;
-        case kIdOverlayOpacity: settings.overlayOpacity = kOverlayOpacityMin + t * (kOverlayOpacityMax - kOverlayOpacityMin); break;
         case kIdDensity: settings.density = kDensityMin + t * (kDensityMax - kDensityMin); break;
         case kIdStars: settings.starRichness = kStarMin + t * (kStarMax - kStarMin); break;
-        case kIdExposure: settings.exposure = kExposureMin + t * (kExposureMax - kExposureMin); break;
-        case kIdBloom: settings.bloom = kBloomMin + t * (kBloomMax - kBloomMin); break;
         default: break;
         }
     }
@@ -1295,7 +2104,7 @@ namespace star
         SetSliderNormalized(widget.id, finish, settings);
         if (std::abs(start - finish) < 0.0001f) return;
         const float y = (widget.rect.top + widget.rect.bottom) * 0.5f;
-        const bool warm = widget.id == kIdMotion || widget.id == kIdExposure || widget.id == kIdBloom;
+        const bool warm = widget.id == optionId || widget.id == optionId+2 || widget.id == optionId+3;
         StartControlOrbit(D2D1::Point2F(Lerp(left, right, start), y),
             D2D1::Point2F(Lerp(left, right, finish), y), warm);
     }
@@ -1309,6 +2118,43 @@ namespace star
 
     void Interface::ActivateButton(int id, Settings& settings)
     {
+        if(id>=quickId && id<quickId+9){RunQuick(id-quickId,settings);return;}
+        if(id==654) {
+            if(clip_.Active()) clip_.Cancel(); else pendingActions_|=uiActionRecordGuide;
+            return;
+        }
+        if(clip_.Active()) return;
+        if(id>=pageId && id<pageId+10) {
+            int side=(id-pageId)/5,index=(id-pageId)%5;
+            auto& nav=navigation_[side];
+            if(nav.elapsed<1) return;
+            if(index>=3) TurnList(index==3?-1:1);
+            else if(!nav.query.empty()) ToolAction(601+side*20+index,settings);
+            else if(index!=nav.leaf[nav.page]){
+                Navigate(side,nav.page,index); nav.level=1;nav.link=index;
+            }
+            return;
+        }
+        if (id==kIdGuide || id==653) {
+            if(Guiding()) EndGuide(settings);
+            else Visit(0,settings);
+            return;
+        }
+        if(Guiding() && id>=650 && id<=652) {
+            if(id==651) holdTour_=!holdTour_;
+            else Visit(tourStep_+id-651,settings);
+            return;
+        }
+        if (id > portalId && id <= portalId+9) {
+            const int page = id - portalId;
+            auto& nav = navigation_[page > 4];
+            if (nav.elapsed < 1) return;
+            int target=nav.page==page?Home:page;
+            Navigate(page>4,target,nav.leaf[target]);
+            return;
+        }
+        if (id >= 300) { ToolAction(id, settings); return; }
+        if(id==kIdBlackHole || id==kIdBinaryStar) {aimed_=id;aimTime_=.82f;}
         switch (id)
         {
         case kIdMusicPlay: music_.TogglePlayback(); break;
@@ -1347,11 +2193,10 @@ namespace star
 
     void Interface::SelectSegment(int id, const Widget& widget, float x, Settings& settings)
     {
-        const int count = id == kIdPalette ? 4 : 3;
+        constexpr int count=3;
         const float segmentWidth = (widget.rect.right - widget.rect.left - 6.0f) / static_cast<float>(count);
         const int index = std::clamp(static_cast<int>((x - (widget.rect.left + 3.0f)) / segmentWidth), 0, count - 1);
-        if (id == kIdPalette) settings.palette = static_cast<Palette>(index);
-        else if (id == kIdQuality) settings.quality = static_cast<Quality>(index);
+        if (id == kIdQuality) settings.quality = static_cast<Quality>(index);
     }
 
     // -----------------------------------------------------------------------
@@ -1359,7 +2204,7 @@ namespace star
     // -----------------------------------------------------------------------
     bool Interface::PanelMouse(UINT message, WPARAM keys, LPARAM coordinates)
     {
-        if (!showingRoom_ || menuPhase_ > 0) return false;
+        if (quick_ || Guiding() || !showingRoom_ || menuPhase_ > 0) return false;
         if (!chillzone_.Mouse(message, keys, coordinates)) return false;
         OnMouseLeave();
         return true;
@@ -1369,11 +2214,25 @@ namespace star
     {
         pointX_ = x;
         pointY_ = y;
+        if (drag_.side>=0) {
+            const int side=drag_.side;
+            if(GetTickCount64()-drag_.start>=350) drag_.held=true;
+            if(!drag_.held) {
+                if(std::hypot(x-drag_.x,y-drag_.y)>8) CancelCapture();
+                return;
+            }
+            auto r=docks_[side].bounds;
+            MoveDock(side,r.right-r.left,r.bottom-r.top,(x-drag_.x)*(side?-1:1),y-drag_.y,true);
+            drag_.x=x;drag_.y=y;
+            return;
+        }
+        if(quick_) quickIndex_=-1;
         if (capturedId_ != 0)
         {
             if (const Widget* widget = FindWidget(capturedId_))
             {
-                if (widget->type == WidgetType::slider) ApplySliderFromX(*widget, x, settings);
+                if (widget->id==328 || widget->id==329) PickColor(x,y,*widget,settings);
+                else if (widget->type == WidgetType::slider) ApplySliderFromX(*widget, x, settings);
                 else if (widget->type == WidgetType::segmented) SelectSegment(widget->id, *widget, x, settings);
             }
             hotId_ = capturedId_;
@@ -1397,14 +2256,30 @@ namespace star
     {
         pointX_ = x;
         pointY_ = y;
+        editing_=-1;
         const int id = HitTestWidget(x, y);
+        keyFocus_=0;
+        if(Viewing()) return true;
+        if(quick_ && id<quickId) {quick_=false;return true;}
+        if(Guiding() && id!=kIdGuide && (id<650 || id>654) && (id<1 || id>3)) return true;
+        if(!Guiding()) for(int side:{0,1}) {
+            if(side && showingRoom_) continue;
+            const auto& d=docks_[side];
+            if((id==gripId+side || (!id && Contains(d.bounds,x,y) && FindWidget(gripId+side))) && navigation_[side].elapsed>=1){
+                drag_={side,x,y,d.dx,d.dy,0,0,GetTickCount64(),false};
+                capturedId_=gripId+side;
+                controlOrbit_.age=kControlOrbitDuration;
+                return true;
+            }
+        }
         if (id == 0) return false;
         const Widget* widget = FindWidget(id);
         if (!widget) return false;
 
         capturedId_ = id;
         hotId_ = id;
-        if (widget->type == WidgetType::slider)
+        if (id==328 || id==329) PickColor(x,y,*widget,settings);
+        else if (widget->type == WidgetType::slider)
         {
             ApplySliderFromX(*widget, x, settings);
         }
@@ -1421,6 +2296,7 @@ namespace star
         pointY_ = y;
         const int id = capturedId_;
         capturedId_ = 0;
+        if(drag_.side>=0) {drag_={};return true;}
         if (id == kIdMusicSeek) music_.Seek(musicScrub_ * music_.Duration());
         if (id == 0) return false;
         const Widget* widget = FindWidget(id);
@@ -1441,6 +2317,11 @@ namespace star
         pointY_ = y;
         if (!capturedId_) hotId_ = HitTestWidget(x, y);
         const Widget* widget = FindWidget(capturedId_ ? capturedId_ : hotId_);
+        if(quick_) {quick_=false;return true;}
+        if (navigation_[0].page==MusicPage && navigation_[0].leaf[MusicPage]!=1 && navigation_[0].query.empty()
+            && Contains(docks_[0].content,x,y) && FindWidget(gripId)) {
+            TurnList(wheelDelta>0?-1:1); return true;
+        }
         if (!widget || widget->type != WidgetType::slider) return capturedId_ || IsOverChrome(x, y);
 
         const float notches = static_cast<float>(wheelDelta) / WHEEL_DELTA;

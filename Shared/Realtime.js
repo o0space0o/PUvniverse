@@ -12,11 +12,41 @@ export class Room {
     this.failedVoice = new Set();
     this.messages = [];
     this.live = [];
-    this.video = document.createElement("video");
-    this.video.muted = true;
-    this.video.playsInline = true;
+    this.selected=[];
+    this.listening=new Set();
+    this.levels=new Map();
+    this.limit=1;
+    this.localVideo = document.createElement("video");
+    this.localVideo.muted = true;
+    this.localVideo.playsInline = true;
     this.sound = true;
     this.status = "Offline";
+  }
+
+  identify() {
+    // Separate the local preview and public room, including in the shared Windows WebView profile.
+    const slot = "PUvniverse guest " + new URL(this.url).host;
+    this.temporary = false;
+    try {
+      const key = localStorage.getItem(slot);
+      if (key && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(key)) this.device = key;
+      else {
+        this.device ??= crypto.randomUUID();
+        localStorage.setItem(slot, this.device);
+      }
+    } catch {
+      this.device ??= crypto.randomUUID();
+      this.temporary = true;
+    }
+    this.send({ type: "identify", key: this.device, temporary: this.temporary });
+  }
+
+  guest(type, hint) {
+    if (!this.alias) return this.notify("Waiting for guest profile");
+    if (type !== "find" && this.temporary) return this.notify("Enable site storage to save a hint");
+    if (type === "find") this.result = null;
+    if (this.send({ type, hint })) return true;
+    this.notify("Waiting for room");
   }
 
   open() {
@@ -24,7 +54,9 @@ export class Room {
     if (this.socket) return;
     clearTimeout(this.retry);
     this.status = "Connecting…";
-    const socket = this.socket = new WebSocket(this.url);
+    const url = new URL(this.url);
+    url.searchParams.set("guest", "1");
+    const socket = this.socket = new WebSocket(url);
     const disconnected = () => {
       if (this.socket !== socket) return;
       this.close();
@@ -41,7 +73,20 @@ export class Room {
 
   receive(packet) {
     switch (packet.type) {
+      case "identify":
+        this.identify();
+        break;
+      case "hint":
+        this.hasHint = packet.enabled;
+        this.notify(packet.enabled ? "Hidden hint saved" : "Hidden hint cleared");
+        break;
+      case "found":
+        this.result = packet.alias || "";
+        this.notify(this.result ? this.result + " · online" : "No online match");
+        break;
       case "welcome":
+        this.alias = packet.alias;
+        this.hasHint = packet.enabled;
         this.id = packet.id;
         this.mark = packet.mark;
         this.ping();
@@ -123,16 +168,20 @@ export class Room {
     this.active = false;
     this.socket?.close();
     this.socket = null;
-    this.watchKey = null;
+    this.selected=[];
+    this.listening.clear();
+    this.sound=true;
+    this.levels.clear();
     for (const link of this.peers.values()) this.remove(link, false);
     for (const slot of this.calls.keys()) this.stop(slot);
-    this.video.srcObject = null;
+    this.localVideo.srcObject = null;
     this.latency = null;
     this.id = null;
+    this.alias = this.result = null;
+    this.hasHint = false;
     this.status = "Offline";
     this.live = [];
     this.messages = [];
-    this.sound = true;
     this.failedVoice.clear();
     this.context?.close();
     this.context = null;
@@ -147,7 +196,7 @@ export class Room {
       if (!link.receiving && link.key === call.key) this.remove(link, false);
     }
     for (const track of call.stream?.getTracks() ?? []) track.stop();
-    if (slot === "visual" && this.video.srcObject === call.stream) this.video.srcObject = null;
+    if (slot === "visual" && this.localVideo.srcObject === call.stream) this.localVideo.srcObject = null;
     if (slot === "mic") {
       call.input?.disconnect();
       this.analyser?.disconnect();
@@ -294,8 +343,10 @@ export class Room {
       if (this.peers.get(link.id) !== link || track.kind !== trackKind(link.source)) return;
       link.track = track;
       const isVideo = track.kind === "video";
-      link.player = isVideo ? this.video : new Audio();
-      link.player.muted = isVideo || (link.publisher === this.watching?.id && !this.sound);
+      link.player = isVideo ? document.createElement("video") : new Audio();
+      link.player.playsInline=true;
+      link.player.muted=isVideo || !this.sound;
+      if(!isVideo) link.player.volume=this.volume(link.publisher);
       link.player.srcObject = new MediaStream([track]);
       this.play(link);
     };
@@ -309,7 +360,7 @@ export class Room {
     link.player.play().then(() => { link.blocked = false; }).catch(() => {
       if (this.peers.get(link.id) !== link) return;
       link.blocked = true;
-      this.notify("Tap playback to enable sound");
+      this.notify("Select the guest again to enable sound");
     });
   }
 
@@ -329,47 +380,97 @@ export class Room {
     this.remove(link, signal, Boolean(message));
     if (link.receiving) {
       if (link.source === "mic") this.failedVoice.add(link.key);
-      else if (this.watchKey === link.key) this.watchKey = null;
+      else this.selected=this.selected.filter(k=>k!==link.key);
       this.sync();
     }
     if (message) this.notify(message);
   }
 
-  get watching() {
-    return this.live.find(entry => entry.key === this.watchKey && entry.source !== "mic");
+  get watched() {
+    return this.selected.map(key=>this.live.find(e=>e.key===key && e.source!=="mic")).filter(Boolean);
   }
+  get watching() { return this.watched[0]; }
+  player(key) {
+    for(const link of this.peers.values())
+      if(link.receiving && link.key===key) return link.player;
+  }
+  get video() { return this.watching ? this.player(this.watching.key)??this.idleVideo : this.localVideo; }
+  get idleVideo() { return this.blank??=document.createElement("video"); }
 
+  capacity(n) {
+    this.limit=Math.max(1,Math.min(12,n));
+    this.selected=this.selected.slice(0,this.limit);
+    this.sync();
+  }
   watch(key) {
-    const next = this.live.find(entry => entry.key === key && entry.source !== "mic");
-    this.watchKey = this.watchKey === next?.key ? null : next?.key;
-    this.video.srcObject = null;
-    this.sound = true;
+    if(!key) this.selected=[];
+    else if(this.selected.includes(key)) this.selected=this.selected.filter(k=>k!==key);
+    else if(this.live.some(e=>e.key===key && e.source!=="mic")) {
+      if(this.limit===1) this.selected=[key];
+      else if(this.selected.length<this.limit) this.selected.push(key);
+      else return this.notify("Grid full · remove a view first");
+    }
     this.failedVoice.clear();
     this.sync();
   }
-
-  get playbackBlocked() {
-    return [...this.peers.values()].some(link => link.receiving && link.source === "mic" && link.blocked);
+  volume(id) { return this.levels.get(id)??1; }
+  voiceFor(id) { return this.live.find(e=>e.id===id && e.source==="mic"); }
+  audible(entry) {
+    return !!entry && this.sound && this.listening.has(entry.key) && this.volume(entry.id)>0 &&
+      !this.failedVoice.has(entry.key) && ![...this.peers.values()].some(p=>p.key===entry.key && p.blocked);
   }
+  setVolume(id,value) {
+    this.levels.set(id,Math.min(1,Math.max(0,value)));
+    this.sync();
+    for(const link of this.peers.values())
+      if(link.receiving && link.source==="mic" && link.publisher===id && link.player)
+        link.player.volume=this.volume(id);
+  }
+  listen(entry) {
+    if (!entry || entry.source!=="mic") return;
+    if(this.audible(entry)) this.listening.delete(entry.key);
+    else {
+      // Unmuting one guest must never resume other muted voices.
+      if (!this.sound) this.listening.clear();
+      this.sound=true;
+      this.listening.add(entry.key);
+      if (!this.volume(entry.id)) this.levels.set(entry.id,1);
+      for (const link of this.peers.values()) {
+        if(link.key!==entry.key || !link.receiving || !link.player) continue;
+        link.player.muted=false;
+        if(link.blocked) this.play(link);
+      }
+    }
+    this.failedVoice.delete(entry.key);
+    this.sync();
+  }
+
+  get audioAction() { return this.sound ? "Mute all" : "Restore audio"; }
 
   playback() {
-    if (this.playbackBlocked) this.sound = true;
-    else this.sound = !this.sound;
-    this.failedVoice.clear();
-    this.sync();
+    if (!this.listening.size) return;
+    // Silence every player immediately. Keep the chosen connections and their
+    // levels so restoring never waits for a new offer or a free viewer slot.
+    this.sound = !this.sound;
     for (const link of this.peers.values()) {
       if (!link.receiving || link.source !== "mic" || !link.player) continue;
       link.player.muted = !this.sound;
-      if (this.sound) this.play(link);
+      if (this.sound && link.blocked) this.play(link);
     }
   }
 
   sync() {
-    const watching = this.watching;
-    const voice = this.calls.get("mic")?.ready;
+    const watched = this.watched;
+    this.selected=watched.map(s=>s.key);
+    for(const key of this.listening) if(!this.live.some(s=>s.key===key)) this.listening.delete(key);
+    if (!this.listening.size) this.sound=true;
+    for(const id of this.levels.keys()) if(!this.live.some(s=>s.id===id)) this.levels.delete(id);
+    // Each new microphone stream starts silent, even when its camera is
+    // watched or the local user has joined voice. Subscribe only on opt-in.
     const desired = this.live.filter(entry => entry.source === "mic" &&
-      (voice || (this.sound && entry.id === watching?.id)) && !this.failedVoice.has(entry.key));
-    if (watching) desired.push(watching);
+      this.volume(entry.id)>0 &&
+      this.listening.has(entry.key) && !this.failedVoice.has(entry.key));
+    desired.push(...watched);
     const missing = new Map(desired.map(entry => [entry.key, entry]));
     for (const link of this.peers.values()) {
       if (!link.receiving) continue;

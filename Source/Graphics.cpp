@@ -3,6 +3,7 @@
 #include "Resources.h"
 
 #include <d2d1helper.h>
+#include <dwrite_3.h>
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
@@ -15,7 +16,7 @@ namespace star
     namespace
     {
         // Both uploads must span the full buffer, including the three audio vectors.
-        using InterfaceConstants = float[36];
+        using InterfaceConstants = float[176];
 
         std::wstring FormatError(const wchar_t* step, HRESULT hr)
         {
@@ -93,41 +94,58 @@ namespace star
             return false;
         }
 
-        ComPtr<IDXGIFactory2> factory;
-        hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
-        if (FAILED(hr))
+        if (!window_)
         {
-            error = FormatError(L"DXGI factory creation", hr);
-            return false;
+            // The movie worker owns an independent offscreen D3D device.
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width=width; desc.Height=height;
+            desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+            desc.ArraySize=desc.MipLevels=desc.SampleDesc.Count=1;
+            desc.BindFlags=D3D11_BIND_RENDER_TARGET;
+            hr=device_->CreateTexture2D(&desc,nullptr,&backBuffer_);
+            desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+            if (SUCCEEDED(hr)) hr=device_->CreateTexture2D(&desc,nullptr,&sceneCopy_);
+            if (SUCCEEDED(hr)) hr=device_->CreateShaderResourceView(sceneCopy_.Get(),nullptr,&sceneCopyView_);
+            if (FAILED(hr)) {error=FormatError(L"4K buffer creation",hr);return false;}
         }
-
-        DXGI_SWAP_CHAIN_DESC1 desc{};
-        desc.Width = width_;
-        desc.Height = height_;
-        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        desc.SampleDesc.Count = 1;
-        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        desc.BufferCount = 2;
-        desc.Scaling = DXGI_SCALING_NONE;
-        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-        desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-
-        hr = factory->CreateSwapChainForHwnd(device_.Get(), window_, &desc, nullptr, nullptr, &swapChain_);
-        if (FAILED(hr))
+        else
         {
-            error = FormatError(L"Swap chain creation", hr);
-            return false;
-        }
-        factory->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER);
+            ComPtr<IDXGIFactory2> factory;
+            hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
+            if (FAILED(hr))
+            {
+                error = FormatError(L"DXGI factory creation", hr);
+                return false;
+            }
 
-        ComPtr<IDXGISwapChain2> swapChain2;
-        if (SUCCEEDED(swapChain_.As(&swapChain2)))
-        {
-            swapChain2->SetMaximumFrameLatency(1);
-        }
+            DXGI_SWAP_CHAIN_DESC1 desc{};
+            desc.Width = width_;
+            desc.Height = height_;
+            desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            desc.SampleDesc.Count = 1;
+            desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+            desc.BufferCount = 2;
+            desc.Scaling = DXGI_SCALING_NONE;
+            desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 
-        hr = swapChain_->GetBuffer(0, IID_PPV_ARGS(&backBuffer_));
-        if (FAILED(hr)) { error = FormatError(L"Back buffer access", hr); return false; }
+            hr = factory->CreateSwapChainForHwnd(device_.Get(), window_, &desc, nullptr, nullptr, &swapChain_);
+            if (FAILED(hr))
+            {
+                error = FormatError(L"Swap chain creation", hr);
+                return false;
+            }
+            factory->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER);
+
+            ComPtr<IDXGISwapChain2> swapChain2;
+            if (SUCCEEDED(swapChain_.As(&swapChain2)))
+            {
+                swapChain2->SetMaximumFrameLatency(1);
+            }
+
+            hr = swapChain_->GetBuffer(0, IID_PPV_ARGS(&backBuffer_));
+            if (FAILED(hr)) { error = FormatError(L"Back buffer access", hr); return false; }
+        }
         hr = device_->CreateRenderTargetView(backBuffer_.Get(), nullptr, &backBufferRtv_);
         if (FAILED(hr)) { error = FormatError(L"Back buffer view creation", hr); return false; }
 
@@ -196,13 +214,42 @@ namespace star
         hr = device_->CreateSamplerState(&samplerDesc, &linearSampler_);
         if (FAILED(hr)) { error = FormatError(L"Sampler creation", hr); return false; }
 
-        hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, IID_PPV_ARGS(&d2dFactory_));
+        return !window_ || EnableInterface(error);
+    }
+
+    bool Graphics::EnableInterface(std::wstring& error)
+    {
+        if (d2dTarget_) return true;
+        HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, IID_PPV_ARGS(&d2dFactory_));
         if (FAILED(hr)) { error = FormatError(L"Direct2D factory creation", hr); return false; }
         hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &dwriteFactory_);
         if (FAILED(hr)) { error = FormatError(L"DirectWrite factory creation", hr); return false; }
 
-        if (!CreateD2DTarget(error)) return false;
-        return true;
+        // The variable typeface stays inside this process, including for 4K guide clips.
+        // Its typographic family is Oxanium, while its legacy name is Oxanium ExtraLight.
+        std::vector<uint8_t> font;
+        if (!ReadResource(IDR_OXANIUM, font)) { error = L"Missing embedded Oxanium typeface."; return false; }
+        ComPtr<IDWriteFactory6> factory;
+        ComPtr<IDWriteInMemoryFontFileLoader> loader;
+        ComPtr<IDWriteFontFile> file;
+        ComPtr<IDWriteFontSetBuilder1> builder;
+        ComPtr<IDWriteFontSet> set;
+        ComPtr<IDWriteFontCollection2> collection;
+        hr = dwriteFactory_.As(&factory);
+        if (SUCCEEDED(hr)) hr = factory->CreateInMemoryFontFileLoader(&loader);
+        if (SUCCEEDED(hr)) hr = factory->RegisterFontFileLoader(loader.Get());
+        if (SUCCEEDED(hr)) {
+            fontLoader_ = loader;
+            hr = loader->CreateInMemoryFontFileReference(factory.Get(), font.data(), UINT32(font.size()), nullptr, &file);
+        }
+        if (SUCCEEDED(hr)) hr = factory->CreateFontSetBuilder(builder.GetAddressOf());
+        if (SUCCEEDED(hr)) hr = builder->AddFontFile(file.Get());
+        if (SUCCEEDED(hr)) hr = builder->CreateFontSet(&set);
+        if (SUCCEEDED(hr)) hr = factory->CreateFontCollectionFromFontSet(set.Get(),
+            DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, &collection);
+        if (FAILED(hr)) { error = FormatError(L"Loading Oxanium", hr); return false; }
+        fontCollection_ = collection;
+        return CreateD2DTarget(error);
     }
 
     bool Graphics::CreateD2DTarget(std::wstring& error)
@@ -266,8 +313,15 @@ namespace star
         swapChain_->Present(vsync ? 1 : 0, 0);
     }
 
+    void Graphics::SetMenuLighting(ID3D11ShaderResourceView* light, ID3D11ShaderResourceView* sky, float gain)
+    {
+        menuLight_ = light;
+        portalSky_ = sky;
+        menuLightGain_ = gain;
+    }
+
     void Graphics::DrawParticleInterface(float dpi, float time, const MenuTravel& menu, const D2D1_RECT_F& electron,
-        const std::array<float, 12>& electronFrame)
+        const std::array<float, 16>& electronFrame)
     {
         InterfaceConstants constants = {
             static_cast<float>(width_), static_cast<float>(height_), dpi, time,
@@ -275,14 +329,32 @@ namespace star
             std::round(menu.bounds.right * dpi), std::round(menu.bounds.bottom * dpi),
             menu.icon.x, menu.icon.y, menu.progress, menu.chillzone ? 1.0f : 0.0f,
             menu.video.rect.left, menu.video.rect.top, menu.video.rect.right, menu.video.rect.bottom,
-            menu.video.radiusX, menu.video.radiusY, 0.0f, 0.0f,
+            menu.video.radiusX, menu.video.radiusY, menuLightGain_, portalSky_ ? 1.0f : 0.0f,
             electron.left * dpi, electron.top * dpi, electron.right * dpi, electron.bottom * dpi
         };
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto& p = menu.portals[i];
+            const auto& page = menu.pages[i];
+            std::memcpy(constants + 160 + i * 4, &page, 4 * sizeof(float));
+            constants[172+i] = page.count;
+            float* row = constants + 40 + i * 4;
+            row[0] = p.x; row[1] = p.y; row[2] = p.stride; row[3] = p.hot;
+            if (p.phase != 0)
+            {
+                row[12] = std::round(p.bounds.left * dpi);
+                row[13] = std::round(p.bounds.top * dpi);
+                row[14] = std::round(p.bounds.right * dpi);
+                row[15] = std::round(p.bounds.bottom * dpi);
+            }
+        }
+        std::memcpy(constants + 64, menu.tiles, sizeof menu.tiles);
+        std::memcpy(constants + 112, menu.fixedViews, sizeof menu.fixedViews);
         for (size_t i = 0; i < electronFrame.size(); ++i) constants[24 + i] = electronFrame[i];
         context_->UpdateSubresource(interfaceConstants_.Get(), 0, nullptr, constants, 0, 0);
 
         ID3D11RenderTargetView* target = backBufferRtv_.Get();
-        ID3D11ShaderResourceView* sources[] = { interfaceView_.Get(), sceneCopyView_.Get() };
+        ID3D11ShaderResourceView* sources[] = { interfaceView_.Get(), sceneCopyView_.Get(), menuLight_.Get(), portalSky_.Get() };
         ID3D11Buffer* buffer = interfaceConstants_.Get();
         ID3D11SamplerState* sampler = linearSampler_.Get();
         const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, constants[0], constants[1], 0.0f, 1.0f };
@@ -293,14 +365,24 @@ namespace star
         context_->OMSetRenderTargets(1, &target, nullptr);
         context_->VSSetShader(fullscreenVS_.Get(), nullptr, 0);
         context_->PSSetShader(particleInterfacePS_.Get(), nullptr, 0);
-        context_->PSSetShaderResources(0, 2, sources);
+        context_->PSSetShaderResources(0, 4, sources);
         context_->PSSetSamplers(0, 1, &sampler);
         context_->PSSetConstantBuffers(3, 1, &buffer);
         context_->Draw(3, 0);
 
-        ID3D11ShaderResourceView* nullSources[2]{};
-        if (menu.progress > 0.0f)
+        ID3D11ShaderResourceView* nullSources[4]{};
+        for (int pass = -1; pass < 3; ++pass)
         {
+            if (pass < 0 && menu.progress <= 0.0f) continue;
+            if (pass >= 0)
+            {
+                const auto& p = menu.portals[pass];
+                if (p.phase == 0) continue;
+                std::copy_n(constants + 52 + 4 * pass, 4, constants + 4);
+                constants[8] = p.well; constants[9] = p.wellY ? p.wellY : p.y;
+                constants[10] = p.phase; constants[11] = p.direction * 2;
+                context_->UpdateSubresource(buffer, 0, nullptr, constants, 0, 0);
+            }
             context_->OMSetBlendState(menuBlend_.Get(), nullptr, 0xffffffff);
             context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
             context_->VSSetShader(menuVS_.Get(), nullptr, 0);
@@ -311,7 +393,7 @@ namespace star
             context_->VSSetShaderResources(0, 1, nullSources);
             context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
         }
-        context_->PSSetShaderResources(0, 2, nullSources);
+        context_->PSSetShaderResources(0, 4, nullSources);
         context_->OMSetRenderTargets(0, nullptr, nullptr);
     }
 
@@ -320,11 +402,11 @@ namespace star
         context_->CopyResource(sceneCopy_.Get(), backBuffer_.Get());
     }
 
-    void Graphics::DrawExpansion(float progress)
+    void Graphics::DrawExpansion(float progress, bool quiet)
     {
         CaptureFrame(); // Reuse the backdrop texture after the interface is composed.
         const float spacing = std::max(2.0f, std::ceil(std::sqrt(width_ * float(height_) / 380000.0f)));
-        const InterfaceConstants constants = { float(width_), float(height_), progress, spacing };
+        const InterfaceConstants constants = { float(width_), float(height_), progress, quiet ? -spacing : spacing };
         context_->UpdateSubresource(interfaceConstants_.Get(), 0, nullptr, constants, 0, 0);
         ID3D11RenderTargetView* target = backBufferRtv_.Get();
         ID3D11ShaderResourceView* space = sceneCopyView_.Get();
@@ -342,7 +424,7 @@ namespace star
         context_->PSSetConstantBuffers(3, 1, &buffer);
         context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
         context_->Draw(3, 0);
-        if (progress > 0.097f && progress < 0.78125f)
+        if (!quiet && progress > 0.097f && progress < 0.78125f)
         {
             context_->OMSetBlendState(additiveBlend_.Get(), nullptr, 0xffffffff);
             const bool streaks = progress < 0.53125f;
@@ -373,6 +455,10 @@ namespace star
         interfaceConstants_.Reset();
         sceneCopyView_.Reset();
         sceneCopy_.Reset();
+        SetMenuLighting(nullptr, nullptr, 0);
+        fontCollection_.Reset();
+        if (fontLoader_) dwriteFactory_->UnregisterFontFileLoader(fontLoader_.Get());
+        fontLoader_.Reset();
         dwriteFactory_.Reset();
         d2dFactory_.Reset();
         linearSampler_.Reset();

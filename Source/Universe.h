@@ -38,6 +38,10 @@ namespace star
     public:
         Universe();
 
+        void Configure(const Settings& settings, bool newSky = false);
+        void SetSeeds(uint32_t particles,uint32_t regions);
+        uint32_t RegionSeed() const { return regionSeed_; }
+        float holes = 1, pairs = 1;
         void Reset(Palette palette, WorldPosition position);
         void Update(float deltaTime, Palette palette, WorldPosition position);
         std::vector<NearbySystem> Survey(WorldPosition position, float time, SystemKind kind) const;
@@ -61,6 +65,9 @@ namespace star
         int particleSeed_;
         uint32_t regionSeed_;
         Vec3 cloudOrigin_;
+        bool vary_=false;
+        PaletteSet custom_{};
+        float variation_ = 1;
         PaletteSet active_{};
         PaletteSet target_{};
     };

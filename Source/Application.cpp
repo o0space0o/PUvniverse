@@ -1,3 +1,4 @@
+#include "Preferences.h"
 #include "Application.h"
 
 #include "Resources.h"
@@ -19,8 +20,8 @@ namespace star
         constexpr uint32_t kStillHeight = 2160;
         constexpr float kDefaultWidth = 1600.0f;
         constexpr float kDefaultHeight = 940.0f;
-        constexpr float kMinWidth = 1100.0f;
-        constexpr float kMinHeight = 720.0f;
+        constexpr float kMinWidth = 960.0f;
+        constexpr float kMinHeight = 640.0f;
 
         float LayoutScale(float dpiScale, int width, int height)
         {
@@ -148,18 +149,16 @@ namespace star
 
         ApplyDpi(LayoutScale(static_cast<float>(GetDpiForWindow(window_)) / 96.0f, width, height));
 
+        preferences::Load(settings_);
         if (cpuRendering) settings_.quality = Quality::high;
         if (!graphics_.Initialize(window_, width, height, cpuRendering, error)) return false;
         if (!renderer_.Initialize(graphics_, error)) return false;
         if (!ui_.Initialize(window_, graphics_, error)) return false;
 
+        universe_.Configure(settings_, true);
         camera_.Reset();
         universe_.Reset(settings_.palette, camera_.position);
-        if (!ui_.ParticleMotionEnabled())
-        {
-            openingProgress_ = 1.0f;
-            settings_.paused = true;
-        }
+        if (!ui_.ParticleMotionEnabled()) settings_.paused = true;
 
         QueryPerformanceFrequency(reinterpret_cast<LARGE_INTEGER*>(&counterFrequency_));
         QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&lastCounter_));
@@ -169,6 +168,8 @@ namespace star
 
     void Application::Shutdown()
     {
+        ui_.EndGuide(settings_);
+        if(systemsReady_) preferences::Save(settings_);
         systemsReady_ = false;
         renderer_.Shutdown();
         ui_.Shutdown();
@@ -231,10 +232,19 @@ namespace star
 
     void Application::UpdateSimulation(float deltaTime)
     {
+        if (ui_.Guiding() && !guidePose_)
+            guidePose_=FlightSnapshot{camera_,universe_,settings_,universeTime_,{}};
+        if (!ui_.Guiding() && guidePose_) {
+            camera_=guidePose_->camera;
+            universe_=guidePose_->universe;
+            universeTime_=guidePose_->time;
+            guidePose_.reset();
+        }
         const bool active = !settings_.paused;
         if (active)
         {
             universeTime_ += deltaTime * settings_.motionSpeed;
+            settings_.cloudTime += deltaTime * settings_.motionSpeed * settings_.currents;
         }
 
         flightInput_ = {};
@@ -248,6 +258,7 @@ namespace star
         }
 
         camera_.Update(deltaTime, settings_, flightInput_);
+        universe_.Configure(settings_);
         universe_.Update(deltaTime, settings_.palette, camera_.position);
     }
 
@@ -268,8 +279,12 @@ namespace star
         frame.looking = lookDragging_;
         ui_.Draw(graphics_, settings_, frame, uiDelta_);
 
-        if (openingProgress_ < 1.f) graphics_.DrawExpansion(openingProgress_);
+        if (openingProgress_ < 1.f) graphics_.DrawExpansion(openingProgress_, !ui_.ParticleMotionEnabled());
         graphics_.Present(true);
+        if (!musicStarted_ && openingProgress_ >= .05f) {
+            musicStarted_=true;
+            ui_.StartMusic();
+        }
         if (!openingStarted_ && openingProgress_ < 1.0f)
         {
             openingStarted_ = true;
@@ -279,6 +294,32 @@ namespace star
 
     void Application::ProcessActions(uint32_t actions)
     {
+        if (actions & uiActionRecordGuide)
+            ui_.BeginGuideClip(settings_,camera_,universe_,universeTime_,graphics_.CpuRendering());
+        if(actions & (uiActionVideo|uiActionPreview))
+            ui_.BeginMovie(settings_,camera_,universe_,universeTime_,(actions & uiActionPreview)!=0,graphics_.CpuRendering());
+        if(actions & (uiActionNewSky|uiActionSaveSky|uiActionLoadSky)) {
+            struct Sky {DWORD particles,regions;float pairs,holes;};
+            Sky sky{DWORD(universe_.ParticleSeed()),universe_.RegionSeed(),universe_.pairs,universe_.holes};
+            const auto key=LR"(Software\PUvniverse)";
+            if(actions & uiActionSaveSky) {
+                bool ok=RegSetKeyValueW(HKEY_CURRENT_USER,key,L"Sky",REG_BINARY,&sky,sizeof(sky))==ERROR_SUCCESS;
+                ui_.ShowToast(ok?L"Environment saved on this device":L"Could not save environment",ok);
+            } else {
+                if(actions & uiActionLoadSky) {
+                    DWORD bytes=sizeof(sky);
+                    if(RegGetValueW(HKEY_CURRENT_USER,key,L"Sky",RRF_RT_REG_BINARY,nullptr,&sky,&bytes)!=ERROR_SUCCESS ||
+                       bytes!=sizeof(sky) || !(sky.pairs>=.05f && sky.pairs<=2 && sky.holes>=.05f && sky.holes<=2)) {
+                        ui_.ShowToast(L"No saved environment on this device",false);return;
+                    }
+                    universe_.SetSeeds(sky.particles,sky.regions);
+                    settings_.pairs=sky.pairs;settings_.holes=sky.holes;
+                } else universe_=Universe();
+                universe_.Configure(settings_,true);
+                ResetView();
+                ui_.ShowToast(actions & uiActionLoadSky?L"Environment loaded":L"New environment",true);
+            }
+        }
         if (actions & uiActionResetView) ResetView();
         if (actions & uiActionBinaryStar) PointToSystem(SystemKind::binaryStar);
         if (actions & uiActionBlackHole) PointToSystem(SystemKind::blackHole);
@@ -333,7 +374,7 @@ namespace star
     void Application::ResetView()
     {
         camera_.Reset();
-        universeTime_ = 0.0f;
+        universeTime_ = settings_.cloudTime = 0.0;
         renderer_.ResetClouds();
         universe_.Reset(settings_.palette, camera_.position);
         ui_.ShowToast(L"View reset", true);
@@ -391,7 +432,7 @@ namespace star
             const int deltaY = current.y - lookCenter_.y;
             if (deltaX != 0 || deltaY != 0)
             {
-                camera_.Look(static_cast<float>(deltaX), static_cast<float>(deltaY));
+                camera_.Look(ToDipX(deltaX) * settings_.lookGain, ToDipY(deltaY) * settings_.lookGain);
                 SetCursorPos(lookCenter_.x, lookCenter_.y);
             }
             return;
@@ -568,11 +609,11 @@ namespace star
 
     LRESULT Application::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
     {
-        if (openingProgress_ < 1.0f && (message == WM_LBUTTONDOWN || message == WM_KEYDOWN || message == WM_MOUSEWHEEL))
-        {
-            openingProgress_ = 1.0f;
-            if (message != WM_KEYDOWN || wParam == VK_ESCAPE) return 0;
-        }
+        if (openingProgress_ < 1.0f && ((message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) ||
+            message == WM_KEYDOWN || message == WM_CHAR || message == WM_CONTEXTMENU)) return 0;
+        if (message==WM_KEYDOWN && wParam==VK_F11 && lParam==0x5055) { ToggleFullscreen(); return 0; }
+        if (message==WM_KEYDOWN && (lParam & 0x40000000) && wParam=='M') return 0;
+        if (ui_.HandleText(message,wParam,settings_)) return 0;
         if (!lookDragging_ && !uiCaptured_ && (message == WM_MOUSEMOVE || message == WM_LBUTTONDOWN ||
             message == WM_LBUTTONUP || message == WM_MOUSEWHEEL))
         {
@@ -604,7 +645,7 @@ namespace star
 
         case WM_NCHITTEST:
         {
-            if (openingProgress_ < 1.0f) return HTCLIENT;
+            if (openingProgress_ < 1.0f || ui_.Viewing()) return HTCLIENT;
             POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             ScreenToClient(window_, &point);
             RECT client{};
@@ -696,6 +737,15 @@ namespace star
             OnLeftButtonDown(lParam);
             return 0;
 
+        case WM_CONTEXTMENU:
+            if (!uiCaptured_ && !lookDragging_) {
+                POINT p{GET_X_LPARAM(lParam),GET_Y_LPARAM(lParam)};
+                const bool keyboard=p.x==-1 && p.y==-1;
+                if (!keyboard) ScreenToClient(window_, &p);
+                ui_.OpenQuick(ToDipX(p.x),ToDipY(p.y),settings_,keyboard);
+            }
+            return 0;
+
         case WM_LBUTTONUP:
             OnLeftButtonUp(lParam);
             return 0;
@@ -726,6 +776,7 @@ namespace star
 
         case WM_KILLFOCUS:
             if (lookDragging_) EndLookDrag();
+            if (uiCaptured_) { ui_.CancelCapture(); uiCaptured_=false; ReleaseCapture(); }
             return 0;
 
         case WM_SYSCOMMAND:

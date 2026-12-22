@@ -62,7 +62,7 @@ float ElectronGaussian(float x)
     return exp(-x * x);
 }
 
-float4 ElectronField(float2 qScreen, float2 px, float4 drive, float4 tone, float4 state)
+float4 ElectronField(float2 qScreen, float2 px, float4 drive, float4 tone, float4 state, float4 style)
 {
     float flow = drive.x, beat = drive.y, driver = drive.z, swell = drive.w;
     float bass = tone.x, mids = tone.y, treble = tone.z, brightness = tone.w;
@@ -257,6 +257,9 @@ float4 ElectronField(float2 qScreen, float2 px, float4 drive, float4 tone, float
 
     // Keep fine bright strands colourful at peak volume. Local attenuation
     // follows the light so there is no opaque disc behind the visualizer.
+    float angle = style.y * 6.2831853;
+    float3 axis = float3(0.57735,0.57735,0.57735);
+    color = max(float3(0.0,0.0,0.0), color*cos(angle)+cross(axis,color)*sin(angle)+axis*dot(axis,color)*(1.0-cos(angle))) * style.x;
     float peak = max(color.r, max(color.g, color.b));
     float3 mapped = color / (1.0 + 0.80 * peak);
     mapped = lerp(mapped, float3(1.0, 1.0, 1.0), 0.48 * smoothstep(1.15, 5.2, peak));

@@ -4,6 +4,7 @@
 #include "Chillzone.h"
 #include "Camera.h"
 #include "Music.h"
+#include "Video.h"
 
 #include <d2d1.h>
 #include <dwrite.h>
@@ -28,6 +29,8 @@ namespace star
         uiActionSupport = 1u << 6,
         uiActionBinaryStar = 1u << 7,
         uiActionBlackHole = 1u << 8,
+        uiActionNewSky=512, uiActionSaveSky=1024, uiActionLoadSky=2048, uiActionVideo=4096, uiActionPreview=8192,
+        uiActionRecordGuide=16384
     };
 
     struct UiFrame
@@ -41,23 +44,42 @@ namespace star
         bool looking = false;
     };
 
+    struct ElectronMotion
+    {
+        double musicTime_ = 0.0;
+        double electronFlow_ = 0.0;
+        double electronTurn_ = 0.0;
+        float electronBeat_ = 0.0f;
+        std::array<float, 6> electronSoft_{}; // bass, mids, treble, level, brightness, stereo width
+        std::array<float, 16> electronFrame_{};
+        void Advance(float delta,const Music& music_,bool particleMotion_,const Settings& s);
+    };
+
     class Interface
     {
     public:
         bool Initialize(HWND window, Graphics& graphics, std::wstring& error);
-        bool Typing() const { return chillzone_.Typing(); }
+        bool Guiding() const { return beforeTour_.has_value(); }
+        void EndGuide(Settings&);
+        bool Typing() const { return Guiding() || editing_>=0 || chillzone_.Typing() || Viewing() || quick_ || drag_.side>=0 || keyFocus_; }
+        bool Viewing() const { return !Guiding() && showingRoom_ && chillzone_.Viewing(); }
+        void OpenQuick(float x,float y,const Settings&,bool keyboard=false);
+        void StartMusic() { music_.Play(); }
+        void BeginGuideClip(Settings&,const Camera&,const Universe&,double,bool);
         bool ParticleMotionEnabled() const { return particleMotion_; }
+        void BeginMovie(const Settings&,const Camera&,const Universe&,double,bool,bool);
         bool MusicPlaying() const { return music_.Playing(); }
         void UpdateBackgroundMusic() { music_.Update(0.08f, false); }
+        bool HandleText(UINT message, WPARAM key, Settings&);
         bool PanelMouse(UINT message, WPARAM keys, LPARAM coordinates);
         void ReleaseTarget();
         void Shutdown();
 
-        void Draw(Graphics& graphics, const Settings& settings, const UiFrame& frame, float deltaTime);
+        void Draw(Graphics& graphics, Settings& settings, const UiFrame& frame, float deltaTime);
 
         void OnMouseMove(float dipX, float dipY, Settings& settings);
         void OnMouseLeave();
-        void CancelCapture() { capturedId_ = 0; OnMouseLeave(); }
+        void CancelCapture();
         bool OnMouseDown(float dipX, float dipY, Settings& settings);
         bool OnMouseUp(float dipX, float dipY, Settings& settings);
         bool OnMouseWheel(float dipX, float dipY, int wheelDelta, Settings& settings);
@@ -102,16 +124,11 @@ namespace star
         static constexpr int kIdResetView = 12;
         static constexpr int kIdBinaryStar = 13;
         static constexpr int kIdBlackHole = 14;
-        static constexpr int kIdPalette = 20;
         static constexpr int kIdQuality = 21;
         static constexpr int kIdSpeed = 30;
         static constexpr int kIdFieldOfView = 31;
-        static constexpr int kIdMotion = 32;
-        static constexpr int kIdOverlayOpacity = 33;
         static constexpr int kIdDensity = 40;
         static constexpr int kIdStars = 41;
-        static constexpr int kIdExposure = 42;
-        static constexpr int kIdBloom = 43;
         static constexpr int kIdRenderStill = 50;
         static constexpr int kIdMusicPrevious = 61;
         static constexpr int kIdMusicPlay = 62;
@@ -125,8 +142,72 @@ namespace star
         static constexpr float kCorner = 16.0f;
         static constexpr float kChromeInset = 16.0f;
         static constexpr float kLeftWidth = 292.0f;
-        static constexpr float kFlightPanelHeight = 600.0f;
+        static constexpr float kFlightPanelHeight = 452.0f;
+        static constexpr int gripId=70, quickId=700, pageId=670;
+        struct Dock {
+            D2D1_RECT_F bounds{}, content{};
+            float dx=0,dy=0;
+        } docks_[2];
+        struct Drag {
+            int side=-1;
+            float x{},y{},ox{},oy{},dx{},dy{};
+            ULONGLONG start{};
+            bool held=false;
+        } drag_;
+        float GutterX() const {return std::max(0.f,(viewWidth_-1536.f)*.5f);}
+        float GutterY() const {return std::max(0.f,(viewHeight_-960.f)*.5f);}
+        bool quick_=false,gridShown_=false;
+        int quickIndex_=0,keyFocus_=0,aimed_=0;
+        float aimTime_=0, demoMove_=0;
+        D2D1_RECT_F quickBounds_{};
+        Microsoft::WRL::ComPtr<ID2D1BitmapBrush> smoke_;
+        Microsoft::WRL::ComPtr<ID2D1Bitmap> shades_[2];
+        void MoveDock(int side, float width, float height, float dx=0,float dy=0,bool resist=false);
+        void PanelGlass(ID2D1RenderTarget*,int,float,float);
+        void Smoke(ID2D1RenderTarget*,D2D1_RECT_F,float,float,ID2D1Bitmap* mask=nullptr);
+        void DrawGrip(ID2D1RenderTarget*,int,float);
+        void DrawQuick(ID2D1RenderTarget*,const Settings&);
+        void RunQuick(int,Settings&);
+        void DrawTargets(ID2D1RenderTarget*,float,float,float,float);
+        bool NavigateKey(WPARAM,Settings&);
+        void TurnList(int);
+        void ReadPlaylists();
 
+        struct Navigation {
+            int page = 0, target = 0, slot = 0;
+            int leaf[10]{}, nextLeaf=0, count=1, resultOffset=0;
+            std::wstring query;
+            struct Match { std::wstring label; int destination, sheet; };
+            std::vector<Match> matches;
+            float elapsed = 1;
+            bool returning = false;
+            int level=0, link=0, destination=0;
+            bool swapped=true;
+        } navigation_[2];
+        static constexpr int kIdGuide=15;
+        std::optional<Settings> beforeTour_;
+        Navigation restoreMenu_[2];
+        Chillzone lesson_;
+        int tourStep_=0, demoRoom_=-2;
+        float tourTime_=0;
+        bool holdTour_=false;
+        void Visit(int,Settings&);
+        void DrawGuide(Graphics&,ID2D1RenderTarget*,Settings&,float);
+        std::optional<Settings> lastColors_;
+        int editing_=-1, listStart_=0, channel_=0;
+        int savedStart_=0;
+        bool listsRead_=false;
+        std::vector<std::wstring> lists_;
+        std::wstring savedName_;
+        std::wstring hex_, listName_=L"My playlist";
+        void Navigate(int side,int page,int leaf);
+        void DrawLibrary(Graphics&,ID2D1RenderTarget*,float,float,float,float,int);
+        void DrawColors(Graphics&,ID2D1RenderTarget*,const Settings&,float,float,float);
+        void PickColor(float,float,const Widget&,Settings&);
+        static constexpr int portalId = 100, optionId = 200;
+        bool DrawPage(Graphics&, ID2D1RenderTarget*, const Settings&, const UiFrame&, float, int, MenuTravel&);
+        void DrawTools(Graphics&, ID2D1RenderTarget*, const Settings&, const UiFrame&, float, int, float, float, float);
+        void ToolAction(int, Settings&);
         // Layout and widgets
         void ClearTargetCacheIfNeeded(ID2D1RenderTarget* target);
         void BeginFrame(const UiFrame& frame, const Settings& settings);
@@ -136,7 +217,6 @@ namespace star
         void DrawUniversePanel(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, float deltaTime);
         static float MusicOrbitSize(float height);
         D2D1_RECT_F DrawMusic(ID2D1RenderTarget* rt, float deltaTime);
-        void ComputeElectronFrame(float delta);
         void DrawToast(ID2D1RenderTarget* rt, float deltaTime, const Settings& settings);
         void DrawTooltip(Graphics& graphics, ID2D1RenderTarget* rt, float opacity);
         void DrawControlOrbit(ID2D1RenderTarget* rt, float deltaTime);
@@ -166,8 +246,6 @@ namespace star
         ID2D1SolidColorBrush* ColorBrush(ID2D1RenderTarget* rt, uint32_t rgb, float alpha = 1.0f);
         void FillRounded(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, float radius, const D2D1_COLOR_F& color);
         void StrokeRounded(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, float radius, const D2D1_COLOR_F& color, float width = 1.0f);
-        void FillGlassPanel(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, float radius, float opacity);
-        void StrokeGlassBorder(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, float radius);
         void DrawSeparator(ID2D1RenderTarget* rt, float x0, float x1, float y);
         void DrawText(ID2D1RenderTarget* rt, const wchar_t* text, IDWriteTextFormat* format, const D2D1_RECT_F& rect, uint32_t rgb, float alpha = 1.0f);
         void MeasureText(Graphics& graphics, const wchar_t* text, IDWriteTextFormat* format, float maxWidth, float& width, float& height) const;
@@ -182,14 +260,13 @@ namespace star
         // State
         HWND window_ = nullptr;
         Chillzone chillzone_;
+        Video movie_;
+        GuideCapture clip_;
+        friend class GuideCapture;
+        bool recordingScene_=false, lessonReady_=false;
         Music music_;
         float musicScrub_ = 0.0f;
-        double musicTime_ = 0.0;
-        double electronFlow_ = 0.0;
-        double electronTurn_ = 0.0;
-        float electronBeat_ = 0.0f;
-        std::array<float, 6> electronSoft_{}; // bass, mids, treble, level, brightness, stereo width
-        std::array<float, 12> electronFrame_{};
+        ElectronMotion orbit_;
         bool showingRoom_ = false;
         bool wantRoom_ = false;
         float menuPhase_ = 0.0f;

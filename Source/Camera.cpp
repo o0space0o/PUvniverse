@@ -8,7 +8,6 @@ namespace star
         constexpr float kLookSensitivity = 0.0021f;
         constexpr float kPitchLimit = 1.515f;
         constexpr float kVelocityResponse = 7.5f;
-        constexpr float kBoostFactor = 3.6f;
         constexpr float kAutoFlightFactor = 1.3f;
     }
 
@@ -99,7 +98,7 @@ namespace star
 
         float speed = settings.flightSpeed;
         if (settings.autoFlight) speed *= kAutoFlightFactor;
-        if (input.boost) speed *= kBoostFactor;
+        if (input.boost) speed *= settings.boostGain;
         desired = desired * speed;
 
         // Integrate the same exponential used for velocity over both the

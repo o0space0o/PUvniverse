@@ -8,7 +8,9 @@
 #include <windowsx.h>
 #include <wrl.h>
 
+#include <algorithm>
 #include <cmath>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -21,10 +23,29 @@ namespace star
     {
         constexpr wchar_t origin[] = L"https://chillzone.puvniverse.invalid/";
 #ifdef CHILLZONE_LOCAL
-        constexpr char endpoint[] = "ws://127.0.0.1:8788/chillzone";
+        constexpr char endpoint[] = "ws://127.0.0.1:8825/chillzone";
 #else
         constexpr char endpoint[] = "wss://o0space0o.app/chillzone";
 #endif
+        constexpr char document[] = R"HTML("><style>
+@font-face { font-family:Oxanium; src:url('/Oxanium.ttf'); font-weight:200 800; }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; overflow:hidden; background:transparent; font:540 12.5px Oxanium,"Segoe UI",sans-serif; }
+input,button { font:inherit; }
+.move-grip { position:absolute; left:160px; top:-15px; width:108px; height:32px; border:0; padding:0;
+  cursor:grab; user-select:none; touch-action:none; }
+#feed { position:absolute; inset:0; opacity:0; display:grid; grid-template-rows:minmax(0,1fr) auto;
+  gap:8px; padding-bottom:10px; }
+.feed-controls { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; justify-self:center;
+  padding:8px; max-width:calc(100vw - 16px); font-size:12px; font-weight:600; }
+.feed-controls button, .feed-controls label { display:flex; width:auto; border:0; padding:0 10px;
+  height:34px; align-items:center; justify-content:center; }
+.feed-controls label { width:175px; padding:0 6px; justify-content:space-between; }
+.feed-controls .guest-audio { width:104px; }
+.feed-controls input { appearance:none; width:86px; height:30px; margin:0; touch-action:none; cursor:pointer; }
+.feed-controls input::-webkit-slider-thumb { appearance:none; width:12px; height:12px; }
+</style><body><script type=module src="/Panel.js"></script>)HTML";
         // Serve only the application's compiled resources in the media context.
         HRESULT Resource(ICoreWebView2Environment* environment, ICoreWebView2WebResourceRequestedEventArgs* args)
         {
@@ -38,12 +59,11 @@ namespace star
             const wchar_t* headers = L"Content-Type: text/javascript; charset=utf-8\r\nCache-Control: no-store";
             if (url == origin)
             {
-                html = std::string("<!doctype html><meta charset=utf-8><meta name=room content=\"") + endpoint +
-                    "\"><body style='margin:0;overflow:hidden;background:transparent'><script type=module src='/Panel.js'></script>";
+                html = std::string("<!doctype html><meta charset=utf-8><meta name=room content=\"") + endpoint + document;
                 stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(html.data()), static_cast<UINT>(html.size())));
                 headers = L"Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n"
                     L"Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; "
-                    L"connect-src wss://o0space0o.app ws://127.0.0.1:8788; media-src blob:; base-uri 'none'";
+                    L"connect-src wss://o0space0o.app ws://127.0.0.1:8825; font-src 'self'; media-src blob:; base-uri 'none'";
             }
             else
             {
@@ -51,6 +71,12 @@ namespace star
                 if (url == std::wstring(origin) + L"Panel.js") id = IDR_PANEL;
                 if (url == std::wstring(origin) + L"Chillzone.js") id = IDR_CHILLZONE;
                 if (url == std::wstring(origin) + L"Realtime.js") id = IDR_REALTIME;
+                if (url == std::wstring(origin) + L"Viewer.js") id = IDR_VIEWER;
+                if (url == std::wstring(origin) + L"Smoke.js") id = IDR_SMOKE;
+                if (url == std::wstring(origin) + L"Oxanium.ttf") {
+                    id = IDR_OXANIUM;
+                    headers = L"Content-Type: font/ttf\r\nCache-Control: no-store";
+                }
                 HRSRC res = id ? FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA) : nullptr;
                 if (res)
                 {
@@ -70,7 +96,13 @@ namespace star
         HWND window = nullptr;
         bool active = false;
         bool ready = false;
-        int opacityPercent = -1;
+        std::wstring configuration;
+        int requestTime=-1, sentTime=-2, drawTime=-2;
+        int demo=-2;
+        bool grid=false, spread=false, viewing=false, fullscreen=false;
+        MenuTravel layout{};
+        D2D1_RECT_F panel{}, image{};
+        std::array<D2D1_RECT_F,12> hit{};
         bool failed = false;
         bool typing = false;
         bool pressed = false;
@@ -79,7 +111,7 @@ namespace star
         D2D1_ROUNDED_RECT video{};
         float scale = 0;
         UINT version = 0;
-        UINT width = 0, height = 0;
+        UINT width = 0, height = 0, imageWidth=0, imageHeight=0;
         ComPtr<ICoreWebView2Environment12> environment;
         ComPtr<ICoreWebView2CompositionController> composition;
         ComPtr<ICoreWebView2Controller3> controller;
@@ -126,7 +158,7 @@ namespace star
             if (FAILED(composition.As(&controller)) || FAILED(controller->get_CoreWebView2(&core))
                 || FAILED(core.As(&view))) return E_FAIL;
             if (FAILED(DCompositionCreateDevice(nullptr, IID_PPV_ARGS(&device)))
-                || FAILED(device->CreateTargetForHwnd(window, TRUE, &target))
+                || FAILED(device->CreateTargetForHwnd(window, demo==-2, &target))
                 || FAILED(device->CreateVisual(&visual)) || FAILED(target->SetRoot(visual.Get()))
                 || FAILED(composition->put_RootVisualTarget(visual.Get())) || FAILED(device->Commit())) return E_FAIL;
             controller->put_DefaultBackgroundColor({ 0, 0, 0, 0 });
@@ -173,11 +205,26 @@ namespace star
             if (message == L"ready")
             {
                 ready = true;
-                opacityPercent = -1;
+                configuration.clear();
             }
             if (!active) return;
             if (message == L"typing") typing = true;
             if (message == L"idle") typing = false;
+            if (message == L"viewer on" || message == L"viewer off") {
+                viewing = message == L"viewer on";
+                typing = false;
+                grid = false;
+                layout = {};
+                hit = {};
+                video = {};
+                mask.clear();
+                return;
+            }
+            if (message == L"screen on" || message == L"screen off") {
+                if ((message == L"screen on") != fullscreen)
+                    PostMessageW(window, WM_KEYDOWN, VK_F11, 0x5055);
+                return;
+            }
             if (message.starts_with(L"key "))
             {
                 const auto key = message.substr(4);
@@ -191,15 +238,65 @@ namespace star
             }
             UINT generation = 0;
             D2D1_ROUNDED_RECT preview{};
-            auto& bounds = preview.rect;
-            if (!buffer || swscanf_s(message.c_str(), L"frame %u %f %f %f %f %f %f", &generation, &bounds.left,
-                &bounds.top, &bounds.right, &bounds.bottom, &preview.radiusX, &preview.radiusY) != 7 || generation != version) return;
-            preview.rect = { bounds.left + rect.left, bounds.top + rect.top, bounds.right + rect.left, bounds.bottom + rect.top };
-            video = preview;
+            if(!buffer || !message.starts_with(L"frame ")) return;
+            std::wistringstream in(message.substr(6));
+            in.imbue(std::locale::classic());
+            UINT x0,y0,w,h;
+            auto& b=preview.rect;
+            if(!(in>>generation) || generation!=version) return;
+            auto logical=[&](D2D1_RECT_F& r) {
+                if(!(in>>r.left>>r.top>>r.right>>r.bottom)) return false;
+                r.left+=rect.left/scale; r.right+=rect.left/scale;
+                r.top+=rect.top/scale; r.bottom+=rect.top/scale;
+                return true;
+            };
+            if(!(in>>drawTime>>x0>>y0>>w>>h) || !w || !h || w>width || h>height || x0>width-w || y0>height-h ||
+               !logical(panel) || !(in>>b.left>>b.top>>b.right>>b.bottom>>preview.radiusX>>preview.radiusY>>grid)) return;
+            const float ox=static_cast<float>(rect.left)+x0, oy=static_cast<float>(rect.top)+y0;
+            image={ox/scale,oy/scale,(ox+w)/scale,(oy+h)/scale};
+            if(w!=imageWidth || h!=imageHeight) bitmap.Reset();
+            imageWidth=w;
+            imageHeight=h;
+            auto place=[&](D2D1_RECT_F& r) {
+                if(r.right<=r.left || r.bottom<=r.top) { r={}; return; }
+                r.left+=ox; r.right+=ox; r.top+=oy; r.bottom+=oy;
+            };
+            place(b);
+            video=preview;
+            for(int i=1;i<=2;++i) {
+                auto& p=layout.portals[i];
+                float x,y,span,tall;
+                if(!(in>>p.x>>p.y>>p.stride>>p.hot>>x>>y>>span>>tall>>p.well>>p.wellY>>p.phase>>p.direction)) return;
+                p.x=(p.x+ox)/scale;
+                p.y=(p.y+oy)/scale;
+                p.well=(p.well+ox)/scale;
+                p.wellY=(p.wellY+oy)/scale;
+                p.direction*=.5f;
+                p.stride/=scale;
+                x+=ox; y+=oy;
+                p.bounds={x/scale,y/scale,(x+span)/scale,(y+tall)/scale};
+            }
+            auto& page=layout.pages[1];
+            if(!(in>>page.x>>page.y>>page.stride>>page.hot>>page.count)) return;
+            page.x=(page.x+ox)/scale;
+            page.y=(page.y+oy)/scale;
+            page.stride/=scale;
+            for(auto& r:layout.tiles) {
+                if(!(in>>r.left>>r.top>>r.right>>r.bottom)) return;
+                place(r);
+            }
+            unsigned count;
+            if(!(in>>count) || count>hit.size()) return;
+            hit={};
+            for(unsigned i=0;i<count;++i) if(!logical(hit[i])) return;
+            for(auto& r:layout.fixedViews) {
+                if(in>>r.left>>r.top>>r.right>>r.bottom) place(r);
+                else r={};
+            }
             BYTE* bytes = nullptr;
             if (FAILED(buffer->get_Buffer(&bytes))) return;
             // Direct2D uses premultiplied BGRA, Canvas supplies straight RGBA.
-            mask.resize(static_cast<size_t>(width) * height);
+            mask.resize(static_cast<size_t>(w) * h);
             for (size_t i = 0; i < mask.size(); ++i)
             {
                 const BYTE* pixel = bytes + 4 * i;
@@ -207,10 +304,10 @@ namespace star
                 mask[i] = (a << 24) | ((pixel[0] * a / 255) << 16) | ((pixel[1] * a / 255) << 8) | (pixel[2] * a / 255);
             }
             dirty = true;
-            view->PostWebMessageAsString(L"ack");
+            view->PostWebMessageAsString((L"ack "+std::to_wstring(version)).c_str());
         }
 
-        HRESULT Resize(RECT bounds, float dpi)
+        HRESULT Resize(RECT bounds, float dpi, float orbit, bool narrow)
         {
             rect = bounds;
             scale = dpi;
@@ -218,14 +315,16 @@ namespace star
             height = rect.bottom - rect.top;
             bitmap.Reset();
             mask.clear();
+            drawTime=-2;
             buffer.Reset();
             if (FAILED(controller->put_RasterizationScale(dpi)) || FAILED(controller->put_Bounds(rect))
                 || FAILED(environment->CreateSharedBuffer(UINT64(width) * height * 4, &buffer))) return E_FAIL;
             visual->SetOffsetX(static_cast<float>(bounds.left));
             visual->SetOffsetY(static_cast<float>(bounds.top));
             device->Commit();
-            wchar_t json[160];
-            swprintf_s(json, L"{\"width\":%u,\"height\":%u,\"scale\":%.6f,\"version\":%u}", width, height, dpi, ++version);
+            wchar_t json[256];
+            swprintf_s(json, L"{\"width\":%u,\"height\":%u,\"scale\":%.6f,\"version\":%u,\"demo\":%d,"
+                L"\"viewing\":%d,\"orbit\":%.3f,\"narrow\":%d}", width, height, dpi, ++version, demo, viewing, orbit, narrow);
             return view->PostSharedBufferToScript(buffer.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_WRITE, json);
         }
 
@@ -236,23 +335,48 @@ namespace star
         }
     };
 
-    void Chillzone::Open(HWND window)
+    void Chillzone::Open(HWND window, int demo)
     {
         if (state_ && state_->failed) Shutdown();
         if (!state_)
         {
             state_ = std::make_shared<State>();
             state_->window = window;
+            state_->demo = demo;
             state_->failed = FAILED(state_->Start());
         }
+        if (state_->demo!=demo && state_->view && state_->buffer)
+            state_->view->PostWebMessageAsString((L"demo "+std::to_wstring(demo)).c_str());
+        if(demo!=1) Spread(false);
+        state_->demo=demo;
         state_->active = true;
         if (state_->controller) state_->controller->put_IsVisible(TRUE);
+    }
+
+    void Chillzone::Spread(bool on)
+    {
+        if(!state_ || !state_->ready || state_->spread==on) return;
+        state_->view->PostWebMessageAsString(on?L"spread on":L"spread off");
+        state_->spread=on;
+    }
+
+    void Chillzone::DemoTime(float seconds)
+    {
+        if (state_ && state_->demo>=-1)
+            state_->requestTime = static_cast<int>(std::lround(1000*seconds));
     }
 
     void Chillzone::Close()
     {
         if (!state_ || !state_->active) return;
         auto& state = *state_;
+        state.grid=state.viewing=false;
+        state.requestTime=-1;
+        state.drawTime=state.sentTime=-2;
+        state.panel={};
+        state.hit={};
+        state.video={};
+        state.layout={};
         state.active = state.typing = state.pressed = state.hovered = false;
         if (state.view) state.view->PostWebMessageAsString(L"close");
         if (state.controller) state.controller->put_IsVisible(FALSE);
@@ -265,47 +389,101 @@ namespace star
     void Chillzone::ReleaseTarget() { if (state_) state_->bitmap.Reset(); }
     bool Chillzone::Typing() const { return state_ && state_->typing; }
     bool Chillzone::Failed() const { return state_ && state_->failed; }
-    D2D1_ROUNDED_RECT Chillzone::VideoPreview() const { return state_ ? state_->video : D2D1_ROUNDED_RECT{}; }
+    bool Chillzone::Grid() const { return state_ && state_->grid; }
+    bool Chillzone::Viewing() const { return state_ && state_->viewing; }
+    D2D1_RECT_F Chillzone::Bounds() const { return state_ ? state_->panel : D2D1_RECT_F{}; }
 
-    bool Chillzone::Draw(ID2D1RenderTarget* rt, D2D1_RECT_F bounds, float scale, float opacity)
+    void Chillzone::ResetPosition()
+    {
+        if(state_ && state_->ready) state_->view->PostWebMessageAsString(L"reset");
+    }
+
+    bool Chillzone::Key(WPARAM key)
+    {
+        if(!state_ || !state_->ready || !state_->active) return false;
+        const wchar_t* command=nullptr;
+        if(key=='M') command=L"key M";
+        else if(key==VK_ESCAPE && (state_->pressed || Viewing())) command=L"key ESCAPE";
+        else if(Viewing() && key==VK_F11) command=L"key F11";
+        else if(Viewing() && key=='F') command=L"key F";
+        if(command) state_->view->PostWebMessageAsString(command);
+        return command || Viewing();
+    }
+
+    void Chillzone::Decorate(MenuTravel& menu) const
+    {
+        if (!state_) return;
+        menu.video=state_->video;
+        for(int i=1;i<=2;i++) menu.portals[i]=state_->layout.portals[i];
+        menu.pages[1]=state_->layout.pages[1];
+        std::copy_n(state_->layout.tiles,12,menu.tiles);
+        std::copy_n(state_->layout.fixedViews,12,menu.fixedViews);
+    }
+
+    bool Chillzone::Draw(ID2D1RenderTarget* rt, D2D1_RECT_F bounds, float scale, float opacity, float pace,
+                         bool fullscreen, float flightRight)
     {
         if (!state_ || !state_->active || !state_->ready || state_->failed) return false;
         auto& state = *state_;
         const int percent = static_cast<int>(std::lround(100.0f * opacity));
-        if (percent != state.opacityPercent &&
-            SUCCEEDED(state.view->PostWebMessageAsString((L"opacity " + std::to_wstring(percent)).c_str())))
-            state.opacityPercent = percent;
+        const int speed=static_cast<int>(std::lround(100.0f*pace));
+        const float orbit=std::clamp(.24f*(bounds.bottom+bounds.top-48),166.f,220.f);
+        const bool narrow=bounds.right+bounds.left-12<=1410;
+        const float gridLeft=std::max(0.f,flightRight+5.f-bounds.left);
+        state.fullscreen=fullscreen;
+        wchar_t config[120];
+        swprintf_s(config,L"layout %d %d %.3f %d %.3f %d",percent,speed,gridLeft,fullscreen,orbit,narrow);
+        if (state.configuration!=config && SUCCEEDED(state.view->PostWebMessageAsString(config))) state.configuration=config;
+        if (state.sentTime!=state.requestTime) {
+            if(state.requestTime>=0) state.view->PostWebMessageAsString((L"time "+std::to_wstring(state.requestTime)).c_str());
+            state.sentTime=state.requestTime;
+        }
         const auto px = [scale](float value) { return static_cast<LONG>(std::lround(value * scale)); };
         const RECT rect{ px(bounds.left), px(bounds.top), px(bounds.right), px(bounds.bottom) };
         if (!state.buffer || !EqualRect(&rect, &state.rect) || state.scale != scale)
         {
-            state.failed = FAILED(state.Resize(rect, scale));
+            state.failed = FAILED(state.Resize(rect, scale, orbit, narrow));
             return false;
         }
-        if (state.mask.empty()) return false;
+        if (state.mask.empty() || state.drawTime!=state.requestTime) return false;
         if (!state.bitmap)
         {
             const auto format = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
-            if (FAILED(rt->CreateBitmap(D2D1::SizeU(state.width, state.height), D2D1::BitmapProperties(format), &state.bitmap)))
+            if (FAILED(rt->CreateBitmap(D2D1::SizeU(state.imageWidth, state.imageHeight), D2D1::BitmapProperties(format), &state.bitmap)))
                 return false;
             state.dirty = true;
         }
         if (state.dirty)
         {
-            if (FAILED(state.bitmap->CopyFromMemory(nullptr, state.mask.data(), state.width * 4))) return false;
+            if (FAILED(state.bitmap->CopyFromMemory(nullptr, state.mask.data(), state.imageWidth * 4))) return false;
             state.dirty = false;
         }
-        rt->DrawBitmap(state.bitmap.Get(), bounds, 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        rt->DrawBitmap(state.bitmap.Get(), state.image, 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
         return true;
+    }
+
+    bool Chillzone::HitTest(float x,float y) const
+    {
+        if(!state_ || !state_->active) return false;
+        const auto& state=*state_;
+        const auto& pager=state.layout.portals[2];
+        const auto over=[&](const D2D1_RECT_F& r) { return x>=r.left && x<r.right && y>=r.top && y<r.bottom; };
+        return over(state.panel) || std::any_of(state.hit.begin(),state.hit.end(),over) ||
+               (pager.stride>0 && x>=pager.x && x<pager.x+2*pager.stride && y>=pager.y-21 && y<pager.y+41);
     }
 
     bool Chillzone::Mouse(UINT message, WPARAM keys, LPARAM coordinates)
     {
         if (!state_ || !state_->active || !state_->buffer) return false;
         auto& state = *state_;
+        if (state.pressed && GetCapture()!=state.window) {
+            // A system picker or a task switch may consume button-up.
+            state.pressed=false;
+            state.view->PostWebMessageAsString(L"cancel");
+        }
         POINT point{ GET_X_LPARAM(coordinates), GET_Y_LPARAM(coordinates) };
         if (message == WM_MOUSEWHEEL) ScreenToClient(state.window, &point);
-        if (!state.pressed && !PtInRect(&state.rect, point))
+        if (!state.pressed && !state.viewing && (!PtInRect(&state.rect, point) || !HitTest(point.x/state.scale,point.y/state.scale)))
         {
             if (state.hovered) state.composition->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
                 COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, {});

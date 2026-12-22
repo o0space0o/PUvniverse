@@ -1,6 +1,8 @@
 // Composite the particle interface after the scene has been tone mapped.
 Texture2D<float4> InterfaceMask : register(t0);
 Texture2D<float4> Scene : register(t1);
+Texture2D<float4> MenuLight : register(t2);
+Texture2D<float4> PortalSky : register(t3);
 SamplerState LinearClamp : register(s0);
 
 cbuffer InterfaceFrame : register(b3)
@@ -10,12 +12,25 @@ cbuffer InterfaceFrame : register(b3)
     float4 dock; // title icon center in DIPs, progress and current panel
     float4 videoBounds;
     float2 videoRadii;
+    float menuLightGain;
+    float hasPortalSky;
     float4 electronBounds;
     float4 electronDrive; // flow, pulse, drive, swell
     float4 electronTone;  // bass, mids, treble, brightness
     float4 electronState; // spread, time, tumble phase, attack envelope
+    float4 electronStyle;
+    float4 portalRows[3];
+    float4 moving[3];
+    float4 gridRects[12];
+    float4 fixedViews[12];
+    float4 pageRows[3];
+    float4 pageCounts;
 };
 
+#define PORTAL_ONLY
+#include "../Shared/Black hole.hlsl"
+#include "../Shared/Portals.hlsl"
+#include "../Shared/Transfer.hlsl"
 #include "../Shared/Electron.hlsl"
 
 struct Vertex
@@ -31,20 +46,53 @@ float RandomCell(float2 position)
     return frac((q.x + q.y) * q.z);
 }
 
+bool Pinned(float2 p)
+{
+    [loop] for (int i=0;i<12 && fixedViews[i].z>0;i++)
+        if(all(p>=fixedViews[i].xy) && all(p<fixedViews[i].zw)) return true;
+    return false;
+}
+
+float3 PageLight(float3 sky,float2 p,float4 row,float count)
+{
+    if (count < 1 || abs(p.y-row.y)>15) return sky;
+    float slot=floor((p.x-row.x)/row.z);
+    if(slot<0 || slot>=count) return sky;
+    float2 center=float2(row.x+(slot+.5)*row.z,row.y);
+    float radius=.63*min(1.0,row.z/36.0);
+    if(abs(p.x-center.x)>24*radius) return sky;
+    return PortalLight(sky,center+(p-center)/radius,row,surface.w,count);
+}
+
 float4 ParticleInterfacePS(Vertex vertex) : SV_Target
 {
     float3 scene = Scene.SampleLevel(LinearClamp, vertex.uv, 0).rgb;
     if (all(vertex.position.xy >= menuBounds.xy) && all(vertex.position.xy < menuBounds.zw))
         return float4(scene, 1.0);
+    if ((all(vertex.position.xy >= moving[0].xy) && all(vertex.position.xy < moving[0].zw)) ||
+        (all(vertex.position.xy >= moving[1].xy) && all(vertex.position.xy < moving[1].zw)) ||
+        (all(vertex.position.xy >= moving[2].xy) && all(vertex.position.xy < moving[2].zw) && !Pinned(vertex.position.xy)))
+        return float4(scene, 1.0);
     const float pitch = max(1.55, 1.60 * surface.z);
     const float2 cell = floor(vertex.position.xy / pitch);
     const float2 anchor = (cell + 0.5) * pitch;
     const float4 pixel = InterfaceMask.SampleLevel(LinearClamp, vertex.uv, 0);
+    const float4 sample = InterfaceMask.SampleLevel(LinearClamp, anchor / surface.xy, 0);
+    if (all(vertex.position.xy >= electronBounds.xy) && all(vertex.position.xy < electronBounds.zw))
+    {
+        const float2 orbitSize = max(electronBounds.zw - electronBounds.xy, float2(1.0, 1.0));
+        const float2 orbitUv = (vertex.position.xy - electronBounds.xy) / orbitSize;
+        const float2 q = float2(orbitUv.x * 2.0 - 1.0, 1.0 - orbitUv.y * 2.0);
+        const float4 field = ElectronField(q, 2.0 / orbitSize, electronDrive, electronTone, electronState, electronStyle);
+        scene = saturate(scene * (1.0 - 0.82 * field.a) + field.rgb);
+    }
+    // Keep title halos and electron overlays. Skip all ink and grid work over open sky.
+    if (pixel.a == 0.0 && sample.a == 0.0 && vertex.position.y >= 48.0 * surface.z)
+        return float4(scene, 1.0);
     // Opaque surfaces keep their grain and ink steady while the scene moves.
     const float coverage = smoothstep(0.96, 1.0, pixel.a);
     const float phase = RandomCell(cell) * 6.2831853 + surface.w * 2.5 * (1.0 - coverage);
     const float2 offset = float2(cos(phase), sin(phase)) * pitch * 0.10;
-    const float4 sample = InterfaceMask.SampleLevel(LinearClamp, anchor / surface.xy, 0);
     const float3 luma = float3(0.2126, 0.7152, 0.0722);
     const float ink = dot(sample.rgb, luma) / max(sample.a, 0.001);
     const float glyph = smoothstep(0.21, 0.54, ink);
@@ -54,6 +102,17 @@ float4 ParticleInterfacePS(Vertex vertex) : SV_Target
     const float2 center = anchor + offset;
     const float distance = max(abs(vertex.position.x - center.x), abs(vertex.position.y - center.y));
     const float footprint = 1.0 - smoothstep(pitch * 0.29, pitch * 0.54, distance);
+    [loop] for (int tileIndex=0;tileIndex<12;tileIndex++)
+    {
+        float4 tile=gridRects[tileIndex];
+        if (tile.z<=0) break;
+        if (all(vertex.position.xy>=tile.xy) && all(vertex.position.xy<tile.zw))
+        {
+            float2 edge=min(vertex.position.xy-tile.xy,tile.zw-vertex.position.xy);
+            if(length(max(7.0*surface.z-edge,0))<=7.0*surface.z)
+                return float4(lerp(pixel.rgb,sample.rgb,.24)*(.87+.16*footprint),1.0);
+        }
+    }
     if (all(vertex.position.xy >= videoBounds.xy) && all(vertex.position.xy < videoBounds.zw))
     {
         // Preserve the feed's own colors, including faces and bright screen content.
@@ -62,19 +121,15 @@ float4 ParticleInterfacePS(Vertex vertex) : SV_Target
         if (dot(corner, corner) <= 1.0)
             return float4(lerp(pixel.rgb, sample.rgb, 0.24) * (0.87 + 0.16 * footprint), 1.0);
     }
-    if (all(vertex.position.xy >= electronBounds.xy) && all(vertex.position.xy < electronBounds.zw))
-    {
-        // Procedural 3D electron cloud, composited like the Web final pass.
-        const float2 orbitSize = max(electronBounds.zw - electronBounds.xy, float2(1.0, 1.0));
-        const float2 orbitUv = (vertex.position.xy - electronBounds.xy) / orbitSize;
-        const float2 q = float2(orbitUv.x * 2.0 - 1.0, 1.0 - orbitUv.y * 2.0);
-        const float4 field = ElectronField(q, 2.0 / orbitSize, electronDrive, electronTone, electronState);
-        scene = saturate(scene * (1.0 - 0.82 * field.a) + field.rgb);
-    }
-    // Hover labels and seek times share the lower edge of the orbit.
-    if (pixel.a == 0.0 && sample.a == 0.0 && vertex.position.y >= 48.0 * surface.z)
-        return float4(scene, 1.0);
-    const float3 backdrop = lerp(scene, float3(0.026, 0.040, 0.075), coverage);
+    float3 backdrop = lerp(scene, float3(0.026, 0.040, 0.075), coverage);
+    // Cover a whole label with the same light response while shielding the
+    // bright cores between strokes. Video bypasses the glass treatment above.
+    const float underGlass = smoothstep(0.06, 0.19, pixel.a);
+    const float glare = max(max(backdrop.r, backdrop.g), backdrop.b);
+    const float light = dot(MenuLight.SampleLevel(LinearClamp, vertex.uv, 0).rgb, luma);
+    const float adapt = underGlass * smoothstep(0.002, 0.047, light * menuLightGain);
+    const float peak = underGlass * smoothstep(0.14, 0.98, glare);
+    backdrop /= 1.0 + 1.85 * peak + adapt * (0.64 + 0.82 * peak);
     float3 background = backdrop * (1.0 - darkBed.a) + darkBed.rgb;
     const float brightness = dot(background, luma);
     if (vertex.position.y < 48.0 * surface.z && pixel.a < 0.45)
@@ -102,12 +157,19 @@ float4 ParticleInterfacePS(Vertex vertex) : SV_Target
     const float edge = saturate(length(sample.rgb - pixel.rgb) * 2.8);
     const float fine = smoothstep(0.25, 0.55, pixelInk);
     const float3 pixelColor = pixel.rgb / max(pixel.a, 0.001);
-    const float3 lightInk = max(pixelColor, float3(0.65, 0.72, 0.86));
+    const float3 lightInk = max(pixelColor, float3(0.65, 0.72, 0.86) + adapt * float3(0.14, 0.11, 0.08));
     const float3 highContrast = lerp(lightInk, float3(0.055, 0.074, 0.13), smoothstep(0.55, 0.78, brightness));
     const float3 pixelParticle = lerp(pixelColor, highContrast,
         fine * max(0.58 + 0.20 * edge, smoothstep(0.40, 0.68, brightness)));
     const float3 fineParticles = lerp(backdrop, pixelParticle, saturate(pixel.a));
-    return float4(lerp(particles, fineParticles, saturate(0.24 + 0.39 * fine + 0.29 * edge)), 1.0);
+    float3 result = lerp(particles, fineParticles, saturate(0.24 + 0.39 * fine + 0.29 * edge));
+    if (vertex.position.y < 48.0 * surface.z) return float4(result, 1.0);
+    result = PortalLight(result, vertex.position.xy / surface.z, portalRows[0], surface.w, 4.0);
+    result = PortalLight(result, vertex.position.xy / surface.z, portalRows[1], surface.w, 5.0);
+    result = PortalLight(result, vertex.position.xy / surface.z, portalRows[2], surface.w, 2.0);
+    [unroll] for(int i=0;i<3;i++)
+        result=PageLight(result,vertex.position.xy/surface.z,pageRows[i],pageCounts[i]);
+    return float4(result, 1.0);
 }
 
 struct MenuPoint
@@ -143,6 +205,18 @@ MenuPoint MenuVS(uint id : SV_VertexID)
     float4 ink = InterfaceMask.Load(int3(origin, 0));
     output.ink = 0;
     output.position = float4(2, 2, 0, 1);
+    if (abs(dock.w) > 1.5)
+    {
+        float2 at = Transfer(origin / surface.z, dock.xy, dock.z, seed, sign(dock.w));
+        if (ink.a < 0.01 || length(at - dock.xy) < 5.6 || Pinned(origin) || Pinned(at*surface.z)) return output;
+        output.position = float4(at * surface.z / surface.xy * float2(2,-2) + float2(-1,1), 0, 1);
+        float fall = smoothstep(.03,.78,abs(dock.z));
+        float light = smoothstep(.07,.55,max(ink.r,max(ink.g,ink.b)));
+        ink *= lerp(1.,lerp(.035,.95,light),fall);
+        ink.rgb = lerp(ink.rgb,float3(.23,.65,1.)*ink.a,fall*.55);
+        output.ink=ink*(1.-.78*(1.-smoothstep(13.,31.,abs(at.y-dock.y-28.)))*fall);
+        return output;
+    }
     if (ink.a < 0.01 || (t > 0.997 && seed > 0.006)) return output;
     float k = frac(seed * 1831.77);
     float2 outline = IconPoint(k, cell.y);

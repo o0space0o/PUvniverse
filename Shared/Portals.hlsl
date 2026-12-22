@@ -46,7 +46,8 @@ float3 PortalLight(float3 sky, float2 coord, float4 row, float time, float count
 #elif !defined(GL_ES)
     float2 radial = coord - center;
     float2 bent = coord - radial * (50.0 / max(dot(radial,radial), 6.0));
-    sky = lerp(sky, Scene.SampleLevel(LinearClamp,bent*surface.z/surface.xy,0).rgb,edge*.58);
+    float3 behind = max(PortalSky.SampleLevel(LinearClamp, bent * surface.z / surface.xy, 0).rgb, 0.0);
+    sky = lerp(sky, sqrt(behind / (1.0 + behind)), edge * 0.58 * hasPortalSky);
 #endif
     float3 stars = sky * (0.09 + 0.91 * smoothstep(6.0, 17.0, r));
     return lerp(sky, (stars + disk * (0.25 + 0.58 * dotMask) + float3(0.31,0.64,1.0) *

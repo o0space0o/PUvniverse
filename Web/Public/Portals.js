@@ -283,7 +283,7 @@ export class Portals {
     });
   }
 
-  update(dt,reduced,hidden,roomTransition) {
+  update(dt,reduced,hidden,roomTransition,panels) {
     this.moving = false;
     return this.panels.map(state => {
       const {host,nav,side,slot,next} = state;
@@ -304,11 +304,13 @@ export class Portals {
       }
       if (state.elapsed<1) host.dataset.passage=String(Math.min(1,5*Math.min(state.elapsed,1-state.elapsed)));
       else if (host.dataset.passage) delete host.dataset.passage;
-      if(!this.settings.touring && host.dataset.covered==="true") {host.inert=true; return null;}
       if (host.hidden || hidden || (side && roomTransition)) return null;
       if (state.elapsed===1) state.tick?.();
+      panels.position(host);
+      if(!this.settings.touring && host.dataset.covered==="true") {host.inert=true; return null;}
       const box = bounds(host);
-      const stride = (box.width-20)/nav.children.length;
+      const rail = bounds(nav);
+      const stride = rail.width/nav.children.length;
       const over = [...nav.children].findIndex(b => b.matches(":hover,:focus-visible"));
       const t = state.elapsed;
       const active=t<1 && !state.trip?slot:over;
@@ -327,9 +329,9 @@ export class Portals {
       const aim=targetRow?.row;
       const bottom=Math.min(clip.bottom,box.bottom+2);
       if (bottom<=y) return null;
-      return {row:[box.left+10,box.top+31,stride,hot],pages,list,
+      return {row:[rail.left,box.top+31,stride,hot],pages,list,
         x:box.left-1,y,width:box.width+2,height:bottom-y,
-        xEnd:aim ? aim[0]+(aim[3]-.5)*aim[2] : box.left+10+(slot+.5)*stride,
+        xEnd:aim ? aim[0]+(aim[3]-.5)*aim[2] : rail.left+(slot+.5)*stride,
         yEnd:aim ? aim[1] : box.top+31,
         progress:t<.5?2*t:2*t-2,zone:state.reverse?-2:2};
     });

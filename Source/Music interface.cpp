@@ -17,7 +17,7 @@ namespace star
     // parameters use slow envelopes (attack about 0.35 s, release about 0.65 s)
     // so transients swell the cloud instead of snapping it, and the beat decays
     // continuously across onsets. Mirrors Web/Public/Music.js orbitFrame.
-    void Interface::ComputeElectronFrame(float delta)
+    void ElectronMotion::Advance(float delta,const Music& music_,bool particleMotion_,const Settings& s)
     {
         const auto& bands = music_.Bands();
         const auto glide = [&](size_t slot, float target, float attack, float release)
@@ -31,14 +31,14 @@ namespace star
             state += (target - state) * (1.0f - std::exp(-delta / (target > state ? attack : release)));
             return state;
         };
-        const float sBass = glide(0, particleMotion_ ? bands[0] : 0.0f, 0.35f, 0.65f);
-        const float sMids = glide(1, particleMotion_ ? bands[1] : 0.0f, 0.35f, 0.65f);
-        const float sTreble = glide(2, particleMotion_ ? bands[2] : 0.0f, 0.30f, 0.60f);
-        const float sLevel = glide(3, particleMotion_ ? music_.Loudness() : 0.0f, 0.35f, 0.65f);
+        const float sBass = glide(0, particleMotion_ ? bands[0]*s.bassGain*s.sensitivity : 0.0f, 0.35f, 0.65f);
+        const float sMids = glide(1, particleMotion_ ? bands[1]*s.sensitivity : 0.0f, 0.35f, 0.65f);
+        const float sTreble = glide(2, particleMotion_ ? bands[2]*s.trebleGain*s.sensitivity : 0.0f, 0.30f, 0.60f);
+        const float sLevel = glide(3, particleMotion_ ? music_.Loudness()*s.sensitivity : 0.0f, 0.35f, 0.65f);
         const float sBright = glide(4, particleMotion_ ? music_.Brightness() : 0.0f, 0.45f, 0.80f);
-        const float sWidth = glide(5, particleMotion_ ? music_.StereoWidth() : 0.0f, 0.50f, 0.80f);
+        const float sWidth = glide(5, particleMotion_ ? music_.StereoWidth()*s.widthGain : 0.0f, 0.50f, 0.80f);
         const float age = std::min(1.0f, music_.PulseAge() / 0.56f);
-        const float onset = particleMotion_ ? music_.PulseStrength() : 0.0f;
+        const float onset = particleMotion_ ? music_.PulseStrength()*s.beatGain : 0.0f;
         const float rise = std::clamp(age / 0.22f, 0.0f, 1.0f);
         const float fall = std::clamp((age - 0.24f) / 0.76f, 0.0f, 1.0f);
         const float envelope = onset * (rise * rise * (3.0f - 2.0f * rise)) * (1.0f - fall * fall * (3.0f - 2.0f * fall));
@@ -52,11 +52,11 @@ namespace star
         if (particleMotion_)
         {
             musicTime_ += delta;
-            electronFlow_ += delta * (0.42f + 3.65f * drive + 2.20f * electronBeat_);
-            electronTurn_ += delta * (0.075f + 0.30f * swell + 0.37f * electronBeat_);
+            electronFlow_ += delta * s.flow * (0.42f + 3.65f * drive + 2.20f * electronBeat_);
+            electronTurn_ += delta * s.tumble * (0.075f + 0.30f * swell + 0.37f * electronBeat_);
         }
         electronFrame_ = { static_cast<float>(electronFlow_), electronBeat_, drive, swell, sBass, sMids, sTreble, sBright,
-            spread, static_cast<float>(musicTime_), static_cast<float>(electronTurn_), envelope };
+            spread, static_cast<float>(musicTime_), static_cast<float>(electronTurn_), envelope, s.glow,s.hue,0,0 };
     }
 
     float Interface::MusicOrbitSize(float height)
@@ -69,10 +69,10 @@ namespace star
         const float size = MusicOrbitSize(viewHeight_);
         const float center = viewWidth_ * 0.5f;
         const float left = center - kLeftWidth * 0.5f;
-        const float top = viewHeight_ - size - 59.0f;
+        const float top = viewHeight_ - GutterY() - size - 59.0f;
         const float y = top + size + 14.0f;
-        const float row = center - 105.5f;
-        ComputeElectronFrame(deltaTime);
+        const float row = center - 112.5f;
+
 
         const auto stroke = [&](float x0, float y0, float x1, float y1, uint32_t color, float weight = 1.35f)
         {
@@ -119,10 +119,10 @@ namespace star
             stroke(play - 3.0f, y + 4.0f, play - 3.0f, y - 4.0f, cyan);
         }
 
-        const float repeat = button(kIdMusicRepeat, 87.0f, 42.0f);
+        const float repeat = button(kIdMusicRepeat, 87.0f, 56.0f);
         const auto mode = music_.RepeatMode();
         const uint32_t repeatInk = mode == Music::Repeat::off ? soft : cyan;
-        const float rx = repeat - 11.0f;
+        const float rx = repeat - 15.0f;
         stroke(rx - 4.0f, y - 3.0f, rx + 4.0f, y - 3.0f, repeatInk);
         stroke(rx + 2.0f, y - 5.0f, rx + 4.0f, y - 3.0f, repeatInk);
         stroke(rx + 4.0f, y - 3.0f, rx + 2.0f, y - 1.0f, repeatInk);
@@ -130,9 +130,9 @@ namespace star
         stroke(rx - 2.0f, y + 5.0f, rx - 4.0f, y + 3.0f, repeatInk);
         stroke(rx - 4.0f, y + 3.0f, rx - 2.0f, y + 1.0f, repeatInk);
         const wchar_t* modeLabel = mode == Music::Repeat::one ? L"One" : mode == Music::Repeat::all ? L"All" : L"Off";
-        DrawText(rt, modeLabel, smallFormat_.Get(), D2D1::RectF(repeat - 1.0f, y - 10.0f, repeat + 20.0f, y + 10.0f), repeatInk);
+        DrawText(rt, modeLabel, segmentFormat_.Get(), D2D1::RectF(repeat - 5.0f, y - 10.0f, repeat + 24.0f, y + 10.0f), repeatInk);
 
-        const float volume = button(kIdMusicMute, 129.0f, 28.0f);
+        const float volume = button(kIdMusicMute, 143.0f, 28.0f);
         const uint32_t volumeInk = music_.Muted() ? 0xFFAA9B : soft;
         stroke(volume - 5.0f, y - 2.0f, volume - 2.0f, y - 2.0f, volumeInk);
         stroke(volume - 5.0f, y - 2.0f, volume - 5.0f, y + 2.0f, volumeInk);
@@ -158,7 +158,7 @@ namespace star
                 rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumb, cy), 2.4f, 2.4f), brush);
         };
 
-        slider(kIdMusicVolume, row + 166.0f, row + 202.0f, y, music_.Volume(), true);
+        slider(kIdMusicVolume, row + 180.0f, row + 216.0f, y, music_.Volume(), true);
         const float duration = music_.Duration();
         const float position = capturedId_ == kIdMusicSeek ? duration * musicScrub_ : music_.Position();
         slider(kIdMusicSeek, left + 18.0f, left + kLeftWidth - 18.0f, y + 21.5f,

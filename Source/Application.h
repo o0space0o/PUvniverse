@@ -56,6 +56,7 @@ namespace star
         HWND window_ = nullptr;
         bool systemsReady_ = false;
         bool openingStarted_ = false;
+        bool musicStarted_ = false;
         float openingProgress_ = 0.0f;
         bool running_ = true;
         bool inSizeMove_ = false;
@@ -76,6 +77,7 @@ namespace star
         Camera camera_;
         Universe universe_;
         Settings settings_;
+        std::optional<FlightSnapshot> guidePose_;
         FlightInput flightInput_;
 
         double universeTime_ = 0.0;

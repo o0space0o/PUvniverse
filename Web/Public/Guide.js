@@ -13,12 +13,6 @@ function program() {
   const step=(page,title,help,leaf=0,id)=>steps.push({page,title,help,leaf,id});
   const section=page=>controls.filter(c=>c[0]===page).forEach(([,id,title],i)=>step(page,title,hints[id],pageFor(page,i),id));
   for(const [page,leaf,id,title,help] of tour) {
-    if(page==="Universe" && leaf!==undefined) {
-      step(page,"Keep an environment","New environment starts a fresh flight. Save environment keeps its seeds and object rates. Load environment brings it back.");
-      continue;
-    }
-    if(page==="Room" && steps.at(-1)?.page==="Universe")
-      step("Universe","Transfer settings","Use Export settings or Import settings here. Files from other app versions may be incompatible.");
     if(leaf===undefined) section(page);
     else step(page==="Home"?"":page,title,help,leaf,id==="none"?undefined:id);
   }
@@ -227,7 +221,10 @@ export class Guide {
     if(!id || t<.82) return;
     // Show one stable alternate value without a moving sweep under reduced motion.
     const wave=this.reduced.matches ? Number(t>=1.6 && t<4.2) : Math.sin(Math.PI*Math.min(1,(t-.82)/4.3))**2;
-    if(id==="spread") {
+    if(id==="moveMenu") {
+      this.scene.panels.demo=wave;
+      this.reset=()=>{this.scene.panels.demo=0;};
+    } else if(id==="spread") {
       this.scene.chillzone.setSpread(wave>.24);
       this.reset=()=>this.scene.chillzone.setSpread(false);
     } else if(id==="palette") {

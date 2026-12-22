@@ -4,6 +4,7 @@
 #include <wrl/client.h>
 
 #include <array>
+#include <string>
 #include <future>
 #include <vector>
 
@@ -14,6 +15,22 @@ namespace star
     public:
         enum class Repeat { off, one, all };
 
+        struct Entry {
+            std::wstring title, key, path;
+            int resource{};
+            float duration{};
+        };
+        Music();
+        int Count() const { return int(queue_.size()); }
+        int Index() const { return track_; }
+        const Entry& At(int i) const { return queue_.at(i); }
+        void Pick(int index);
+        void Edit(int command);
+        void PlayNext(int index);
+        bool AddLocal(const std::wstring& path,const std::wstring& expected={});
+        bool LoadList(const std::wstring& path);
+        bool SaveList(const std::wstring& path) const;
+        void Restore();
         ~Music();
         void Play();
         void Update(float delta, bool visualize, bool scrubbing = false);
@@ -40,7 +57,6 @@ namespace star
         float PulseAge() const { return pulseAge_; }
         float PulseStrength() const { return pulseStrength_; }
 
-    private:
         struct Audio
         {
             std::vector<short> samples;
@@ -48,8 +64,13 @@ namespace star
             size_t Frames() const { return samples.size() / format.nChannels; }
         };
 
-        static Audio Decode(int resource);
-        static Audio ReadAudio(int resource);
+        static Audio Decode(Entry entry);
+        void AnalyzeAt(const Audio& audio, float position);
+    private:
+        friend class GuideCapture;
+        float clipDuration_ = 0.0f;
+        static Audio ReadAudio(const Entry& entry);
+        void Smooth(float delta);
         void Prepare();
         void StartVoice();
         void DestroyVoice();
@@ -58,13 +79,10 @@ namespace star
         void Measure(const Audio& audio);
         void ResetSpectrum();
 
-        static constexpr size_t trackCount =
-#define PUV_TRACK(resource, title, file) 1 +
-#include "../Shared/Music tracks.inc"
-#undef PUV_TRACK
-            0;
-        std::array<Audio, trackCount> tracks_;
-        std::array<std::future<Audio>, trackCount> loading_;
+        std::vector<Entry> queue_;
+        std::wstring pendingKey_;
+        std::future<Audio> loading_;
+        Audio current_;
         Microsoft::WRL::ComPtr<IXAudio2> engine_;
         IXAudio2MasteringVoice* output_ = nullptr;
         IXAudio2SourceVoice* voice_ = nullptr;

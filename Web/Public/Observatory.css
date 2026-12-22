@@ -41,7 +41,7 @@ a { text-decoration: none; }
 }
 
 /* The scene can fill any screen. Only the controls have a maximum span. */
-#observatory:has(.interface[hidden]) { min-width: 0; min-height: 0; }
+#observatory:has(.interface[hidden], #feed:not([hidden])) { min-width: 0; min-height: 0; }
 .view-scroll {
   position: fixed; z-index: 8; opacity: 0; margin: 0; padding: 0; border: 0;
   appearance: none; cursor: grab; touch-action: none; direction: ltr;
@@ -82,6 +82,8 @@ h1 { font: 680 15px Oxanium, "Segoe UI", sans-serif; white-space: nowrap; }
 /* The header stays still during portal travel. All content below it flows
    naturally so a page built while hidden still opens at its full height. */
 .panel {
+  --wing: clamp(0px, 50vw - 480px, 36px);
+  --curve: calc(33px + var(--wing)*.75);
   position: absolute;
   top: var(--edge-inset);
   pointer-events: auto;
@@ -91,14 +93,14 @@ h1 { font: 680 15px Oxanium, "Segoe UI", sans-serif; white-space: nowrap; }
   padding: 137px 17px 19px;
   row-gap: 11px;
 }
-.flight { inset-inline-start: var(--edge-inset); width: 292px; }
-.generator { inset-inline-end: var(--edge-inset); width: 308px; }
+.flight { inset-inline-start: var(--edge-inset); width: calc(292px + var(--wing)); padding-right:var(--curve); }
+.generator { inset-inline-end: var(--edge-inset); width: calc(308px + var(--wing)); padding-left:var(--curve); }
 #chillzone {
   position: absolute;
-  top: 8px;
+  top: 30px;
   right: 0;
-  width: 434px;
-  height: min(100% - 30px, 860px);
+  width: min(434px, 50% - 152px);
+  height: min(100% - 46px, 860px);
   pointer-events: none;
   overflow: visible;
 }
@@ -233,9 +235,41 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 .tools-row { display:grid; gap:8px 6px; align-items:center; }
 .tools > span { display:block; height:24px; line-height:24px; }
 
-.menu-search { position:absolute; inset:86px 17px auto; display:flex; align-items:center; gap:7px; height:30px; color:var(--soft); font-size:11.5px; }
+.menu-search { position:absolute; inset:86px 17px auto; display:flex; align-items:center; gap:15px; height:30px; color:var(--soft); font-size:11.5px; }
+.flight :is(.portals,.menu-search) { right:var(--curve); }
+.generator :is(.portals,.menu-search) { left:var(--curve); }
+.move-grip {
+  flex:none; width:108px; height:32px; padding:0; border:0; touch-action:none;
+  cursor:grab; user-select:none; -webkit-touch-callout:none;
+}
+.move-grip.held { cursor:grabbing; }
+#chillzone .move-grip { position:absolute; left:160px; top:-15px; }
+#quick {
+  position:absolute; z-index:7; opacity:0; display:grid; padding:8px;
+  width:min(216px, 100vw - 16px); max-height:calc(100dvh - 16px);
+  overflow:auto; scrollbar-width:none;
+}
+#quick button { height:30px; border:0; padding:0; }
+#quick :is([data-command=binaryStar],[data-command=still],[data-command=docks]) { margin-top:9px; }
+#feed {
+  position:absolute; inset:0; z-index:9; display:grid; opacity:0;
+  grid-template-rows:minmax(0,1fr) auto; gap:8px; padding-bottom:10px;
+}
+.feed-controls {
+  display:flex; flex-wrap:wrap; justify-content:center; gap:6px; justify-self:center;
+  padding:8px; max-width:calc(100vw - 16px); font-size:12px; font-weight:600;
+}
+.feed-controls button, .feed-controls label {
+  display:flex; width:auto; border:0; padding:0 10px; height:34px;
+  align-items:center; justify-content:center;
+}
+.feed-controls label { width:175px; padding:0 6px; justify-content:space-between; }
+.feed-controls .guest-audio { width:104px; }
+.feed-controls input { appearance:none; width:86px; height:30px; margin:0; touch-action:none; cursor:pointer; }
+.feed-controls input::-webkit-slider-thumb { appearance:none; width:12px; height:12px; }
+.feed-controls input::-moz-range-thumb { box-sizing:border-box; width:12px; height:12px; }
 .menu-search input, .tools input[type=text] { min-width:0; flex:1; height:30px; padding:0 10px; border:0; border-radius:8px; }
-.panel:has(.page-portals) { padding-top:124px; }
+.panel:has(.page-portals) { padding-top:131px; }
 .page-portals { display:flex; height:48px; align-items:stretch; }
 .page-portal {
   height:48px; flex:1 1 0; min-width:0; border:none; padding:0 0 5px;
@@ -299,4 +333,4 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
   --title-height:48px;
   --music-orbit:207px;
 }
-.recording #chillzone { height:786px; }
+.recording #chillzone { top:8px; height:786px; }

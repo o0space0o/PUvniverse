@@ -8,10 +8,13 @@ namespace star
 {
     namespace
     {
-        constexpr PaletteSet kPalettes[3] = {
+        constexpr PaletteSet kPalettes[] = {
             { { 0.055f, 0.235f, 1.000f }, { 0.500f, 0.780f, 1.000f }, { 1.000f, 0.370f, 0.090f }, { 1.000f, 0.170f, 0.380f } },
             { { 0.030f, 0.400f, 0.340f }, { 0.560f, 1.000f, 0.780f }, { 1.000f, 0.700f, 0.240f }, { 0.280f, 0.950f, 0.540f } },
             { { 0.240f, 0.110f, 0.860f }, { 1.000f, 0.600f, 0.540f }, { 1.000f, 0.290f, 0.060f }, { 1.000f, 0.120f, 0.290f } },
+            { {.016f,.085f,.73f}, {.30f,.71f,1}, {.19f,.43f,1}, {.54f,.22f,.92f} },
+            { {.027f,.44f,.83f}, {.83f,1,1}, {.39f,.66f,.96f}, {.06f,.96f,.94f} },
+            { {.13f,.06f,.75f}, {.79f,.66f,1}, {.86f,.25f,.54f}, {.60f,.18f,1} },
         };
 
         int FloorDiv(double value, double size)
@@ -66,8 +69,23 @@ namespace star
     {
         // Draw once per launch. Resets, quality changes and stills share this sky.
         std::random_device entropy;
-        particleSeed_ = entropy() & 0x7fffffffu;
-        regionSeed_ = entropy();
+        SetSeeds(entropy(),entropy());
+    }
+
+    void Universe::Configure(const Settings& settings, bool newSky)
+    {
+        if (newSky) { holes = settings.holes; pairs = settings.pairs; }
+        variation_ = settings.variation;
+        vary_ = settings.vary;
+        auto rgb = [](unsigned c) { return Vec3{ ((c>>16)&255)/255.f, ((c>>8)&255)/255.f, (c&255)/255.f }; };
+        custom_ = {rgb(settings.colors[0]),rgb(settings.colors[1]),rgb(settings.colors[2]),rgb(settings.colors[3])};
+    }
+
+    void Universe::SetSeeds(uint32_t particles, uint32_t regions)
+    {
+        particleSeed_ = particles & 0x7fffffff;
+        regionSeed_ = regions;
+        discoveries_.clear();
         cloudOrigin_ = { float(regionSeed_ & 1023u) / 16.0f - 32.0f,
                          float((regionSeed_ >> 10) & 2047u) / 32.0f - 32.0f,
                          float(regionSeed_ >> 21) / 32.0f - 32.0f };
@@ -77,7 +95,7 @@ namespace star
     int Universe::BiomeForSector(int sx, int sy, int sz) const
     {
         const int hash = RandomInt(SectorKey(sx, sy, sz) ^ regionSeed_, 7);
-        return hash % 3;
+        return hash % 6;
     }
 
     // Each 4,096-unit sector has its own colour signature. Adaptive sectors mix
@@ -87,13 +105,15 @@ namespace star
     PaletteSet Universe::SectorPalette(int biome, bool adaptive, int sx, int sy, int sz) const
     {
         const uint32_t sector = SectorKey(sx, sy, sz) ^ regionSeed_;
-        const PaletteSet& base = kPalettes[biome];
+        if (biome == 6 && !vary_) return custom_;
+        if (biome == 6) adaptive=true;
+        const PaletteSet& base = biome==6?custom_:kPalettes[biome];
         PaletteSet result = base;
         float range = 0.14f;
         if (adaptive)
         {
-            const int partner = (biome + 1 + (RandomInt(sector, 59) & 1)) % 3;
-            const float mix = 0.12f + 0.30f * Pick(sector, 60);
+            const int partner = (biome + 1 + RandomInt(sector, 59) % 5) % 6;
+            const float mix = variation_ * (0.12f + 0.30f * Pick(sector, 60));
             const PaletteSet& other = kPalettes[partner];
             result.cool = base.cool + (other.cool - base.cool) * mix;
             result.pale = base.pale + (other.pale - base.pale) * mix;
@@ -101,6 +121,7 @@ namespace star
             result.accent = base.accent + (other.accent - base.accent) * mix;
             range = 0.30f;
         }
+        range *= variation_;
         float bias[4];
         float total = 0.0f;
         for (int k = 0; k < 4; ++k)
@@ -121,7 +142,7 @@ namespace star
     {
         const int sx = FloorDiv(position.x, kSectorSize), sy = FloorDiv(position.y, kSectorSize), sz = FloorDiv(position.z, kSectorSize);
         const bool adaptive = palette == Palette::adaptive;
-        const int biome = adaptive ? BiomeForSector(sx, sy, sz) : static_cast<int>(palette);
+        const int biome = adaptive ? BiomeForSector(sx, sy, sz) : int(palette) - int(int(palette) > 3);
         target_ = SectorPalette(biome, adaptive, sx, sy, sz);
         active_ = target_;
     }
@@ -130,7 +151,7 @@ namespace star
     {
         const int sx = FloorDiv(position.x, kSectorSize), sy = FloorDiv(position.y, kSectorSize), sz = FloorDiv(position.z, kSectorSize);
         const bool adaptive = palette == Palette::adaptive;
-        const int biome = adaptive ? BiomeForSector(sx, sy, sz) : static_cast<int>(palette);
+        const int biome = adaptive ? BiomeForSector(sx, sy, sz) : int(palette) - int(int(palette) > 3);
         target_ = SectorPalette(biome, adaptive, sx, sy, sz);
         const float blend = 1.0f - std::exp(-deltaTime * 1.6f);
         active_.cool = active_.cool + (target_.cool - active_.cool) * blend;
@@ -168,9 +189,9 @@ namespace star
             }
         };
         const float abundance = Pick(regionSeed_, 42);
-        sites(base, 0.22f + 0.50f * abundance + (hole ? 0.0f : 0.25f));
+        sites(base, (0.22f + 0.50f * abundance + (hole ? 0.0f : 0.25f)) * (hole ? holes : pairs));
         // Rich skies have an independent second set of sites, offset in all axes.
-        if (abundance > 0.72f) sites(RandomInt(base, 43), (abundance - 0.72f) * 2.5f);
+        if (abundance > 0.72f) sites(RandomInt(base, 43), (abundance - 0.72f) * 2.5f * (hole ? holes : pairs));
         for (const auto& entry : discoveries_)
         {
             if (entry.kind != kind) continue;

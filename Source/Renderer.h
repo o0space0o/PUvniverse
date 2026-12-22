@@ -20,6 +20,10 @@ namespace star
 
         void RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime);
 
+        bool MovieTargets(Graphics& graphics, std::wstring& error);
+        void MovieFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe,
+            float time, const std::array<float,16>* electron);
+
         bool RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime,
             uint32_t width, uint32_t height, std::wstring& savedPath, std::wstring& error);
 
@@ -44,8 +48,11 @@ namespace star
             float shutterTravel[4];
             float binaryCenters[kSystemSlots][4];
             float binaryKeys[kSystemSlots / 4][4];
+            float stars[4], optics[4], gas[4], meteorRates[24];
         };
 
+        int lastRate_=-1;
+        float meteorRates_[24]{};
         struct alignas(16) PostConstants
         {
             float target[4];
@@ -54,12 +61,16 @@ namespace star
             float extras[4];
             HoleField holes;
             float holeBlur[4];
+            float grade[4];
+            float electron[16];
         };
 
         struct alignas(16) BloomConstants
         {
             float bloomParams[4];
         };
+
+        const std::array<float,16>* movieElectron_ = nullptr;
 
         struct Target2D
         {

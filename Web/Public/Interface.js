@@ -1,5 +1,5 @@
 import { bounds as box } from "./Layout.js";
-import { Chillzone } from "./Shared/Chillzone.js";
+import { Chillzone, arc, makeShade } from "./Shared/Chillzone.js";
 import { Music } from "./Music.js";
 import { drawTarget } from "./Targets.js";
 import { smoke } from "./Smoke.js";
@@ -190,6 +190,61 @@ function titleIcon(ctx, action, x, y, color, hidden) {
   }
 }
 
+function shortcuts(ctx, menu, time, opacity) {
+  const b=box(menu);
+  ctx.save();
+  rounded(ctx,b.x,b.y,b.width,b.height,14,"#061127","#91d5ff69",Math.min(.96,opacity+.38));
+  smoke(ctx,b.x,b.y,b.width,b.height,time,47);
+  ctx.beginPath();
+  ctx.roundRect(b.x,b.y,b.width,b.height,14);
+  ctx.clip();
+  ctx.textBaseline="middle";
+  for (const button of menu.children) {
+    const r=box(button),key=button.dataset.command;
+    const x=r.x+15,y=r.y+r.height/2;
+    const hot=button.matches(":hover,:focus-visible");
+    const color=hot ? ink : cyan;
+    if (["binaryStar","still","docks"].includes(key)) separator(ctx,r.x+4,r.y-4,r.width-8);
+    if (hot) rounded(ctx,r.x,r.y,r.width,r.height,8,"#4375bb45","#8edfff77");
+    if (button.hasAttribute("aria-checked")) {
+      const on=button.getAttribute("aria-checked")==="true";
+      rounded(ctx,x-8,y-5,16,10,5,on?"#437eff":"#34405a",on?"#84dfff":"#7186a8");
+      dot(ctx,x+(on?3:-3),y,3.2,ink);
+    } else if (key==="binaryStar" || key==="blackHole") {
+      drawTarget(ctx,key,{x:x-13,y:y-12,width:26,height:24},time,1,hot,false);
+    } else if (key==="docks") {
+      for (const i of [-1,1]) rounded(ctx,x+i*5-3,y-6,6,12,2,null,color);
+    } else if (key==="reset") {
+      ctx.beginPath();ctx.arc(x,y,6.6,-1.7,3.6);ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.stroke();
+      line(ctx,color,1.4,[x-9,y-1],[x-6,y-4],[x-3,y]);
+    } else titleIcon(ctx,key==="chillzone" && button.textContent!=="Chillzone" ? "universe" : key,x,y,color,false);
+    ctx.textAlign="left";
+    ctx.fillStyle=hot ? ink : "#d9e8ff";
+    ctx.font='560 12.5px Oxanium, "Segoe UI", sans-serif';
+    const shortcut=button.dataset.key;
+    ctx.fillText(button.textContent,r.x+33,y+.5,r.width-(shortcut?71:40));
+    if (shortcut) {
+      ctx.font='600 11px Oxanium, "Segoe UI", sans-serif';
+      ctx.textAlign="right";
+      ctx.fillStyle=hot ? cyan : soft;
+      ctx.fillText(shortcut,r.right-10,y+.5);
+    }
+  }
+  ctx.restore();
+}
+
+const backings = new WeakMap();
+function panelGlass(panel, w, h) {
+  let layer=backings.get(panel);
+  if (layer && layer.width===w && layer.height===h) return layer;
+  const style=getComputedStyle(panel);
+  const depth=Math.max(parseFloat(style.paddingLeft),parseFloat(style.paddingRight))-10;
+  layer=makeShade(h,w,depth);
+  layer.depth=depth;
+  backings.set(panel,layer);
+  return layer;
+}
+
 function panelBackground(ctx, panel, opacity, time) {
   const { x, y, width, height } = box(panel);
   const passage=Number(panel.dataset.passage || 0);
@@ -202,24 +257,36 @@ function panelBackground(ctx, panel, opacity, time) {
     ctx.rect(x,y+dock,width,height-dock);
     ctx.clip();
   }
-  for (let layer = 0; layer < 7; layer++) {
-    const spread = 2 + layer * 1.7;
-    const shadow = opacity * .06 * (1 - layer / 7) ** 1.65;
-    rounded(ctx, x - spread, y - spread + 4, width + 2 * spread, height + 2 * spread + 2, 16 + spread, `rgba(0,0,0,${shadow})`);
+  // Mirror the same sky-facing curve as Chillzone, never its labels or controls.
+  const left=panel.id==="flight";
+  const glass=panelGlass(panel,Math.round(width),Math.round(height));
+  ctx.save();
+  ctx.translate(left ? x+width : x,y);
+  if (left) ctx.scale(-1,1);
+  ctx.globalAlpha=opacity;
+  ctx.drawImage(glass,0,0,width,height);
+  ctx.globalAlpha=1;
+  smoke(ctx,0,0,width,height,time,left ? 0 : 257);
+  const edge=v=>4+arc(height,v)*glass.depth/165;
+  const tint=gradient(ctx,0,0,0,height,[[0,"#87edff00"],[.18,"#84dbffa0"],[.51,"#93beff37"],[.8,"#ba99ff91"],[1,"#c1aeff00"]]);
+  ctx.beginPath();
+  for(let v=0;v<=height;v+=3) ctx.lineTo(edge(v),v);
+  ctx.lineWidth=1.1;
+  ctx.strokeStyle=tint;
+  ctx.stroke();
+  for(const [v,color] of [[125,"#78ebff"],[height-78,"#c6a7ff"]]) {
+    dot(ctx,edge(v),v,6+.8*Math.cos(time*2+v),color+"25");
+    dot(ctx,edge(v),v,2.7,color);
+    dot(ctx,edge(v),v,1.3,ink);
   }
-  const fill = gradient(ctx, x, y, x + 34, y + height, [[0, "#101a31"], [.48, "#0a1225"], [1, "#060a17"]]);
-  const border = gradient(ctx, x, y, x + width, y + height, [[0, "#a8e6ff6b"], [.34, "#7aa8ff24"], [.70, "#9a8cff1f"], [1, "#ffffff12"]]);
-  ctx.globalAlpha = opacity;
-  rounded(ctx, x, y, width, height, 16, fill);
-  ctx.globalAlpha = 1;
-  smoke(ctx,x,y,width,height,time,panel.id==="flight" ? 0 : 257);
-  rounded(ctx, x + .5, y + .5, width - 1, height - 1, 16, null, border);
+  ctx.restore();
   if(passage>0) ctx.restore();
-  separator(ctx,x+18,y+76,width-36);
+  const bar=box(panel.querySelector(".menu-search"));
+  separator(ctx,bar.x,y+76,bar.width);
   for (const button of panel.querySelectorAll(".portal,.page-portal")) portalState(ctx,button,opacity);
   if (!panel.querySelector(".quality-group")) return;
   const quality = box(panel.querySelector(".quality-group"));
-  separator(ctx, x + 18, quality.bottom + 13, width - 36);
+  separator(ctx, quality.left, quality.bottom + 13, quality.width);
 }
 
 function flightGuide(ctx, guide, flight, opacity) {
@@ -381,8 +448,12 @@ export class ParticleInterface {
       }
     }
     this.zone.inert = this.universe.inert = true;
+    this.transition.progress = Math.max(0, 1 - Math.abs(1 - elapsed));
+  }
+
+  measureTravel() {
     const zone = this.menu === "chillzone";
-    const panel = box(zone ? this.zone : this.universe);
+    const panel = box(zone ? this.chillzone.controls : this.universe);
     const button = box(this.title.querySelector('[data-action="' + this.menu + '"]'));
     const clip = box(this.chrome);
     const pad = zone ? 0 : 13;
@@ -391,7 +462,7 @@ export class ParticleInterface {
     if (height <= 0) return;
     this.travel = { x: panel.x - pad, y, width: panel.width + 2 * pad, height, zone,
       xEnd: button.x + button.width / 2, yEnd: button.y + button.height / 2,
-      progress: Math.max(0, 1 - Math.abs(1 - elapsed)) };
+      progress: this.transition.progress };
   }
 
   move(element, target, dt) {
@@ -410,6 +481,10 @@ export class ParticleInterface {
     const ctx = this.context;
     ctx.setTransform(width / this.main.clientWidth, 0, 0, height / this.main.clientHeight, 0, 0);
     ctx.clearRect(0, 0, this.main.clientWidth, this.main.clientHeight);
+    if (this.viewer.active) {
+      this.viewer.draw(ctx,reduced ? 0 : time,opacity);
+      return this.canvas;
+    }
     if (visible(this.title)) {
       drawMark(ctx, box(this.title.querySelector("#mark")), time);
       for (const node of this.title.querySelectorAll("h1 [data-particles], .links [data-particles]")) text(ctx, node);
@@ -435,9 +510,17 @@ export class ParticleInterface {
       ctx.rect(clip.x, clip.y, clip.width, clip.height);
       ctx.clip();
       const flightPanel=this.main.querySelector("#flight");
-      const roomGrid=visible(this.zone) && this.chillzone.room.limit>1 &&
-        (this.chillzone.page===1 || this.chillzone.room.watched.length);
       const touring=this.guide && !this.guide.hidden;
+      const speed=this.music.settings.portalSpeed;
+      let roomFrame;
+      if (visible(this.zone)) {
+        roomFrame=this.chillzone.prepare(this.zone.clientWidth,this.zone.clientHeight,time,{
+          speed:touring && speed ? Math.max(1,speed) : speed, pagePortals:true
+        });
+        this.panels.position(this.zone,roomFrame.h*roomFrame.scale);
+      } else if (this.transition) this.panels.position(this.universe);
+      if (this.transition) this.measureTravel();
+      const roomGrid=roomFrame?.grid && (this.chillzone.page===1 || this.chillzone.room.watched.length || this.chillzone.gridTrip);
       const rightLesson=touring && this.guide.dataset.side==="1";
       const cover=rightLesson || !!roomGrid && box(this.zone).x-box(flightPanel).right<425;
       if (flightPanel.dataset.covered!==String(cover)) {
@@ -446,7 +529,7 @@ export class ParticleInterface {
       }
       for (const panel of this.chrome.querySelectorAll(".panel:not([hidden])"))
         if(panel===flightPanel?!cover:!touring || rightLesson) this.panel(panel, reduced ? Infinity : dt, flight, opacity, reduced ? 0 : time);
-      if (visible(this.zone)) {
+      if (roomFrame) {
         const rect = box(this.zone);
         ctx.save();
         ctx.translate(rect.x, rect.y);
@@ -455,11 +538,12 @@ export class ParticleInterface {
         const safeWidth=rect.x-deck.right-5;
         const space=inGrid && safeWidth<420 && !touring;
         const gridWidth=Math.max(0,space?rect.x-clip.left-12:touring?rect.x-box(this.guide).right-6:safeWidth);
-        this.chillzone.render(ctx, rect.width, rect.height, time, opacity, {
-          speed:touring && this.music.settings.portalSpeed ? Math.max(1,this.music.settings.portalSpeed) : this.music.settings.portalSpeed,
-          smoke,pagePortals:true,gridWidth,gridHeight:Math.min(rect.height-110,box(this.music.orbit).top-rect.top-8)
+        this.chillzone.render(ctx,roomFrame,time,opacity,{
+          smoke,gridWidth,gridY:clip.top+8-rect.top,
+          gridHeight:Math.min(rect.height-110,box(this.music.orbit).top-clip.top-16)
         });
         ctx.restore();
+        if (!touring) this.panels.paint(ctx,this.zone,opacity,reduced?0:time);
       }
       this.drawMusic(reduced);
       ctx.restore();
@@ -511,6 +595,7 @@ export class ParticleInterface {
     }
     if (orbits) ctx.drawImage(orbits, 0, 0, this.main.clientWidth, this.main.clientHeight);
     this.drawScrollbars();
+    if (!this.quick.root.hidden) shortcuts(ctx,this.quick.root,reduced ? 0 : time,opacity);
     return this.canvas;
   }
 
@@ -592,6 +677,7 @@ export class ParticleInterface {
   panel(panel, dt, flight, opacity, time) {
     const ctx = this.context;
     panelBackground(ctx, panel, opacity, time);
+    this.panels.paint(ctx,panel,opacity,time);
     for (const field of panel.querySelectorAll('input[type="search"],input[type="text"]')) {
       const {x,y,width,height}=box(field);
       const active=field===document.activeElement;

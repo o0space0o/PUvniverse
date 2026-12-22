@@ -1,6 +1,6 @@
 #pragma once
 
-#include <d2d1.h>
+#include "Graphics.h"
 #include <memory>
 
 namespace star
@@ -8,14 +8,23 @@ namespace star
     class Chillzone
     {
     public:
-        void Open(HWND window);
+        void Open(HWND window, int demo=-2);
+        void Spread(bool on);
+        void DemoTime(float seconds);
         void Close();
         void Shutdown();
         void ReleaseTarget();
-        bool Draw(ID2D1RenderTarget* target, D2D1_RECT_F bounds, float scale, float opacity);
+        bool Draw(ID2D1RenderTarget* target, D2D1_RECT_F bounds, float scale, float opacity, float pace,
+                  bool fullscreen=false, float flightRight=0);
+        bool Grid() const;
+        bool Viewing() const;
+        D2D1_RECT_F Bounds() const;
+        void ResetPosition();
+        bool Key(WPARAM key);
+        void Decorate(MenuTravel&) const;
+        bool HitTest(float x, float y) const;
         bool Mouse(UINT message, WPARAM keys, LPARAM coordinates);
         bool Typing() const;
-        D2D1_ROUNDED_RECT VideoPreview() const;
         bool Failed() const;
 
     private:

@@ -20,7 +20,7 @@ namespace star
         verdant = 1,
         ember = 2,
         adaptive = 3,
-        count = 4
+        deepBlue, glacier, violet, custom, count
     };
 
     struct QualityProfile
@@ -66,17 +66,19 @@ namespace star
 
     struct Settings
     {
-        Quality quality = Quality::ultra;
+#define PUV_CONTROL(page,id,label,low,high,initial) float id = float(initial);
+#include "../Shared/Controls.inc"
+#undef PUV_CONTROL
+        double cloudTime = 0;
+        bool vary = false;
+        unsigned colors[4] = {0x2149ff,0xaedfff,0xff963a,0xff4180};
+        Quality quality = Quality::high;
         Palette palette = Palette::adaptive;
 
         float flightSpeed = 10.0f;
         float fieldOfView = kFovMin;
-        float motionSpeed = 1.0f;
-        float overlayOpacity = 0.50f;
         float density = 1.0f;
         float starRichness = 1.0f;
-        float exposure = 0.0f;
-        float bloom = 0.55f;
 
         bool autoFlight = true;
         bool paused = false;

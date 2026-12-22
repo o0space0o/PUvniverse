@@ -9,6 +9,9 @@ import { Renderer } from "./Renderer.js";
 import { Camera, Universe, profiles } from "./Universe.js";
 import { ParticleInterface } from "./Interface.js";
 import { ControlOrbits } from "./Control%20orbits.js";
+import { Panels } from "./Panels.js";
+import { QuickMenu } from "./Quick%20menu.js";
+import { Viewer } from "./Viewer.js";
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId("field");
@@ -163,6 +166,11 @@ function importSettings(body,refresh) {
 }
 
 const portals = new Portals(settings,makeSlider,openPage,invalidate,saveControls);
+const panels = particleInterface.panels = new Panels(particleInterface,invalidate,()=>controlOrbits.clear());
+const viewer = particleInterface.viewer = particleInterface.chillzone.viewer = new Viewer(particleInterface,()=>{
+  keys.clear();
+  invalidate();
+});
 function openPage(name,body,leaf,refresh,listPages) {
   if(name==="Video") movie.open(body,refresh);
   if(name==="Music") library.open(body,leaf,refresh,listPages);
@@ -214,6 +222,7 @@ function invalidate() {
 
 function syncVisibility() {
   chrome.hidden = settings.hidden || closed;
+  if (chrome.hidden) panels.end(true);
   particleInterface.music.host.hidden = chrome.hidden;
   titlebar.hidden = closed || (settings.hidden && Boolean(document.fullscreenElement) && (pointerY < 0 || pointerY >= 92));
   const hide = document.querySelector('[data-action="hide"]');
@@ -308,6 +317,7 @@ function pointToSystem(kind) {
 }
 
 function selectMenu(name) {
+  panels.end(true);
   controlOrbits.clear();
   if (settings.hidden) setHidden(false);
   particleInterface.select(name, motion.matches);
@@ -340,6 +350,12 @@ const actions = {
   blackHole: () => pointToSystem("blackHole"),
 };
 for (const button of document.querySelectorAll("[data-action]")) button.addEventListener("click", actions[button.dataset.action]);
+particleInterface.quick = new QuickMenu(particleInterface,actions,settings,()=>{
+  if (closed || opening || guide.restore || panels.drag || !renderer || renderingStill || viewer.active) return false;
+  releaseDrag();
+  keys.clear();
+  return true;
+},invalidate);
 
 window.addEventListener("pointerdown", (event) => {
   if (guide.clip && !guide.recordButton.contains(event.target)) {
@@ -408,8 +424,9 @@ function render(now, clip) {
   }
   if (!renderingStill && renderer.targets) {
     const wasMoving = portals.moving;
-    const rows = portals.update(dt, motion.matches, chrome.hidden, particleInterface.transition);
-    if (clip || wasMoving || portals.moving || now >= inkingAt || dirty || particleInterface.transition) {
+    const viewing=viewer.active;
+    const rows = viewing ? [] : portals.update(dt, motion.matches, chrome.hidden, particleInterface.transition, panels);
+    if (viewing || clip || wasMoving || portals.moving || now >= inkingAt || dirty || particleInterface.transition || panels.drag) {
       controlOrbits.draw(clock ?? now, !settings.hidden && !closed && !motion.matches);
       const { width, height } = canvas;
       const orbits = controlOrbits.wasVisible ? controlOrbits.canvas : null;
@@ -428,7 +445,7 @@ function render(now, clip) {
     // The star target is free after grading. Use it for the complete live page during expansion.
     const room=particleInterface.chillzone;
     const scale=canvas.width/main.clientWidth;
-    const roomActive=!chrome.hidden && !particleInterface.zone.hidden && !particleInterface.transition;
+    const roomActive=!viewing && !chrome.hidden && !particleInterface.zone.hidden && !particleInterface.transition;
     // The guide hides one deck. Hide its shader portals in the same frame.
     if (guide.restore) rows[1-Number(guide.card.dataset.side)] = null;
     if(roomActive) [room.portal,room.gridPortal].forEach((p,i)=>{
@@ -491,8 +508,20 @@ for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
 }
 document.documentElement.addEventListener("pointerleave", () => { pointerY = -100; syncVisibility(); });
 window.addEventListener("keydown", (event) => {
-  if (opening) return;
+  if (opening || event.defaultPrevented) return;
   const key = event.key.toLowerCase();
+  if (key==="m" && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey &&
+      !event.target.matches("input:not([type=range]),textarea,[contenteditable]") && viewer.room.listening.size) {
+    event.preventDefault();
+    viewer.room.playback();
+    invalidate();
+    return;
+  }
+  if (viewer.active) return;
+  if (panels.drag) {
+    if (key==="escape") panels.end(true);
+    return;
+  }
   if(guide.restore) {
     if (guide.clip) {
       if (key==="escape") guide.endClip(guide.clip,"Recording canceled");
@@ -557,6 +586,7 @@ document.addEventListener("fullscreenchange", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    panels.end(true);
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
     last = undefined;

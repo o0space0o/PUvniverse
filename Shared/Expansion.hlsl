@@ -14,7 +14,7 @@ vec3 FrameColor(vec2 uv) { return textureLod(SourceA, vec2(uv.x, 1.0 - uv.y), 0.
 #else
 cbuffer ExpansionFrame : register(b3)
 {
-    float4 opening; // dimensions, progress, particle spacing in pixels
+    float4 opening; // dimensions, progress, spacing in pixels (negative for reduced motion)
 };
 Texture2D<float4> PageFrame : register(t0);
 SamplerState LinearClamp : register(s0);
@@ -192,6 +192,15 @@ float4 GrainInk(float3 grainSample)
     return float4(FrameColor(grainSample.xy) * grainSample.z, 1.0);
 }
 
+// Reduced motion exposes the same stationary particles, brightest first.
+float4 QuietOpening(float2 uv)
+{
+    float3 sky = FrameColor(uv);
+    float peak = max(sky.r, max(sky.g, sky.b));
+    float t = opening.z;
+    return float4(sky * (t + t * (1.0 - t) * peak), 1.0);
+}
+
 #ifdef GL_ES
 #ifdef EXPANSION_TRAILS
 out vec3 grainSample;
@@ -219,15 +228,7 @@ uniform bool quietOpening;
 out vec4 color;
 void main()
 {
-    if (!quietOpening) {
-        color = OpeningLayer(uv, charge);
-        return;
-    }
-    // Reduced motion exposes the same stationary particles, brightest first.
-    vec3 sky = FrameColor(uv);
-    float peak = max(sky.r, max(sky.g, sky.b));
-    float t = opening.z;
-    color = vec4(sky * (t + t * (1.0 - t) * peak), 1.0);
+    color = quietOpening ? QuietOpening(uv) : OpeningLayer(uv, charge);
 }
 #endif
 #else
@@ -243,12 +244,13 @@ ExpansionField ExpansionFieldVS(uint id : SV_VertexID)
     ExpansionField field;
     field.uv = float2((id << 1) & 2, id & 2);
     field.position = float4(field.uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
-    field.charge = opening.z > 0.0 && opening.z < 0.70 ? SourceLight() : float3(0.0, 0.0, 0.0);
+    field.charge = opening.w > 0.0 && opening.z > 0.0 && opening.z < 0.70 ? SourceLight() : float3(0.0, 0.0, 0.0);
     return field;
 }
 
 float4 ExpansionPS(ExpansionField field) : SV_Target
 {
+    if (opening.w < 0.0) return QuietOpening(field.uv);
     return OpeningLayer(field.uv, field.charge);
 }
 

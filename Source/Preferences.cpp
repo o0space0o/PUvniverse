@@ -1,0 +1,123 @@
+#include "Preferences.h"
+#include <winrt/Windows.Data.Json.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <filesystem>
+#include <fstream>
+
+#pragma comment(lib, "runtimeobject.lib")
+#pragma comment(lib, "oleaut32.lib")
+
+namespace star::preferences
+{
+    namespace
+    {
+        using namespace winrt::Windows::Data::Json;
+
+        constexpr wchar_t format[] = L"PUvniverse settings";
+        constexpr std::streamoff limit = 16 * 1024;
+        // The transfer format is deliberately narrower than Settings. No paths,
+        // identities, songs, devices, session state or environment seeds.
+        struct Field
+        {
+            const wchar_t* name;
+            float Settings::*member;
+            double low, high;
+        };
+        constexpr Field fields[] = {
+            {L"speed", &Settings::flightSpeed, 4, 160},
+            {L"fov", &Settings::fieldOfView, 80, 120},
+            {L"density", &Settings::density, .45, 1.55},
+            {L"stars", &Settings::starRichness, .35, 1.65},
+#define PUV_KEY_IMPL(id) L##id
+#define PUV_CONTROL(page,id,label,low,high,initial) {PUV_KEY_IMPL(#id), &Settings::id, low, high},
+#include "../Shared/Controls.inc"
+#undef PUV_CONTROL
+#undef PUV_KEY_IMPL
+        };
+
+        // Preserve the decimal endpoints accepted by the portable format,
+        // even where the closest float lies just outside the double range.
+        double Portable(float value, const Field& field)
+        {
+            if (value == float(field.low)) return field.low;
+            if (value == float(field.high)) return field.high;
+            return value;
+        }
+        unsigned Integer(double value, unsigned high)
+        {
+            if (!(value >= 0 && value <= high) || std::floor(value) != value)
+                throw winrt::hresult_invalid_argument();
+            return static_cast<unsigned>(value);
+        }
+    }
+
+    std::wstring Export(const std::wstring& path, const Settings& settings)
+    {
+        try {
+            JsonObject file, values;
+            file.SetNamedValue(L"format", JsonValue::CreateStringValue(format));
+            file.SetNamedValue(L"version", JsonValue::CreateNumberValue(1));
+            for (const auto& field : fields) {
+                const double value = Portable(settings.*field.member, field);
+                if (!(value >= field.low && value <= field.high)) return L"Invalid setting";
+                values.SetNamedValue(field.name, JsonValue::CreateNumberValue(value));
+            }
+            values.SetNamedValue(L"quality", JsonValue::CreateNumberValue(int(settings.quality)));
+            values.SetNamedValue(L"palette", JsonValue::CreateNumberValue(int(settings.palette)));
+            values.SetNamedValue(L"autoFlight", JsonValue::CreateBooleanValue(settings.autoFlight));
+            values.SetNamedValue(L"paused", JsonValue::CreateBooleanValue(settings.paused));
+            values.SetNamedValue(L"vary", JsonValue::CreateBooleanValue(settings.vary));
+            JsonArray colors;
+            for (auto color : settings.colors) colors.Append(JsonValue::CreateNumberValue(color));
+            values.SetNamedValue(L"colors", colors);
+            file.SetNamedValue(L"settings", values);
+            const std::string bytes = winrt::to_string(file.Stringify()) + "\n";
+            std::ofstream out(std::filesystem::path(path), std::ios::binary);
+            out.write(bytes.data(), bytes.size());
+            out.close();
+            if (out) return {};
+        } catch (...) {}
+        return L"Could not export settings";
+    }
+
+    std::wstring Import(const std::wstring& path, Settings& settings)
+    {
+        try {
+            std::ifstream in(std::filesystem::path(path), std::ios::binary | std::ios::ate);
+            if (!in || in.tellg() <= 0) return L"Cannot read settings file";
+            if (in.tellg() > limit) return L"Settings file too large";
+            std::string bytes(size_t(in.tellg()), '\0');
+            in.seekg(0);
+            if (!in.read(bytes.data(), bytes.size())) return L"Cannot read settings file";
+            if (bytes.starts_with("\xef\xbb\xbf")) bytes.erase(0, 3);
+            const auto file = JsonObject::Parse(winrt::to_hstring(bytes));
+            if (file.Size() != 3 || file.GetNamedString(L"format") != format)
+                return L"Expected PUvniverse settings";
+            if (file.GetNamedNumber(L"version") != 1)
+                return L"Incompatible version · use the same app version";
+            const auto values = file.GetNamedObject(L"settings");
+            if (values.Size() != std::size(fields) + 6) return L"Unknown or missing setting";
+            Settings next = settings;
+            for (const auto& field : fields) {
+                const double value = values.GetNamedNumber(field.name);
+                if (!(value >= field.low && value <= field.high))
+                    return std::wstring(L"Invalid setting · ") + field.name;
+                next.*field.member = static_cast<float>(value);
+            }
+            next.quality = Quality(Integer(values.GetNamedNumber(L"quality"), unsigned(Quality::count) - 1));
+            next.palette = Palette(Integer(values.GetNamedNumber(L"palette"), unsigned(Palette::count) - 1));
+            next.autoFlight = values.GetNamedBoolean(L"autoFlight");
+            next.paused = values.GetNamedBoolean(L"paused");
+            next.vary = values.GetNamedBoolean(L"vary");
+            const auto colors = values.GetNamedArray(L"colors");
+            if (colors.Size() != std::size(next.colors)) return L"Expected four colors";
+            for (unsigned i = 0; i < colors.Size(); ++i)
+                next.colors[i] = Integer(colors.GetNumberAt(i), 0xffffff);
+            // Commit only once the entire file has passed validation.
+            settings = next;
+            return {};
+        } catch (...) {
+            return L"Invalid settings file";
+        }
+    }
+}

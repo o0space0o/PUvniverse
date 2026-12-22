@@ -11,7 +11,9 @@ cbuffer Post : register(b1)
     float4 poles[32];    // spin axis and orbital clock
     float4 axes[32];     // material longitude and phase
     float4 disks[32];    // temperature, thickness, feeding rate and radial extent
-    float4 holeBlur;     // xy = blur step in uv, z = Gaussian width in steps
+    float4 holeBlur;
+    float4 grade; // grain, halation, movie electron
+    float4 movieDrive, movieTone, movieState, movieStyle;
 };
 
 cbuffer Bloom : register(b2)
@@ -186,6 +188,8 @@ float3 ToneMap(float3 hdr)
     return saturate(mul(outputMatrix, x));
 }
 
+#include "../Shared/Electron.hlsl"
+
 float4 FinalPS(FullscreenVaryings i) : SV_Target
 {
     const float2 uv = i.uv;
@@ -218,7 +222,7 @@ float4 FinalPS(FullscreenVaryings i) : SV_Target
     const float3 bloom = SourceB.SampleLevel(LinearClamp, uv, 0).rgb;
     const float3 wide = BloomWide.SampleLevel(LinearClamp, uv, 0).rgb;
     const float3 halation = wide * float3(1.0, 0.36, 0.15) * 0.30;
-    hdr += (bloom + halation) * postParams.y;
+    hdr += (bloom + halation * grade.y) * postParams.y;
     hdr *= exp2(postParams.x);
 
     const float3 mapped = ToneMap(hdr / 0.6);
@@ -240,7 +244,16 @@ float4 FinalPS(FullscreenVaryings i) : SV_Target
     // Fine luminance grain and triangular output dither remove banding in dark gradients.
     const float2 px = uv * target.xy;
     const float grain = Hash21(px + extras.x * 73.1) - 0.5;
-    srgb += grain * 0.016 * (1.0 - luma * 0.65);
+    srgb += grain * grade.x * 0.016 * (1.0 - luma * 0.65);
     const float dither = (Hash21(px * 1.37 + 7.1) + Hash21(px * 0.73 + extras.x * 3.7) - 1.0) / 255.0;
-    return float4(saturate(srgb + dither), 1.0);
+    float3 scene = saturate(srgb + dither);
+    if (grade.z > 0.5)
+    {
+        float2 q = (i.uv - 0.5) * target.xy * float2(1.0, -1.0) / 730.0;
+        if (all(abs(q) < 1.0)) {
+            float4 field = ElectronField(q, float2(1.0,1.0)/730.0, movieDrive,movieTone,movieState,movieStyle);
+            scene = saturate(scene * (1.0 - 0.82 * field.a) + field.rgb);
+        }
+    }
+    return float4(scene, 1.0);
 }

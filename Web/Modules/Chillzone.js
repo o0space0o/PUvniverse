@@ -39,6 +39,8 @@ const icons = {
   up: "M-7 3L0 -4L7 3",
   shuffle: "M-10 -6h3c6 0 8 12 14 12h3M7 3l3 3-3 3M-10 6h3q2 0 4 -2M2 -4q2 -2 5 -2h3M7 -9l3 3-3 3",
   pin: "M-3 -9H3L2 -3L6 2H-6L-2 -3ZM0 2v7",
+  expand: "M-10 2V10H-2M-10 10L-2 2M2 -10H10V-2M10 -10L2 -2",
+  fullscreen: "M-10 -3V-9H-4M4 -9H10V-3M10 3V9H4M-4 9H-10V3",
   stop: "M-6 -6H6V6H-6Z",
   x: "M-6 -6L6 6M-6 6L6 -6",
 };
@@ -130,12 +132,18 @@ function place(element, x, y, width, height) {
     width: width + "px", height: height + "px", padding: "0", border: "0", margin: "0" });
 }
 
-function arc(h, y) {
+export function arc(h, y) {
   const center = .45 * h;
   const side = y < center ? center : h - center;
   const t = (y - center) / side;
   // Hold the lower curve to the left until it clears the final row.
   return 9 + (y < center ? 128 : 165 * t) * t * t;
+}
+
+// The outer rim floats clear of the edge, including when the room is undocked.
+function rim(h,y) {
+  const t = 2*y/h-1;
+  return 425 - 12*t*t - 24*t**8;
 }
 
 function liveLayout(streams, watching, availableBottom) {
@@ -166,9 +174,9 @@ function highlight(ctx, x, y, w, h, keyboard, pressed, portal) {
 
 // Precompute a curved feather along the orbit, including both ends. Only the
 // backdrop fades. Text and the stream remain at full coverage in the mask.
-function makeShade(h) {
+export function makeShade(h, width=434, depth=0) {
   const layer = document.createElement("canvas");
-  layer.width = 434;
+  layer.width = width;
   layer.height = Math.ceil(h);
   const paint = layer.getContext("2d");
   const field = paint.createImageData(layer.width, layer.height);
@@ -177,11 +185,13 @@ function makeShade(h) {
     return t * t * (3 - 2 * t);
   };
   for (let y = 0; y < layer.height; y++) {
-    const edge = arc(h, y);
-    const fade = ease(y / 65) * ease((h - y) / 86);
+    const edge = depth ? 4 + arc(h,y)*depth/165 : arc(h, y);
+    const right = width - (434-rim(h,y))*(depth ? .54 : 1);
+    const fade = ease(y / (depth?28:65)) * ease((h - y) / (depth?27:86));
     for (let x = 0; x < layer.width; x++) {
       const index = (y * layer.width + x) * 4;
-      const amount = ease((x - edge + 38) / 122) * ease(x / 68);
+      const inner=depth ? ease((x-edge+5)/21) : ease((x-edge+38)/122)*ease(x/68);
+      const amount=inner * (depth ? ease((right+4-x)/17) : ease((right+8-x)/34));
       field.data[index] = 2;
       field.data[index + 1] = 13 + 7 * (1 - amount);
       field.data[index + 2] = 32 + 11 * (1 - amount);
@@ -517,6 +527,7 @@ export class Chillzone {
   open() { this.room.open(); }
 
   close() {
+    this.viewer?.close();
     this.entry.blur();
     this.maskHints();
     this.ownHint.value = this.findHint.value = "";
@@ -581,12 +592,14 @@ export class Chillzone {
       element.type = "button";
       element.style.cursor = "pointer";
       element.dataset.control = id;
+      if (id.startsWith("expand")) element.style.zIndex="1";
       if (parent === this.liveControls) element.dataset.liveControl = "";
       // Creation order depends on which pages were visited first. Place controls
       // in reading order once so Tab never jumps from the editor to the portals.
       if (parent === this.controls) {
         let before = this.log;
-        if (portal) before = this.search;
+        if (id==="soundAll") before = this.controls.querySelector("[data-control=portal0]") ?? this.search;
+        else if (portal) before = this.search;
         else if (id.startsWith("page") || id === "clearHint") before = this.ownHint;
         else if (id === "saveHint") before = this.findHint;
         else if (id === "stop" || id === "sound") before = this.buttons.get("mic") ?? this.log;
@@ -597,9 +610,12 @@ export class Chillzone {
       } else parent.append(element);
       this.buttons.set(id, element);
     }
-    element.hidden = false;
+    if (element.hidden) element.hidden = false;
     this.used.add(id);
     if (element.ariaLabel !== name) element.setAttribute("aria-label", name);
+    if ((id.startsWith("expand") || id==="fullscreen" || id==="stop" || id==="sound") && element.title!==name)
+      element.title=name;
+    if (id==="soundAll" && element.title!==name+" (M)") element.title=name+" (M)";
     place(element, x, y, w, h);
     element.onclick = action;
     const keyboard = element.matches(":focus-visible");
@@ -789,7 +805,7 @@ export class Chillzone {
         note(["Eight equal views fit the available space","Four normal views with six smaller ones","Three rows of four small views"][this.layout],376);
         note(this.crop?"Edges are cropped to fill each tile.":"Each view shows the whole frame.",400);
         note("Spread scatters the tiles. Tap again to center.",446);
-        note("Previous and Next loop through the room.",469);
+        if(this.hasGridPages) note("Previous and Next loop through the room.",469);
       } else {
         note("Drag to swap · click a tile to pin it",366);
         room.watched.slice(this.leaf*4,this.leaf*4+4).forEach((stream,i)=>{
@@ -800,29 +816,27 @@ export class Chillzone {
         });
       }
     } else if(this.page===2) {
-      chip("soundAll",room.playbackBlocked?"Enable sound":room.sound?"Mute playback":"Enable playback",96,200,308,
-        ()=>room.playback(),room.sound&&!room.playbackBlocked);
-      note("Listen without sharing your microphone",254);
+      if (room.listening.size) chip("soundAll",room.audioAction,96,200,308,()=>room.playback(),!room.sound);
+      else note("All guests start muted",219);
+      note("Select a guest to mute or unmute their voice",254);
       if(!this.voices.length) note("No one is sharing audio",305);
       this.voices.slice(this.leaf*4,this.leaf*4+4).forEach((entry,i)=>{
         const y=280+i*60;
         const name=entry.alias || "Voice · "+(entry.mark+1);
-        const linked=room.watched.some(s=>s.id===entry.id)||room.calls.get("mic")?.ready;
-        const listening=linked||room.listening.has(entry.key);
+        const listening=room.audible(entry);
         const volume=room.volume(entry.id);
         const confirming=this.confirm?.source===entry.key;
         const toggle=()=>{
-          if(linked) return room.setVolume(entry.id,volume?0:1);
           if(listening || this.mediaConsent || confirming) {
             this.mediaConsent=true;this.confirm=null;room.listen(entry);
           } else this.confirm={source:entry.key,until:performance.now()+5000};
         };
         marker(ctx,entry.mark,111,y+15,8,time);
-        chip("listen"+i,confirming?"Confirm":name,130,y,111,toggle,listening&&volume>0,confirming?"Confirm listening":name);
+        chip("listen"+i,confirming?"Confirm":name,130,y,111,toggle,listening,confirming?"Confirm listening":(listening?"Mute ":"Unmute ")+name);
         chip("quieter"+i,"−",250,y,39,()=>room.setVolume(entry.id,volume-.1),false,"Quieter · "+name);
         label(ctx,Math.round(volume*100)+"%",326,y+16,white,12,"center");
         chip("louder"+i,"+",365,y,39,()=>room.setVolume(entry.id,volume+.1),false,"Louder · "+name);
-        label(ctx,listening && room.sound && volume>0?"Listening":"Muted",130,y+43,soft,11);
+        label(ctx,listening?"Listening":"Muted",130,y+43,listening?cyan:soft,11);
       });
     } else if(this.page===3) {
       this.actions(ctx,204,96);
@@ -967,6 +981,7 @@ export class Chillzone {
     if(this.gridTrip || this.trip || this.drag) return;
     if(this.room.limit===1) this.room.capacity([8,10,12][this.layout]);
     const {ordered,width,pages,page}=this.gridPages();
+    if(direction && pages<2) return;
     if(!width) return this.room.notify("Unpin a view to browse");
     if(!ordered.length) return this.go(0);
     if(!this.mediaConsent && this.confirm?.source!=="grid"+direction) {
@@ -985,7 +1000,6 @@ export class Chillzone {
   }
 
   gridPager(ctx,x,y,w,h,opacity,scale) {
-    const {pages,page,ordered}=this.gridPages();
     const m=ctx.getTransform(), t=this.gridProgress, trip=this.gridTrip;
     const stride=Math.min(86,(w-4)/2), mid=x+w/2, cy=y+h+26;
     const slot=trip && (trip.direction>0)===(t<.5)?1:0;
@@ -1008,7 +1022,6 @@ export class Chillzone {
       x:m.e+(x-1)*m.a,y:m.f+(y-1)*m.d,width:(w+2)*m.a,height:(h+2)*m.d,
       xEnd:m.e+(mid+(slot-.5)*stride)*m.a,yEnd:m.f+cy*m.d,
       progress:trip?(t<.5?2*t:2*t-2):0,zone:trip?.direction<0?-2:2};
-    this.pageText=ordered.length||this.pins.size?"Camera page "+(page+1)+" / "+pages:"No streams yet · open Live";
   }
 
   drawGrid(ctx,left,height,opacity,options) {
@@ -1017,6 +1030,11 @@ export class Chillzone {
     const free=options.gridWidth??left;
     const usable=Math.min(options.gridHeight??height,height);
     if(free<170 || usable<194) return;
+    const {pages,page,ordered}=this.gridPages();
+    this.hasGridPages=pages>1;
+    this.pageText=this.hasGridPages ? "Camera page "+(page+1)+" / "+pages :
+      ordered.length||this.pins.size ? "Camera grid" : "No streams yet · open Live";
+    const pager=this.hasGridPages ? 70 : 0;
     // Keep every page's two portals rooted in the same place, including the last partial page.
     const now=this.demoTime ?? performance.now();
     const progress=(event,ms)=>!event || !this.animate?1:Math.min(1,(now-event.start)*this.speed/ms);
@@ -1030,14 +1048,14 @@ export class Chillzone {
     const columns=baseWidth<410 && usable>320 && room.limit===8?2:4;
     const rows=mixed?3:room.limit/columns;
     const labelH=this.caption || !watched.length ? 23:9;
-    const maxH=(usable-80-gap*rows)/rows;
+    const maxH=(usable-pager-10-gap*rows)/rows;
     const normalW=(width+gap)/columns-gap;
     const smallW=(width+gap)*.2-gap;
     const tight=Math.min(maxH, (mixed?smallW:normalW)*9/16+labelH);
     const rowH=tight+spread*Math.min(64,maxH-tight);
     const blockH=rows*(rowH+gap)-gap;
-    const top=Math.max(gap,(usable-blockH-70)/2);
-    this.gridPager(ctx,origin,top,width,blockH,opacity,this.gridScale);
+    const top=(options.gridY??0)+Math.max(gap,(usable-blockH-pager)/2);
+    if(this.hasGridPages) this.gridPager(ctx,origin,top,width,blockH,opacity,this.gridScale);
     const slots=this.slots(), bounds=(i,video)=>{
       const large=mixed && i<4;
       const col=mixed?i%2:i%columns;
@@ -1089,7 +1107,7 @@ export class Chillzone {
       const {x,y,w:width,h}=rect;
       const tileH=h-labelH, caption=this.caption || !watched.length;
       const target=key && (this.drag?.to===key || this.drag?.key===key);
-      if(pinned && this.gridTrip) {
+      if(pinned && this.gridTrip && this.gridPortal) {
         const m=ctx.getTransform();
         this.gridPortal.fixed.push([m.e+(x-1)*m.a,m.f+(y-1)*m.d,m.e+(x+width+1)*m.a,m.f+(y+h+1)*m.d]);
       }
@@ -1106,6 +1124,19 @@ export class Chillzone {
         ctx.restore();
         const m=ctx.getTransform();
         this.tiles.push([m.e+u*m.a,m.f+v*m.d,m.e+(u+w)*m.a,m.f+(v+h)*m.d]);
+        if (this.viewer) {
+          const size=Math.min(28,width-4,tileH-4);
+          const u=x+width-size-2,v=y+2;
+          ctx.save();
+          ctx.translate(this.gridLeft,0);
+          ctx.scale(this.gridScale,this.gridScale);
+          const over=this.button("expand"+i,"Expand "+streamName(item),
+            (u-this.gridLeft)/this.gridScale,v/this.gridScale,size/this.gridScale,size/this.gridScale,
+            ()=>this.viewer.open(key,false));
+          ctx.restore();
+          dot(ctx,u+size/2,v+size/2,size*.46,"#04102bec");
+          icon(ctx,"expand",u+size/2,v+size/2,over?cyan:white,size/46);
+        }
       } else {
         icon(ctx,item?item.source:"camera",x+width/2,y+4+tileH/2,item?cyan:soft,Math.min(.8,tileH/38));
       }
@@ -1126,7 +1157,8 @@ export class Chillzone {
     }
   }
 
-  render(ctx, width, height, time, opacity, options={}) {
+  // Measure the live controls before placing the room and the camera grid.
+  prepare(width, height, time, options) {
     this.speed=options.speed??1;
     this.pagePortals=!!options.pagePortals;
     this.animate=!!time && !!this.speed;
@@ -1189,9 +1221,18 @@ export class Chillzone {
     const h = Math.min(860, height / scale, settings || 628 + liveRows + (preview ? (portrait ? 312 : 248) : 0) +
       (voice ? 34 : 0) + Math.max(0, this.room.messages.length - 4) * 28);
     const reserved = previewSpace + 103 + 136 + (voice ? 36 : 0) + (h < 790 || hasDrawer ? 56 : 84);
-    this.videoPreview = null;
     const left = width - 434 * scale;
+    place(this.controls, left, 0, 434, h);
+    const transform = "scale(" + scale + ")";
+    if (this.controls.style.transform !== transform) this.controls.style.transform = transform;
+    return {scale,h,left,height,grid,progress,trip,turn,settings,preview,portrait,ratio,reserved,voice,hasDrawer,streams,watching};
+  }
+
+  render(ctx, frame, time, opacity, options) {
+    const {scale,h,left,height,grid,progress,trip,turn,settings,preview,portrait,ratio,reserved,voice,hasDrawer,streams,watching}=frame;
+    this.videoPreview = null;
     this.gridPortal=null;
+    this.hasGridPages=false;
     if(!grid) this.slide=null;
     this.gridLeft=left;
     this.gridScale=scale;
@@ -1201,11 +1242,6 @@ export class Chillzone {
     this.tiles=[];
     if(this.drag && !this.room.selected.includes(this.drag.key)) this.drag=null;
     if(grid) this.drawGrid(ctx,left,height,opacity,options);
-    const controls = this.controls;
-    place(controls, left, 0, 434, h);
-    const transform = "scale(" + scale + ")";
-    if (controls.style.transform !== transform) controls.style.transform = transform;
-
     ctx.save();
     ctx.translate(left, 0);
     ctx.scale(scale, scale);
@@ -1219,6 +1255,8 @@ export class Chillzone {
     const notice = this.confirm ? "Peers can see your IP address" : performance.now() < this.until && this.notice;
     label(ctx, notice || this.room.status, 200, 68, notice ? "#ffcf97" : soft, 13, "left", 500, 207);
     this.directory(ctx,h,opacity,time,progress,trip);
+    if (this.room.listening.size && (this.page!==2 || this.search.value))
+      this.chip(ctx,"soundAll",this.room.audioAction,284,-15,120,()=>this.room.playback(),!this.room.sound,opacity);
     this.entry.hidden=this.log.hidden=!!settings;
     const guest = this.page===5 && !this.search.value;
     if (!guest && !this.ownHint.hidden) {
@@ -1455,15 +1493,24 @@ export class Chillzone {
     const prefix = watching ? "Watching " : room.calls.get("visual").ready ? "Live · " : "Connecting · ";
     const rowTop = bottom + previewInset + controlGap;
     const center = rowTop + buttonHeight / 2;
-    label(ctx, prefix + name, 81, center, white, 13, "left", 500, 207);
+    label(ctx, prefix + name, 81, center, white, 13, "left", 500, watching ? 133 : 200);
+    if (this.viewer && video.readyState>=2 && video.videoWidth) {
+      for (const [i,id] of ["expand","fullscreen"].entries()) {
+        const x=(watching?218:317)+i*43;
+        const hot=this.button(id,i?"Full screen video":"Resize video",x,rowTop,39,buttonHeight,
+          ()=>this.viewer.open(watching?.key,!!i));
+        icon(ctx,id,x+19.5,center,hot?cyan:white,.76);
+      }
+    }
     if (watching) {
       const stopHot = this.button("stop", "Stop watching", 304, rowTop, 46, buttonHeight, () => room.watch(null));
       icon(ctx, "x", 327, center, stopHot ? cyan : white, .85);
-      const audible = room.sound && !room.playbackBlocked;
-      const soundHot = this.button("sound", audible ? "Mute playback" : "Enable sound",
-        358, rowTop, 46, buttonHeight, () => room.playback());
-      icon(ctx, "sound", 381, center, soundHot ? cyan : audible ? white : soft, .76);
-      if (!audible) label(ctx, "╱", 381, center, "#ff9b98", 16, "center");
+      const voice=room.voiceFor(watching.id);
+      const audible=room.audible(voice);
+      const soundHot=voice && this.button("sound",audible?"Mute guest":"Unmute guest",
+        358,rowTop,46,buttonHeight,()=>room.listen(voice));
+      icon(ctx,"sound",381,center,soundHot?cyan:audible?white:voice?soft:"#667391",.76);
+      if (!audible) label(ctx,"╱",381,center,voice?"#ff9b98":"#667391",16,"center");
     }
   }
 
@@ -1508,10 +1555,6 @@ export class Chillzone {
       const name = track.enabled ? "Mute" : "Unmute";
       this.button("mute", name, 316, y - 14, 86, 28, () => { track.enabled = !track.enabled; });
       label(ctx, name, 359, y, cyan, 13, "center");
-    }
-    if (!room.watching && (room.playbackBlocked || !room.sound)) {
-      this.button("playback", "Enable sound", 277, y - 14, 33, 28, () => room.playback());
-      icon(ctx, "sound", 293, y, cyan, .72);
     }
   }
 

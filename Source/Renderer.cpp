@@ -23,7 +23,7 @@ namespace star
         constexpr float kDustAbsorption = 1.60f;
         constexpr float kSharpen = 0.20f;
         constexpr float kVignette = 0.28f;
-        constexpr uint32_t kMeteorSlots = 48; // Keep in sync with Renderer.js.
+        constexpr uint32_t kMeteorSlots = 144; // Keep in sync with Renderer.js.
 
         std::wstring FormatError(const wchar_t* step, HRESULT hr)
         {
@@ -323,6 +323,7 @@ namespace star
             return true;
         }
 
+        graphics.SetMenuLighting(nullptr, nullptr, 0);
         ReleaseSceneTargets(windowTargets_);
         windowTargetsValid_ = false;
         if (!CreateSceneTargets(graphics, graphics.Width(), graphics.Height(), volumeScale, windowTargets_, error)) return false;
@@ -408,6 +409,12 @@ namespace star
         constants.viewport[2] = 1.0f / static_cast<float>(std::max(viewportWidth, 1u));
         constants.viewport[3] = 1.0f / static_cast<float>(std::max(viewportHeight, 1u));
 
+        const float tools[] = {settings.colored,settings.chroma,settings.blue,settings.twinkle,
+            settings.flare,settings.spikes,settings.meteors,settings.wake,
+            settings.scatter,settings.filaments,settings.dust,float(settings.cloudTime)};
+        std::copy_n(tools,4,constants.stars);
+        std::copy_n(tools+4,4,constants.optics);
+        std::copy_n(tools+8,4,constants.gas);
         constants.quality[0] = settings.density;
         constants.quality[1] = settings.starRichness;
         constants.quality[2] = pixelScale;
@@ -470,8 +477,14 @@ namespace star
         // Both particle passes project into the same output rectangle.
         const float pixelScale = std::max(0.80f, static_cast<float>(outputHeight) / 1080.0f);
         FrameConstants frame{};
+        // A rate change applies to new meteors. Keep the full 2.4 s emission history.
+        const int tick=int(std::floor(universeTime*10));
+        if(lastRate_<0 || tick<lastRate_) std::fill_n(meteorRates_,24,settings.meteors);
+        for(int n=std::max(tick-23,lastRate_+1);n<=tick;++n) meteorRates_[n%24]=settings.meteors;
+        lastRate_=tick;
         BuildFrameConstants(settings, camera, universe, universeTime, pixelScale, outputWidth, outputHeight, frame);
-        PrepareClouds(settings, camera, universeTime, frame);
+        std::copy_n(meteorRates_,24,frame.meteorRates);
+        PrepareClouds(settings, camera, float(settings.cloudTime), frame);
         ID3D11Buffer* frameCb = frameBuffer_.Get();
         context->VSSetConstantBuffers(0, 1, &frameCb);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
@@ -512,6 +525,10 @@ namespace star
 
         // 3. Composite: stars attenuated by dust, plus emission.
         PostConstants post{};
+        if(movieElectron_) {
+            post.grade[2]=1;
+            std::copy_n(movieElectron_->data(),16,post.electron);
+        }
         post.target[0] = static_cast<float>(outputWidth);
         post.target[1] = static_cast<float>(outputHeight);
         post.target[2] = 1.0f / static_cast<float>(outputWidth);
@@ -522,11 +539,12 @@ namespace star
         post.volumeTarget[3] = 1.0f / static_cast<float>(targets.volumeHeight);
         post.postParams[0] = settings.exposure;
         post.postParams[1] = settings.bloom;
-        post.postParams[2] = kSharpen;
-        post.postParams[3] = kVignette;
+        post.postParams[2] = kSharpen * settings.sharpen;
+        post.postParams[3] = kVignette * settings.vignette;
         post.extras[0] = universeTime;
         post.extras[1] = kVolumeExposure;
-        post.extras[2] = kDustAbsorption;
+        post.extras[2] = kDustAbsorption * settings.absorption;
+        post.grade[0] = settings.grain; post.grade[1] = settings.halation;
         const int count = universe.ProjectHoles(camera, frame.camUp[3], frame.camRight[3], universeTime, post.holes);
         post.extras[3] = static_cast<float>(count);
 
@@ -660,6 +678,12 @@ namespace star
             context->Draw(3, 0);
         }
 
+        // Reuse the same 1/16-size light field as the browser. The portal lens
+        // samples the ungraded sky, without bending text or a camera feed.
+        if (&targets == &windowTargets_ && graphics.D2DTarget())
+            graphics.SetMenuLighting(targets.bloomUp.back().srv.Get(), targets.scene.srv.Get(),
+                std::exp2(settings.exposure) * (0.75f + 0.45f * settings.bloom));
+
         // Release bindings before Direct2D or the next frame touches the back buffer.
         ID3D11ShaderResourceView* nullSrvs[4] = {};
         context->PSSetShaderResources(0, 4, nullSrvs);
@@ -675,6 +699,19 @@ namespace star
         RenderScene(graphics, settings, camera, universe, universeTime, windowTargets_,
             graphics.Width(), graphics.Height(), graphics.BackBufferRtv());
         graphics.Context()->Flush();
+    }
+
+    bool Renderer::MovieTargets(Graphics& g, std::wstring& error)
+    {
+        return CreateSceneTargets(g,g.Width(),g.Height(),1.f,windowTargets_,error);
+    }
+
+    void Renderer::MovieFrame(Graphics& g,const Settings& s,const Camera& camera,const Universe& universe,
+        float time,const std::array<float,16>* electron)
+    {
+        movieElectron_=electron;
+        RenderScene(g,s,camera,universe,time,windowTargets_,g.Width(),g.Height(),g.BackBufferRtv());
+        movieElectron_=nullptr;
     }
 
     bool Renderer::RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime,

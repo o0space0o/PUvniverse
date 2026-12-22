@@ -26,6 +26,8 @@ cbuffer Frame : register(b0)
     float4 shutterRotation; // camera-local angle swept during the exposure
     float4 shutterTravel;   // camera-local distance traveled during the exposure
     float4 binaryCenters[32], binaryKeys[8];
+    float4 starStyle, lensStyle, gasStyle;
+    float4 meteorRates[6];
 };
 
 static const float kTwoPi = 6.28318530718;
@@ -302,8 +304,10 @@ void SetMeteorVertex(uint vertexId, uint slot, inout StarVaryings o)
     const uint eventKey = slotKey + uint(cycle) * 0x85ebca6bu;
     const float3 event = ParticleRandom(eventKey + 0xc13fa9a9u);
     const float duration = lerp(0.50, 1.85, event.x);
-    const float wakeDuration = lerp(0.045, 0.115, event.y);
+    const float wakeDuration = lerp(0.045, 0.115, event.y) * lensStyle.w;
     if (age >= duration + wakeDuration) return;
+    const uint bin=uint(floor((cloudCenter.w-age)*10.0)+24.0)%24u;
+    if (float(slot)+schedule.z >= meteorRates[bin/4u][bin%4u]*48.0) return;
 
     const float3 location = ParticleRandom(eventKey + 0x91e10da5u);
     const float3 flight = ParticleRandom(eventKey + 0xd192ed03u);
@@ -534,29 +538,27 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     peak *= fade * gateFade * (pair ? 1.0 : axisMax * axisMax) * falloff;
 
     float halfSize = max(sigma * 4.2, haloScale * 3.6);
+    spikeStrength *= lensStyle.x;
+    spikeHalf *= lensStyle.y;
     if (spikeStrength > 0.0001) halfSize = max(halfSize, spikeHalf);
     halfSize = max(halfSize, 1.8 * pixel);
 
     // Temperature from a blackbody approximation biased toward warm giants.
     const float temp = 2650.0 + 15500.0 * pow(source.z, 1.80);
     float3 tint = SrgbToLinear(BlackbodySrgb(temp));
-    // Photographic chroma: boost the blackbody saturation slightly, then let a
-    // minority of stars fall into lavender-violet, rose-pink and deep green
-    // spectral families. Violet needs a hot continuum, rose sits on the cooler
-    // half of the sequence, and the green family is dimmed toward a dark forest
-    // hue between the cool and intermediate temperatures.
-    const float tintLuma = dot(tint, float3(0.2126, 0.7152, 0.0722));
-    tint = max(lerp(float3(tintLuma, tintLuma, tintLuma), tint, 1.34), 0.0);
-    const float violetAmount = smoothstep(0.80, 0.94, source.y) * smoothstep(4200.0, 8200.0, temp);
-    const float roseAmount = smoothstep(0.14, 0.05, source.y) * smoothstep(12500.0, 4800.0, temp);
-    const float greenAmount = smoothstep(0.20, 0.26, source.y) * (1.0 - smoothstep(0.31, 0.37, source.y))
-        * smoothstep(3000.0, 4000.0, temp) * (1.0 - smoothstep(9500.0, 12000.0, temp));
-    const float3 greenTint = SrgbToLinear(float3(0.13, 0.55, 0.23));
-    tint = lerp(tint, SrgbToLinear(float3(0.60, 0.44, 1.00)), 0.80 * violetAmount);
-    tint = lerp(tint, SrgbToLinear(float3(1.00, 0.40, 0.72)), 0.62 * roseAmount);
-    tint = lerp(tint, greenTint / max(dot(greenTint, float3(0.2126, 0.7152, 0.0722)), 0.02), 0.88 * greenAmount);
-    peak *= 1.0 + 0.22 * violetAmount + 0.10 * roseAmount - 0.58 * greenAmount;
-    spikeStrength *= 1.0 - 0.45 * greenAmount;
+    float tintLuma = dot(tint, float3(0.2126,0.7152,0.0722));
+    // Stable per-star membership. Temperature still drives the underlying spectrum.
+    float3 family = ParticleRandom(key + 0x5c28a31du);
+    float strength = family.x < starStyle.x ? starStyle.y : 0.0;
+    float3 accent;
+    if (family.y < starStyle.z)
+        accent = lerp(float3(0.08,0.24,1.0),float3(0.57,0.93,1.0),family.z)
+               + float3(0.0,0.19,0.0) * sin(3.14159 * family.z);
+    else if (source.y < 0.33) accent = lerp(float3(1.0,0.12,0.26),float3(1.0,0.68,0.26),family.z);
+    else if (source.y < 0.59) accent = lerp(float3(0.05,0.49,0.21),float3(0.43,1.0,0.77),family.z);
+    else accent = lerp(float3(0.35,0.14,1.0),float3(0.95,0.52,1.0),family.z);
+    float luminosity = max(0.18,dot(accent,float3(0.2126,0.7152,0.0722)));
+    tint = lerp(tint,accent * (tintLuma / luminosity),strength);
     if (spikeStrength > 0.0001 && temp < 4400.0 && h2.y < 0.65)
     {
         const float outburst = CoolStarOutburst(key, h2, cloudCenter.w);
@@ -585,7 +587,7 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
         float phase = 6.2831853 * h3.x + dot(2.0 * view / divisor, float2(9.0, -6.5));
         float period = 2.45 + 1.05 * h3.z;
         float clock = cloudCenter.w * (6.2831853 / period) + 6.2831853 * h3.x;
-        float drift = 0.63 + 0.37 * smoothstep(0.0, 1.5, length(motion) / pixel);
+        float drift = starStyle.w * (0.63 + 0.37 * smoothstep(0.0, 1.5, length(motion) / pixel));
         float shimmer = 0.56 * sin(clock) + 0.27 * sin(1.71 * clock + 1.13 * phase) + 0.17 * sin(2.63 * clock - 0.71 * phase + 2.1);
         float focus = 1.0 + 0.115 * shimmer * drift;
         sigma *= focus;
@@ -799,7 +801,7 @@ float3 Transport(float3 rest, float distance, CloudFrame frame)
 {
     // Broad waves carry neighboring wisps together along all three world axes.
     // Stronger motion in the inner strata gives visible incoming and lateral flow.
-    const float t = cloudCenter.w;
+    const float t = gasStyle.w;
     const float3 p = rest / tuning.z;
     const float inner = 1.0 - smoothstep(410.0, 1060.0, distance);
     float3 drift = (24.0 + 56.0 * inner) * sin(3.2 * p.yzx + 2.4 * p.zxy + t * float3(0.14, -0.12, 0.16));
@@ -849,7 +851,7 @@ MergeFlow MergeCurrents(float3 rest)
     float coverSum = 0.0;
     float compress = 0.0;
     float3 q = rest / tuning.z;
-    const float t = cloudCenter.w;
+    const float t = gasStyle.w;
     const int3 base = (int3)floor(q);
     for (int i = 0; i < 8; i++)
     {
@@ -1135,7 +1137,9 @@ GasVaryings GasVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
                           + palette[2].rgb * 0.19 + palette[3].rgb * 0.09;
     const float seedGlow = 0.050 * (merge.condense + 0.8 * merge.compress) * tuning.x * (32.0 / radius);
     const float glow = seedGlow * (1.0 - 1.88 * frac(site.light.w));
-    const float3 mergedEmission = emission * (1.0 + 1.00 * merge.condense + 0.75 * merge.compress) + glowTint * glow;
+    const float3 mergedEmission = (emission + float3(0.045,0.33,1.25) * gasStyle.x *
+        (site.weights.x + 0.5 * site.weights.y + 0.26 * site.light.x)) *
+        max(0.15, 1.0 + (gasStyle.y-1.0) * (smoothstep(0.0001,0.018,site.weights.z) - 0.28)) * (1.0 + 1.00 * merge.condense + 0.75 * merge.compress) + glowTint * glow;
     // Single scattering with a Henyey-Greenstein phase: looking toward the
     // key light brightens the wisps on their lit faces and adds a soft
     // forward-scattered halo, the visual cue of a volume rather than a decal.
@@ -1174,12 +1178,12 @@ GasVaryings GasVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const float3 closeCore2 = lerp(coreEmission2, radiance * 1.04 * float3(0.84, 0.92, 1.0), 0.52 * mist);
     const float closeDust = (dustDepth + 0.20 * mist * radiance) * (1.0 - 0.36 * mist);
     const float extentFade = clearance * quality.x;
-    o.color = float4(closeEmission * (1.0 - 0.46 * mist), closeDust) * extentFade;
+    o.color = float4(closeEmission * (1.0 - 0.46 * mist), closeDust * gasStyle.z) * extentFade;
     o.core = float4(closeCore * (1.0 - 0.46 * mist), coreStrength) * extentFade;
     o.core2 = float4(closeCore2 * (1.0 - 0.46 * mist) * extentFade, angle * 1.9 + site.geometry.w * 0.07);
     o.spriteChannel = (uint)site.light.w;
     const float seed = angle / kTwoPi;
-    const float t = cloudCenter.w * (0.78 + 0.46 * seed);
+    const float t = gasStyle.w * (0.78 + 0.46 * seed);
     o.currents = frac(seed * float4(1.0, 3.61, 4.28, 2.77) + t * float4(0.127, -0.101, -0.193, 0.179));
     return o;
 }
