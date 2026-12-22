@@ -487,12 +487,13 @@ void SetBandStarVertex(uint vertexId, uint k, inout StarVaryings o)
 
     const float3 source = ParticleRandom(key + 0x5bf03635u);
     const float tail = source.x;
-    const float sigmaRaw = (0.36 + 0.30 * pow(tail, 2.0)) * pixel;
-    const float haloScale = sigmaRaw * 2.2;
-    const float halfSize = max(max(sigmaRaw * 4.2, haloScale * 3.6), 1.8 * pixel);
-    const float variance = sigmaRaw * sigmaRaw + 1.0 / 12.0;
-    const float peak = (0.11 + 0.85 * pow(tail, 6.0)) * (sigmaRaw * sigmaRaw) / variance
+    float sigmaRaw = (0.36 + 0.30 * pow(tail, 2.0)) * pixel;
+    float haloScale = sigmaRaw * 2.2;
+    float peak = (0.11 + 0.85 * pow(tail, 6.0))
         * smoothstep(0.0, 0.05, gate) * CatalogFlux(k, 29000.0);
+    const float halfSize = FocusStar(1.0, pixel, peak, sigmaRaw, haloScale);
+    const float variance = sigmaRaw * sigmaRaw + 1.0 / 12.0;
+    peak *= (sigmaRaw * sigmaRaw) / variance;
     const float sigma = sqrt(variance);
     const float temp = StellarTemperature(source.z, 0.18 + 0.52 * tail);
     const float2 corner = float2((vertexId & 1u) != 0u ? 1.0 : -1.0, (vertexId & 2u) != 0u ? 1.0 : -1.0);
@@ -658,11 +659,10 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     peak *= flux * fade * gateFade * (pair ? 1.0 : axisMax * axisMax) * falloff;
     haloScale *= 0.65 + 0.35 * flux;
 
-    float halfSize = max(sigma * 4.2, haloScale * 3.6);
+    float halfSize = FocusStar(DistantFocus(eyeRange, layer, tail, pair), pixel, peak, sigma, haloScale);
     spikeStrength *= lensStyle.x * smoothstep(0.45, 0.96, flux);
     spikeHalf *= lensStyle.y;
     if (spikeStrength > 0.0001) halfSize = max(halfSize, spikeHalf);
-    halfSize = max(halfSize, 1.8 * pixel);
 
     // A field population of cool dwarfs with a luminous hot tail, expressed
     // as a true thermal spectrum rather than a synthetic hue. A binary's

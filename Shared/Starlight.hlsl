@@ -14,6 +14,27 @@ float SensorScale()
     return min(quality.z, max(0.58, viewport.y / 1080.0)) * sqrt(focal);
 }
 
+// Use physical range even for binaries, which occupy near-layer slots.
+// Leave the transition into the brightest stars' diffraction wings intact.
+float DistantFocus(float eyeRange, uint layer, float tail, bool pair)
+{
+    float beacon = layer == 2u && !pair ? smoothstep(0.86, 0.935, tail) : 0.0;
+    return smoothstep(480.0, 1700.0, eyeRange) * (1.0 - beacon);
+}
+
+// Concentrate distant light in a small core with a short glint. Bound the
+// gain so bright points retain their colour on high-resolution displays.
+float FocusStar(float focus, float pixel, inout float peak, inout float sigma, inout float haloScale)
+{
+    float limit = clamp(0.24 * pixel + 0.16 * sigma, 0.31, 0.72);
+    float narrow = lerp(sigma, min(sigma, limit), focus);
+    float ratio = sigma / narrow;
+    peak *= min(2.0, (1.0 + 0.10 * focus) * ratio * ratio);
+    sigma = narrow;
+    haloScale = lerp(haloScale, 1.25 * sigma, focus);
+    return max(max(sigma * 4.2, haloScale * 3.6), max(1.6, 1.8 * pixel));
+}
+
 // Higher settings extend the catalogue to fainter stars. The original
 // light sources keep their intensity as more distant detail is resolved.
 float CatalogFlux(uint index, float baseCount)
