@@ -41,7 +41,7 @@ namespace star
         void OnLeftButtonUp(LPARAM lParam);
         void OnMouseWheel(WPARAM wParam, LPARAM lParam);
         void OnKeyDown(WPARAM key);
-        void BeginLookDrag();
+        void BeginLookDrag(POINT origin);
         void EndLookDrag();
         void UpdateCursor();
         void OnResize(uint32_t width, uint32_t height);
@@ -66,7 +66,8 @@ namespace star
         bool uiCaptured_ = false;
         bool trackingMouse_ = false;
 
-        POINT lookCenter_{};
+        bool relativeLook_ = false;
+        POINT lookOrigin_{}, lookCenter_{}, lookLast_{};
         float dpiScale_ = 1.0f;
 
         WINDOWPLACEMENT savedPlacement_{};

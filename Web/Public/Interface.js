@@ -740,9 +740,13 @@ export class ParticleInterface {
         }
       });
       const knob = x + 3 + this.move(row, selected, dt) * segment;
-      rounded(ctx, knob - .5, y + 3, segment + 1, height - 5, 9, "#3d6bff29", null, opacity);
-      const fill = gradient(ctx, knob, y + 3, knob + 6, y + height - 3, [[0, "#4e94ff7a"], [.55, "#4a6eea61"], [1, "#7659e857"]]);
-      rounded(ctx, knob+.5, y + 3.5, segment-1, height - 7, 7.5, fill, "#a5d6ff7a", opacity);
+      if (row.hasAttribute("data-standby")) {
+        rounded(ctx,knob+.5,y+3.5,segment-1,height-7,7.5,"#b2d8ff21","#a5d6ff45",opacity);
+      } else {
+        rounded(ctx, knob - .5, y + 3, segment + 1, height - 5, 9, "#3d6bff29", null, opacity);
+        const fill = gradient(ctx, knob, y + 3, knob + 6, y + height - 3, [[0, "#4e94ff7a"], [.55, "#4a6eea61"], [1, "#7659e857"]]);
+        rounded(ctx, knob+.5, y + 3.5, segment-1, height - 7, 7.5, fill, "#a5d6ff7a", opacity);
+      }
       for (const button of buttons) focus(ctx,button,7,1);
     }
     for (const control of panel.querySelectorAll(".slider")) slider(ctx, control, opacity);

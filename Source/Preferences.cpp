@@ -14,6 +14,14 @@ namespace star::preferences
         using namespace winrt::Windows::Data::Json;
 
         constexpr wchar_t format[] = L"PUvniverse settings";
+        constexpr int version = 3;
+        constexpr int Introduced(float Settings::*member)
+        {
+            if (member == &Settings::milkyWay || member == &Settings::coreLight || member == &Settings::farDust) return 3;
+            if (member == &Settings::telescope || member == &Settings::spectrum ||
+                member == &Settings::spectralMix || member == &Settings::flybyMatch) return 2;
+            return 1;
+        }
         constexpr std::streamoff limit = 16 * 1024;
         // The transfer format is deliberately narrower than Settings. No paths,
         // identities, songs, devices, session state or environment seeds.
@@ -56,11 +64,11 @@ namespace star::preferences
         try {
             JsonObject file, values;
             file.SetNamedValue(L"format", JsonValue::CreateStringValue(format));
-            file.SetNamedValue(L"version", JsonValue::CreateNumberValue(1));
+            file.SetNamedValue(L"version", JsonValue::CreateNumberValue(version));
             for (const auto& field : fields) {
                 const double value = Portable(settings.*field.member, field);
-                if (!(value >= field.low && value <= field.high)) return L"Invalid setting";
-                // Version 1 stores a multiplier. The slider uses hundredths relative to 1.
+                if (!ValidControl(field.member, value, field.low, field.high)) return L"Invalid setting";
+                // Files store a multiplier. The slider uses hundredths relative to 1.
                 const double stored = field.member == &Settings::dust
                     ? std::round((1.0 + value) * 100.0) / 100.0 : value;
                 values.SetNamedValue(field.name, JsonValue::CreateNumberValue(stored));
@@ -96,18 +104,26 @@ namespace star::preferences
             const auto file = JsonObject::Parse(winrt::to_hstring(bytes));
             if (file.Size() != 3 || file.GetNamedString(L"format") != format)
                 return L"Expected PUvniverse settings";
-            if (file.GetNamedNumber(L"version") != 1)
+            const auto fileVersion = file.GetNamedNumber(L"version");
+            if (fileVersion < 1 || fileVersion > version || std::floor(fileVersion) != fileVersion)
                 return L"Incompatible version · use the same app version";
             const auto values = file.GetNamedObject(L"settings");
-            if (values.Size() != std::size(fields) + 6) return L"Unknown or missing setting";
+            const auto expected = 6 + std::ranges::count_if(fields, [fileVersion](const Field& field) {
+                return Introduced(field.member) <= fileVersion;
+            });
+            if (values.Size() != expected) return L"Unknown or missing setting";
             Settings next = settings;
             for (const auto& field : fields) {
+                if (Introduced(field.member) > fileVersion) {
+                    next.*field.member = Settings{}.*field.member;
+                    continue;
+                }
                 double value = values.GetNamedNumber(field.name);
                 // Some v1 builds wrote the signed control directly. Preserve that
                 // range and limit older multipliers to the nearest available step.
                 if (field.member == &Settings::dust && value > field.high && value <= 2.0)
                     value = std::clamp((std::round(value * 100.0) - 100.0) / 100.0, field.low, field.high);
-                if (!(value >= field.low && value <= field.high))
+                if (!ValidControl(field.member, value, field.low, field.high))
                     return std::wstring(L"Invalid setting · ") + field.name;
                 next.*field.member = static_cast<float>(value);
             }

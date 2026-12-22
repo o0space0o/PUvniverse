@@ -17,18 +17,21 @@ namespace star
         bool Initialize(Graphics& graphics, std::wstring& error);
         void Shutdown();
         void ResetClouds();
+        void UpdateScope(const Settings& settings, float elapsed, bool animated);
 
-        bool RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, std::wstring& error);
+        bool RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime, std::wstring& error);
 
         bool MovieTargets(Graphics& graphics, std::wstring& error);
-        void MovieFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe,
+        void MovieFrame(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe,
             float time, const std::array<float,16>* electron);
 
-        bool RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime,
+        bool RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
             uint32_t width, uint32_t height, std::wstring& savedPath, std::wstring& error);
 
 
     private:
+        std::array<float,4> scope_{};
+        bool scopeReady_ = false;
         struct alignas(16) FrameConstants
         {
             float cloudCenter[4];
@@ -47,11 +50,15 @@ namespace star
             float shutterTravel[4];
             float binaryCenters[kSystemSlots][4];
             float binaryKeys[kSystemSlots / 4][4];
-            float stars[4], optics[4], gas[4], meteorRates[24];
+            float stars[4], optics[4], gas[4], meteorRates[MeteorHistory::bins];
+            float meteorFields[MeteorHistory::bins][4];
+            float meteorViews[MeteorHistory::bins][4];
+            float meteorAxes[MeteorHistory::bins][4];
+            float spectrumWeights[4], encounterInfo[4];
+            float encounterHoles[kSystemSlots][4], encounterKeys[kSystemSlots/4][4];
+            float distanceStyle[4], distanceOffset[4];
         };
 
-        int lastRate_=-1;
-        float meteorRates_[24]{};
         struct alignas(16) PostConstants
         {
             float target[4];
@@ -94,6 +101,7 @@ namespace star
         };
 
         bool CreateAtlas(Graphics& graphics, std::wstring& error);
+        bool CreateDensityLattice(Graphics& graphics, std::wstring& error);
         bool EnsureCloudBuffer(Graphics& graphics, Quality quality, std::wstring& error);
         void PrepareClouds(const Settings& settings, const Camera& camera, FrameConstants& constants);
         bool CreateConstantBuffers(Graphics& graphics, std::wstring& error);
@@ -103,14 +111,15 @@ namespace star
         bool EnsureVolumeTarget(SceneTargets& targets, float scale, std::wstring& error);
         bool EnsureWindowTargets(Graphics& graphics, const Settings& settings, std::wstring& error);
 
-        void BuildFrameConstants(const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, float pixelScale, uint32_t viewportWidth, uint32_t viewportHeight, FrameConstants& constants) const;
-        void RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime,
+        void BuildFrameConstants(const Settings& settings, const Camera& camera, Universe& universe, float universeTime, float pixelScale, uint32_t viewportWidth, uint32_t viewportHeight, FrameConstants& constants) const;
+        void RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
             SceneTargets& targets, uint32_t outputWidth, uint32_t outputHeight, ID3D11RenderTargetView* finalRtv);
         void UpdateConstantBuffer(ID3D11Buffer* buffer, const void* data, size_t size);
 
         Graphics* graphics_ = nullptr;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> atlasTexture_;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> atlasSrv_;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> densitySrv_;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> cloudSites_;
         Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> cloudOutput_;
         Quality cloudCapacity_ = Quality::count;

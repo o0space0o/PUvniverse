@@ -43,19 +43,62 @@ The minimum workspace is 960 × 640. Windows limits how small you can resize the
 | --- | --- |
 | Left menu | Start or stop **Auto flight** with **F**. Pause motion with **P**. Change speed or widen the field of view from 0% (80°) to 100% (120°). Reset with **R**. Choose **Binary star** or **Black hole** to turn smoothly toward the selected system. The camera centers it once and continues in the same flight mode. Drag to take over mid-turn. |
 | Camera | Set motion speed, overlay opacity (20–80%), drag sensitivity, boost and portal motion. Zero portal motion makes page changes instant. Choose **Shortcuts** for the flight keys. |
-| In space | Drag to look. Use **W A S D** or the arrow keys to travel, **E** and **Q** to climb and descend, and **Shift** to boost. During manual flight, release the keys to coast. Thrust the other way to slow down. Hold **S** during auto flight to brake. With the environment in focus, **Tab** hides or reveals the interface and **F11** toggles full screen. |
+| In space | Drag to look. Use **W A S D** or the arrow keys to travel, **E** and **Q** to move toward the top and bottom of your view, and **Shift** to boost. During manual flight, release the keys to coast. Thrust the other way to slow down. Hold **S** during auto flight to brake. With the environment in focus, **Tab** hides or reveals the interface and **F11** toggles full screen. |
 | Right menu | Particle quality starts at **High**. Adjust it along with cloud density and star richness. **F12** or **Generate 4K image** saves a 3840 × 2160 PNG without the controls. Windows saves it in `Pictures\PUvniverse`. Your browser downloads it. |
 | Colors | Adaptive mixes soft colors across nearby wisps, even at rest. Each region keeps a dominant tint that changes as you fly. Other presets include Nursery, Verdant, Ember, Deep blue, Glacier and Violet. Edit the cool, pale, warm and accent colors using the wheel, brightness and six-digit hex. Region tint varies the custom colors during flight. Save keeps your choice locally. Cancel restores the starting colors. Reset returns to Adaptive. |
-| Stars | **Colored stars** starts at **10%**. It sets the share of stars that cycle through the full hue range, including the galactic band and binary pairs. **Color intensity** controls saturation. **Blue balance** favors blue while keeping every hue available. Set **Colored stars** to zero for natural star colors. Adjust twinkle, shooting-star frequency and trail length independently. |
+| Stars | **Starlight** has **Twinkle** and the color controls. **Colored stars** starts at **10%**. It sets the share of stars that cycle through the full hue range, including binary pairs. **Color intensity** controls saturation. **Blue balance** favors blue while keeping every hue available. Set **Colored stars** to zero for natural star colors. Open **Motion** for **Shooting stars**, **Trail length** and **Flyby boost**. |
 | Clouds | Dark dust starts at 0.00 for a light veil. Try blue scattering to bring out the wisps. Change cloud motion, fine filament contrast and how much light the dust absorbs. **Dark dust** is a signed offset from `-0.10` to `+0.10` in `0.01` steps around the standard amount (`0.00`). |
-| Optics | **Exposure** starts at **+0.65 EV**. Lower it to dim the scene. You can also adjust bloom, flare strength, diffraction length, warm halation, grain, sharpening and vignette. |
+| Optics | **Exposure** starts at **+0.65 EV**. Lower it to dim the scene. You can also adjust bloom, flare strength, diffraction length, warm halation, grain, sharpening and vignette. Open **Scope** to change the observing band. |
 | Universe | Region variation adjusts color changes during travel. Set black hole and binary star abundance, then choose **New environment** to generate an environment with those rates. **Save environment** stores the current seeds and object rates on this device. **Load environment** brings that environment back. |
+
+### Turning through a full circle
+
+Hold the left mouse button in open space and keep dragging in any direction. The camera moves through straight up or down and continues into an inverted view. Sideways movement still follows the screen. Keep going to finish the loop, or press **R** to return to the starting position and orientation.
+
+Release the mouse button or press **Esc** to release the pointer. If the browser blocks pointer lock, release and drag again at the edge of the screen. Your orientation carries over between drags.
+
+### Exploring the Milky Way
+
+Open **Clouds → Distance** in the right menu. Each slider starts at **1.00×** and runs from **0.00×** to **2.00×**.
+
+| Control | What changes |
+| --- | --- |
+| Milky Way | Adjust the entire band of starlight around you. Set it to zero to hide the band and its core. |
+| Core brightness | Change the luminous center while keeping the outer band. Turn toward the brightest part of the band to see this change. |
+| Distant clouds | Adjust the layers of gas and dust beyond the nearby wisps. Set this to zero to isolate the Milky Way against the original environment. |
+
+Turn both **Milky Way** and **Distant clouds** down to zero for the original view. Your nearby clouds, stars and flight settings stay in place. Try **Optics → Scope** to see how the core and dust lanes respond to different wavelengths.
+
+### Watching shooting stars
+
+**Stars → Motion → Shooting stars** starts at **3×** for a continuous shower. At this setting at least one shooting star starts inside the view every tenth of a simulated second. The timing varies, and occasional groups sweep past together. Each streak lasts about a quarter to half a second. **Trail length** changes how long the glow lingers behind it.
+
+Once a shooting star launches, it follows its path through the environment. Turning the camera can take it out of view. **Motion speed** changes the pace of the shower along with the rest of the environment. Press **Tab** to watch without the menus.
+
+Widening **Field of view** expands the launch region. At the widest setting, new shooting stars start about 2.14 times as often as at the narrowest setting. **Flyby boost** starts at **100%**. It increases the apparent speed, trail length and light output of each ordinary flyby in proportion to the viewing angle. At **50%** field of view (100°) the multiplier is **1.25×**. At **100%** (120°) it is **1.5×**. A star keeps its individual lifetime and the boost it had at launch. Lower the boost for a gentler effect.
+
+Watch a black hole for an occasional close encounter. A shooting star can curve around it and escape, or disappear into the shadow with its trail following. A passing star can also cross in front or disappear behind the shadow and reappear. Set **Shooting stars** to **0×** to stop new launches and let existing trails finish. **Trail length** stays independent.
+
+### Comparing telescope views
+
+Open **Optics → Scope**. Pick a wavelength to switch on **Telescope**. Use **Signal mix** to blend it with visible light. Turn **Telescope** off to return to visible light without losing your selection. Press **P** to pause flight and compare the same patch of space. The transitions work while paused and respect reduced motion.
+
+| Simulated band | What to look for |
+| --- | --- |
+| Near IR | More cool stars and a clearer view through dust |
+| Mid IR | Warm, bright dust filaments against dimmer stars |
+| UV | Hot stars and bright rims in the gas |
+| X-ray | Scattered bright sources and patches of hot gas |
+
+These are artistic false-color simulations. The bands draw on the temperature and material of the existing particles. The view stays in the same environment.
 
 The app keeps your saved slider values across updates. To try the new defaults, open **Stars** or **Optics** and choose **Restore defaults**. This resets every slider in that group.
 
 ## Transferring settings
 
 Open **Universe** on the right and choose **Export settings**. On the other device or edition, choose **Universe → Import settings** and select the `.puvsettings` file. Use compatible versions of PUvniverse. The app checks the whole file before applying it.
+
+Version 3 adds the three distance controls. Version 1 and 2 files open with these set to 1.00×. Version 1 files also start with the telescope off and flyby boost at 100%. Older installations need an update to read version 3 files.
 
 The file carries your space, camera and electron controls, including the palette, flight speed and field of view. It excludes guest identity, hints, online activity, songs, playlists, playback and video options. **Save environment** separately keeps a particular environment on this device.
 
@@ -94,9 +137,15 @@ Open the speech bubble for public chat under your assigned guest name. On Window
 | Live | Browse camera and screen shares, scroll, page or shuffle. Choose a feed to watch. Confirm the direct connection when prompted. |
 | Grid | Choose **8 equal**, **4 + 6** for four larger and six smaller views together, or **12 small**. **Watch grid** connects to a page. Selecting a layout alone in an empty session starts no broadcast. |
 | Audio | Guests start muted. Select a name to hear that guest, confirm the direct connection if prompted, and use **−** or **+** to adjust their volume. Select the name again to mute them. |
-| Share | **Join voice**, **Go live** and **Share screen** request the corresponding device or picker. Confirm each source separately. Anyone in the room can watch a public stream. |
+| Share | **Join voice**, **Go live** and **Share screen** each ask for confirmation. Anyone in the public room can listen to shared audio or watch a live stream. |
 | Chat | Adjust message spacing and participant markers. Return to the conversation while you watch. |
 | Guest | See your assigned name, manage a hidden hint or find someone by their exact hint. |
+
+### Choosing what to share
+
+- For voice or camera, choose **Continue**. In the Windows app, choose **Allow once** if prompted. Your browser or operating system may ask for permission too.
+- For screen sharing, choose **Choose source**. The Windows app uses WebView2, which identifies the embedded panel as `chillzone.puvniverse.invalid`. If **Window** is empty, open a window you want to share or switch to **Entire Screen**. Select a thumbnail to enable **Share**. Screen sharing does not include microphone audio.
+- Choose **Cancel** or press **Esc** to dismiss the confirmation. To end an active stream, use its stop control or leave Chillzone.
 
 ### Guest names and hidden hints
 

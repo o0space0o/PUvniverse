@@ -62,6 +62,7 @@ $shaders = @(
     @{ name = 'GasVS';          profile = 'vs_5_0'; entry = 'GasVS';         src = 'Shaders\Particles.hlsl' },
     @{ name = 'GasPS';          profile = 'ps_5_0'; entry = 'GasPS';         src = 'Shaders\Particles.hlsl' },
     @{ name = 'FullscreenVS';   profile = 'vs_5_0'; entry = 'FullscreenVS';  src = 'Shaders\Post.hlsl' },
+    @{ name = 'DistancePS';     profile = 'ps_5_0'; entry = 'DistancePS';    src = 'Shaders\Particles.hlsl' },
     @{ name = 'CompositePS';    profile = 'ps_5_0'; entry = 'CompositePS';   src = 'Shaders\Post.hlsl' },
     @{ name = 'HoleEmissionPS'; profile = 'ps_5_0'; entry = 'BlackHoleEmissionPS'; src = 'Shaders\Post.hlsl' },
     @{ name = 'HoleBlurPS';     profile = 'ps_5_0'; entry = 'BlackHoleBlurPS';     src = 'Shaders\Post.hlsl' },

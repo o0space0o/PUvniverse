@@ -1,0 +1,379 @@
+// Ordinary flybys and close encounters share the same emission and cooling.
+// Orbital distances use apparent shadow radii, times use simulation seconds.
+#ifdef GL_ES
+#define float2 vec2
+#define float3 vec3
+#define float4 vec4
+#define lerp mix
+#define rsqrt inversesqrt
+#endif
+
+#ifdef TRANSIT_FRAGMENT
+float MeteorEnvelope(float life)
+{
+    return smoothstep(0.0, 0.14, life) * (1.0 - smoothstep(0.68, 1.0, life));
+}
+
+float3 MeteorSample(float2 local, float3 color, float3 shape, float4 wake, float2 projection)
+{
+    float width = shape.y;
+    float s = saturate(local.x / shape.z);
+    float projectedFraction = s * projection.x;
+    // Interpolate the depth ratio along this short wake for emission time.
+    float delay = wake.z * projectedFraction / lerp(projection.y, 1.0, projectedFraction);
+    float pastEmission = MeteorEnvelope((wake.y - delay) / wake.w);
+    float cooling = exp(-delay / (0.022 + 0.090 * wake.x));
+    float taper = 1.0 - smoothstep(0.25, 1.0, s);
+    float trail = pastEmission * cooling * taper * smoothstep(-width, width, local.x);
+    float head = MeteorEnvelope(wake.y / wake.w)
+        * exp(-0.5 * local.x * local.x / (1.15 * width * width + 0.08333333));
+
+    // Integrate the narrow profile over a sensor pixel to keep it visible
+    // while it moves across pixel boundaries.
+    float sigma = width * lerp(1.0, 0.56, s);
+    float inverseSpread = rsqrt(sigma * sigma + 0.08333333);
+    float across = local.y * inverseSpread;
+    float filament = sigma * inverseSpread * exp(-0.5 * across * across);
+    float3 hot = lerp(color, float3(1.0, 0.97, 0.93), wake.x);
+    float3 coolingColor = lerp(color, hot, cooling);
+    // Let the camera supply the only glow. Roll off intense flashes before
+    // bloom spreads them, keeping the dim end of the wake and its hue intact.
+    float3 light = shape.x * filament * (coolingColor * trail + hot * head * (1.0 + wake.x));
+    float peak = max(light.r, max(light.g, light.b));
+    float excess = max(peak - 1.0, 0.0);
+    return light * (1.0 - (excess / max(peak, 1.0)) * (excess / (1.45 + excess)));
+}
+
+float3 TransitLight(float2 local, float3 color, float3 shape, float4 wake, float2 projection,
+                    float2 center, float radius, float curve, float2 depth)
+{
+    float behind = smoothstep(-0.15, 0.15, depth.x + depth.y * local.x);
+    float edge = smoothstep(-0.55, 0.55, length(local - center) - radius);
+    float s = saturate(local.x / max(shape.z, 0.0001));
+    local.y -= 4.0 * s * (1.0 - s) * curve;
+    return MeteorSample(local, color, shape, wake, projection) * lerp(1.0, edge, behind);
+}
+#else
+float MeteorRate(uint bin)
+{
+#ifdef GL_ES
+    return meteorRates[bin];
+#else
+    return meteorRates[bin / 4u][bin % 4u];
+#endif
+}
+
+// The launch lens controls apparent speed and angular coverage. Invert the
+// stereographic projection only at birth. Head and tail then travel in 3D.
+float3 LaunchRay(float3 forward, float3 right, float3 up, float2 plane)
+{
+    float r2 = dot(plane, plane);
+    return (forward * (1.0 - r2) + 2.0 * (right * plane.x + up * plane.y)) / (1.0 + r2);
+}
+
+// Only foreground trails near a lens bypass the background pass. Blend
+// outside the affected area to avoid a cut at the edge of the dust column.
+float TransitWeight(float2 head, float distanceToHead, float trail)
+{
+    float front = 0.0;
+    for (int i = 0; i < int(encounterInfo.x); ++i)
+    {
+        float4 hole = encounterHoles[i];
+        if (hole.z <= 0.45) continue;
+        float separation = length((head - hole.xy) * viewport.xy * 0.5) - trail;
+        float weight = 1.0 - smoothstep(10.0 * hole.z, 13.0 * hole.z, separation);
+        float depth = smoothstep(-2.0, 2.0, hole.w - distanceToHead);
+        front += (1.0 - front) * weight * depth;
+        if (weight > 0.999) break;
+    }
+    return encounterInfo.y > 0.5 ? front : 1.0 - front;
+}
+
+// Visible meteoritic emission families. Mix them in linear light.
+float3 MeteorMaterial(float u)
+{
+    if (u < 0.29) return float3(1.00, 0.63, 0.17); // sodium
+    if (u < 0.55) return float3(0.20, 0.88, 0.64); // magnesium
+    if (u < 0.79) return float3(0.50, 0.68, 1.00); // iron line blend
+    if (u < 0.92) return float3(0.63, 0.41, 1.00); // ionized calcium
+    return float3(0.36, 1.00, 0.38);                // nickel
+}
+
+void SetMeteorVertex(uint vertexId, uint slot, inout StarVaryings o)
+{
+    o.kind = 1.0;
+
+    // Each tenth of a second has three independent starts plus one possible
+    // surge. At 3x the first is certain, even in the narrowest field. Jitter
+    // the timing inside the interval, without a gap between shower waves.
+    float ticks = cloudCenter.w * 10.0;
+    float start = floor(ticks) - float(slot / 4u);
+    uint birth = uint(start + 24.0);
+    uint bin = birth % 24u;
+    uint lane = slot % 4u;
+    float rate = MeteorRate(bin) / 3.0;
+    if (rate <= 0.0) return;
+    uint eventKey = ParticleKey(4u * birth + lane + 0x632be5abu);
+    float3 schedule = ParticleRandom(eventKey);
+    float age = (ticks - start - (0.02 + 0.96 * schedule.x)) * 0.1;
+    if (age <= 0.0) return;
+    if (lane != 3u && float(lane) + schedule.z >= 1.24 * rate) return;
+
+    // A passing stream has a shared radiant, a soft peak and some scatter.
+    // The everyday streaks continue between the denser groups.
+    float3 stream = ParticleRandom(ParticleKey(birth / 68u + 0x21c5aee9u));
+    float phase = float(birth % 68u) - (15.0 + 38.0 * stream.x);
+    float surge = 1.0 - smoothstep(2.0, 7.0 + 7.0 * stream.z, abs(phase));
+    if (lane == 3u && schedule.z >= surge * min(1.0, rate)) return;
+
+    float3 event = ParticleRandom(eventKey + 0xc13fa9a9u);
+    float3 body = ParticleRandom(eventKey + 0xad90777du);
+    float fireball = smoothstep(0.90, 1.0, body.x);
+    float duration = 0.22 + 0.20 * event.x * event.x + 0.09 * fireball;
+    float wakeDuration = (0.046 + 0.047 * event.y * event.y + 0.014 * fireball) * lensStyle.w;
+    if (age >= duration + wakeDuration) return;
+
+    float4 view = meteorViews[bin];
+    // Forward alone loses roll and cannot define a horizon at either pole.
+    // Use both axes from the same launch, even through a full inversion.
+    float4 axisAtLaunch = meteorAxes[bin];
+    float3 right = axisAtLaunch.xyz;
+    float3 up = cross(view.xyz, right);
+    float3 location = ParticleRandom(eventKey + 0x91e10da5u);
+    float3 flight = ParticleRandom(eventKey + 0xd192ed03u);
+    float4 field = meteorFields[bin];
+    float amount = axisAtLaunch.w;
+    const float baseLens = 0.363970234; // tan(80 degrees / 4)
+    float lensRatio = atan(field.w) / 0.34906585;
+    float boost = lerp(1.0, lensRatio, amount);
+    float speedGain = lerp(1.0, field.w / baseLens * lensRatio, amount);
+
+    // Keep room for the head to light up before reaching the edge. Additional
+    // starts use more of the periphery, with a different depth for every ray.
+    float2 ndc = (location.xy * 2.0 - 1.0) * (lane == 0u ? float2(0.68, 0.72) : float2(0.91, 0.86));
+    float2 plane = ndc * float2(min(view.w, 3.2), 1.0) * field.w;
+    float3 ray = LaunchRay(view.xyz, right, up, plane);
+    float angle = kTwoPi * flight.x;
+    if (lane == 3u || schedule.y < 0.53 * surge)
+        angle = kTwoPi * stream.y + (flight.x - 0.5) * 0.84;
+    float2 heading = float2(cos(angle), sin(angle));
+    // The local tangent of the birth ray prevents end-on flights from
+    // degenerating into dots. Add independent radial travel for parallax.
+    float3 tangent = right * heading.x + up * heading.y - (view.xyz + ray) * dot(heading, plane);
+    float range = lerp(610.0, 1480.0, location.z);
+    float speed = (0.34 + 0.39 * flight.z + 0.09 * fireball) * speedGain;
+    float3 velocity = range * (tangent * (4.0 * baseLens * speed / (1.0 + dot(plane, plane)))
+                              + ray * ((flight.y - 0.5) * 0.48));
+    float3 head = field.xyz + range * ray + velocity * age;
+    float history = min(age, wakeDuration);
+    float3 tail = head - velocity * history;
+    float worldRange = length(head);
+    if (worldRange <= 80.0) return;
+
+    float pixel = quality.z;
+    float width = pixel * (0.52 + 0.19 * body.y + 0.17 * fireball);
+    float pad = 5.0 * width + 1.5;
+    float2 projection = float2(camUp.w / camRight.w, camUp.w);
+    float headDepth = worldRange + dot(head, camForward.xyz);
+    if (headDepth <= camForward.w) return;
+    float2 headNdc = float2(dot(head, camRight.xyz), dot(head, camUp.xyz)) * projection / headDepth;
+
+    float tailDepth = length(tail) + dot(tail, camForward.xyz);
+    if (tailDepth <= camForward.w) return;
+    float2 tailNdc = float2(dot(tail, camRight.xyz), dot(tail, camUp.xyz)) * projection / tailDepth;
+    float maxLength = (32.0 + 14.0 * event.y + 5.0 * fireball) * pixel * boost * lensStyle.w;
+    float2 margin = abs(headNdc) - (maxLength + pad) * viewport.zw * 2.0;
+    if (max(margin.x, margin.y) > 1.0) return;
+    float2 delta = (tailNdc - headNdc) * viewport.xy * 0.5;
+    float projectedLength = length(delta);
+    if (projectedLength <= 0.22 * pixel) return;
+    // Near flybys and wide-angle edges can magnify the projected wake.
+    float ratio = projectedLength / maxLength;
+    float visibleFraction = rsqrt(1.0 + ratio * ratio);
+    float lenPx = projectedLength * visibleFraction;
+    float passWeight = TransitWeight(headNdc, worldRange, lenPx + pad);
+    if (passWeight <= 0.0) return;
+    float2 axis = delta / projectedLength;
+    float2 acrossAxis = float2(-axis.y, axis.x);
+    float along = lerp(-pad, lenPx + pad, (vertexId & 1u) != 0u ? 1.0 : 0.0);
+    float across = (vertexId & 2u) != 0u ? pad : -pad;
+    float2 offset = axis * along + acrossAxis * across;
+
+    float distanceFade = smoothstep(80.0, 320.0, worldRange)
+        * lerp(1.0, 0.80, smoothstep(850.0, 1580.0, worldRange));
+    float peakPhase = (age / duration - (0.36 + 0.30 * body.z)) * 8.0;
+    float peak = 2.05 + 2.32 * body.x * body.x + fireball * 3.5 * exp(-peakPhase * peakPhase);
+    float brightness = peak * distanceFade * boost;
+    float3 material = MeteorMaterial(event.z);
+    float3 trace = MeteorMaterial(body.z);
+    o.position = float4(headNdc + offset * viewport.zw * 2.0, 0.5, 1.0);
+    o.local = float2(along, across);
+    o.color = lerp(material, trace, 0.07 + 0.27 * body.y);
+    o.shape = float3(brightness * passWeight, width, lenPx);
+    o.spikes = float4(0.32 + 0.27 * flight.z + 0.23 * fireball, age, history, duration);
+    o.incidence = float2(visibleFraction, tailDepth / headDepth);
+}
+
+// An inbound parabola ends inside the shadow. A flyby follows both branches
+// of the hyperbola. Solving time of flight makes the meteor accelerate near
+// periapsis, and lets the wake follow the same orbit at earlier instants.
+float2 EncounterOrbit(float life, float peri, float eccentricity, float span, bool capture)
+{
+    if (capture)
+    {
+        // Invert Barker's equation, D + D^3/3 = M, on the inbound branch.
+        float m = 1.5 * span * max(0.0, 1.0 - life);
+        float u = pow(max(1.0, m + sqrt(1.0 + m * m)), 1.0 / 3.0);
+        float d = 1.0 / u - u;
+        return peri * float2(1.0 - d * d, 2.0 * d);
+    }
+
+    // Hyperbolic Kepler equation in s = sinh(H). The positive half solves
+    // both branches and avoids cancellation in log(s + sqrt(1+s*s)).
+    float time = (2.0 * life - 1.0) * span;
+    float s = abs(time) / eccentricity;
+    for (int stepIndex = 0; stepIndex < 4; ++stepIndex)
+    {
+        float c = sqrt(1.0 + s * s);
+        s -= (eccentricity * s - log(s + c) - abs(time)) / (eccentricity - 1.0 / c);
+    }
+    float a = peri / (eccentricity - 1.0);
+    return a * float2(eccentricity - sqrt(1.0 + s * s),
+                      sign(time) * s * sqrt(eccentricity * eccentricity - 1.0));
+}
+
+float3 EncounterView(float3 axis)
+{
+    return float3(dot(axis, camRight.xyz), dot(axis, camUp.xyz), dot(axis, camForward.xyz));
+}
+
+// Match the field's stereographic projection. Return NDC, signed depth
+// relative to the lens and the perspective divisor for wake interpolation.
+float4 EncounterProject(float2 orbit, float3 axisA, float3 axisB,
+                        float3 ray, float distanceToLens, float radius, float2 projection)
+{
+    float3 offset = axisA * orbit.x + axisB * orbit.y;
+    float3 eye = ray * distanceToLens + radius * offset;
+    float divisor = max(0.001, length(eye) + eye.z);
+    return float4(eye.xy * projection / divisor, dot(offset, ray), divisor);
+}
+
+void SetEncounterVertex(uint vertexId, uint index, inout StarVaryings o)
+{
+    o.kind = 2.0;
+    float4 hole = encounterHoles[index];
+    if (hole.z <= 0.45 || hole.w <= 0.0) return;
+
+    // Keep these rarer than field meteors. At the new 3x default and 80°
+    // each resolved lens still gets only one approach in 22–42 seconds.
+    uint id = uint(encounterKeys[index / 4u][index % 4u]);
+    uint slotKey = ParticleKey(id + 0xd27d4eb3u);
+    float3 schedule = ParticleRandom(slotKey);
+    float interval = lerp(22.0, 42.0, schedule.x) / 7.0;
+    float phase = schedule.y * 7.0;
+    float clock = cloudCenter.w / interval + phase;
+    float cycle = floor(clock);
+    float age = (clock - cycle) * interval;
+    if (age >= 2.22) return;
+    uint eventKey = slotKey + uint(cycle) * 0x85ebca6bu;
+    float3 launch = ParticleRandom(eventKey + 0x2186c03du);
+    bool capture = launch.x < 0.42;
+    float duration = capture ? lerp(0.94, 1.32, launch.y) : lerp(1.55, 1.96, launch.y);
+    float wake = lerp(0.055, 0.084, launch.z) * lensStyle.w;
+    if (age >= duration + wake) return;
+
+    // Read the birth bin, just as ordinary shooting stars do. Adjusting
+    // the lens or frequency cannot remove a meteor halfway through a turn.
+    uint bin = uint(floor((cycle - phase) * interval * 10.0) + 24.0) % 24u;
+    float rate = MeteorRate(bin) / 3.0;
+    float3 material = ParticleRandom(eventKey + 0x5126a83bu);
+    if (float((uint(cycle) * 5u) % 7u) + material.x >= rate) return;
+
+    // Sample a fixed world-space frame on the sphere and independently
+    // roll its tangent. Turning the camera cannot rotate the orbit with it.
+    float3 angles = ParticleRandom(eventKey + 0xd192ed03u);
+    float azimuth = kTwoPi * angles.x;
+    float elevation = 2.0 * angles.y - 1.0;
+    float roll = kTwoPi * angles.z;
+    float2 equator = float2(cos(azimuth), sin(azimuth));
+    float3 radial = float3(equator * sqrt(max(0.0, 1.0 - elevation * elevation)), elevation);
+    float3 tangent = float3(-equator.y, equator.x, 0.0);
+    float3 axisA = EncounterView(radial);
+    float3 axisB = EncounterView(cos(roll) * tangent + sin(roll) * cross(radial, tangent));
+
+    float3 path = ParticleRandom(eventKey + 0x724de653u);
+    float peri = capture ? lerp(0.12, 0.32, path.x) : lerp(1.18, 2.44, path.x);
+    float eccentricity = lerp(1.30, 1.94, path.y);
+    float reach = lerp(7.6, 10.6, path.z);
+    float span;
+    if (capture)
+    {
+        float d = sqrt(reach / peri - 1.0);
+        span = d * (1.0 + d * d / 3.0);
+    }
+    else
+    {
+        float c = (1.0 + reach * (eccentricity - 1.0) / peri) / eccentricity;
+        float s = sqrt(c * c - 1.0);
+        span = eccentricity * s - log(s + c);
+    }
+
+    // Invert the projected lens center and use its local angular scale.
+    float2 projection = float2(camUp.w / camRight.w, camUp.w);
+    float2 plane = hole.xy / projection;
+    float r2 = dot(plane, plane);
+    float3 ray = float3(2.0 * plane, 1.0 - r2) / (1.0 + r2);
+    float radius = 2.0 * hole.z * hole.w * (1.0 + ray.z) * viewport.w / camUp.w;
+    float history = min(age, wake);
+    float4 head = EncounterProject(EncounterOrbit(age / duration, peri, eccentricity, span, capture),
+                                   axisA, axisB, ray, hole.w, radius, projection);
+    float4 tail = EncounterProject(EncounterOrbit((age - history) / duration, peri, eccentricity, span, capture),
+                                   axisA, axisB, ray, hole.w, radius, projection);
+    float2 delta = (tail.xy - head.xy) * viewport.xy * 0.5;
+    float len = length(delta);
+    float pixel = quality.z;
+    if (len <= 0.02 * pixel) return;
+    float2 alongAxis = delta / len;
+    float2 acrossAxis = float2(-alongAxis.y, alongAxis.x);
+
+    // A third sample bends the short wake toward the actual orbit. Retain
+    // the unbent coordinates separately for per-pixel shadow clipping.
+    float4 mid = EncounterProject(EncounterOrbit((age - 0.5 * history) / duration, peri, eccentricity, span, capture),
+                                  axisA, axisB, ray, hole.w, radius, projection);
+    float2 halfDelta = (mid.xy - head.xy) * viewport.xy * 0.5;
+    float fraction = saturate(dot(halfDelta, alongAxis) / len);
+    float curve = dot(halfDelta, acrossAxis) / max(0.6, 4.0 * fraction * (1.0 - fraction));
+    curve = clamp(curve, -0.28 * len, 0.28 * len);
+    float width = lerp(0.37, 0.50, material.y) * pixel;
+    float pad = 3.5 * width + 1.5;
+    float along = (vertexId & 1u) != 0u ? len + pad : -pad;
+    float across = (vertexId & 2u) != 0u ? pad + max(curve, 0.0) : -pad + min(curve, 0.0);
+    float2 offset = alongAxis * along + acrossAxis * across;
+    float2 center = (hole.xy - head.xy) * viewport.xy * 0.5;
+
+    float flux = lerp(1.05, 2.05, material.z) * smoothstep(0.45, 1.6, hole.z);
+    flux *= smoothstep(0.02, 0.26, len / pixel);
+    // The captured head stays dark inside the shadow. Allow the last
+    // material outside it to cool before the slot becomes inactive.
+    if (capture) flux *= 1.0 - smoothstep(duration, duration + wake, age);
+    o.position = float4(head.xy + offset * viewport.zw * 2.0, 0.5, 1.0);
+    o.local = float2(along, across);
+    o.color = lerp(MeteorMaterial(material.y), MeteorMaterial(material.z), 0.18);
+    o.shape = float3(flux, width, len);
+    o.spikes = float4(lerp(0.22, 0.42, launch.z), age, history, capture ? 1.5 * duration : duration);
+    o.incidence = float2(1.0, tail.w / head.w);
+    o.motion = float2(dot(center, alongAxis), dot(center, acrossAxis));
+    o.halfSize = hole.z;
+    o.foreground = curve;
+    o.optics = capture ? float2(1.0, 0.0) : float2(head.z, (tail.z - head.z) / len);
+}
+
+#endif
+
+#ifdef GL_ES
+#undef float2
+#undef float3
+#undef float4
+#undef lerp
+#undef rsqrt
+#endif

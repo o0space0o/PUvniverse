@@ -8,6 +8,11 @@ namespace star
     class Chillzone
     {
     public:
+        enum class Device { none, microphone, camera };
+        bool Picking() const;
+        Device Permission() const;
+        void Answer(bool allow);
+        void ParentMoved();
         void Open(HWND window, int demo=-2);
         void Spread(bool on);
         void DemoTime(float seconds);

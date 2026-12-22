@@ -204,7 +204,9 @@ export class Guide {
 
   clearEffect() {
     this.returning=null;
-    if(this.wave) this.effect(0);
+    if(this.wave || this.scope || this.previewMilkyWay) this.effect(0);
+    this.scope=null;
+    this.previewMilkyWay=false;
     // A native range input can only restore the closest tick. Keep the
     // original setting exactly, including values imported between ticks.
     if(this.base!=null) this.settings[this.field]=this.initial;
@@ -260,6 +262,11 @@ export class Guide {
     this.forward.firstChild.textContent=index===this.steps.length-1?"Finish":"Next";
     this.field=id;
     this.initial=id?settings[id]:null;
+    this.previewMilkyWay=id==="coreLight" && settings.milkyWay===0;
+    if(["telescope","spectrum","spectralMix"].includes(id)) {
+      const {telescope,spectrum,spectralMix}=settings;
+      this.scope={telescope,spectrum,spectralMix};
+    }
     if (!this.recording) document.body.scrollTo(side ? document.body.scrollWidth : 0,0);
     this.invalidate();
   }
@@ -331,6 +338,31 @@ export class Guide {
 
   effect(wave) {
     const id=this.field;
+    if(this.previewMilkyWay && this.settings.milkyWay!==wave) {
+      this.settings.milkyWay=wave;
+      this.portals.panels[1].syncMilkyWay?.();
+      this.invalidate();
+    }
+    if(this.scope) {
+      // Make each lesson work independently, even with the instrument off
+      // or the mix at zero. Restore the exact previous band on every exit.
+      const {settings,scope}=this;
+      const demo=wave>(id==="telescope"?.2:0);
+      const telescope=demo ? (id==="telescope"?1-scope.telescope:1) : scope.telescope;
+      const band=this.reduced.matches ? (scope.spectrum+1)%4 :
+        Math.min(3,Math.max(0,Math.floor((this.elapsed-.82)*4/4.3)));
+      const spectrum=demo && id==="spectrum" ? band : scope.spectrum;
+      const spectralMix=id==="spectralMix" ? settings.spectralMix : demo && !scope.spectralMix ? 1 : scope.spectralMix;
+      if(telescope!==settings.telescope || spectrum!==settings.spectrum || spectralMix!==settings.spectralMix) {
+        Object.assign(settings,{telescope,spectrum,spectralMix});
+        this.portals.panels[1].syncScope?.();
+        this.invalidate();
+      }
+      if(id!=="spectralMix") {
+        this.wave=Number(demo);
+        return;
+      }
+    }
     if(id==="moveMenu") {
       this.scene.panels.demo=this.wave=wave;
     } else if(id==="spread") {

@@ -33,11 +33,20 @@ namespace star
         constexpr float kUniversePanelHeight = 452.0f;
         enum Menu { Home, CameraPage, MusicPage, ElectronPage, VideoPage, ColorsPage, StarsPage, CloudsPage, OpticsPage, UniversePage };
         const wchar_t* const pageNames[] = {L"", L"Camera", L"Music", L"Electron", L"Video", L"Colors", L"Stars", L"Clouds", L"Optics", L"Universe"};
-        int PageSize(int page) { return page==ElectronPage || page==StarsPage || page==CloudsPage ? 3 : 4; }
+        constexpr int OptionLeaf(int page, int position)
+        {
+            // Gas and Dust have three and two controls. Distance starts at the sixth.
+            if (page==CloudsPage) return position<3 ? 0 : position<5 ? 1 : 2;
+            return position / (page==ElectronPage ? 3 : 4);
+        }
         constexpr const wchar_t* sections[10][3] = {
             {},{L"Movement",L"Shortcuts"},{L"Queue",L"Manage",L"Saved"},{L"Sound",L"Motion",L"Energy"},
-            {},{},{L"Starlight",L"Motion"},{L"Gas",L"Dust"},{L"Lens",L"Finish"},{}
+            {},{},{L"Starlight",L"Motion"},{L"Gas",L"Dust",L"Distance"},{L"Lens",L"Finish",L"Scope"},{}
         };
+        constexpr const wchar_t* bandLabels[] = {L"Near IR",L"Mid IR",L"UV",L"X-ray"};
+        constexpr const wchar_t* bandNames[] = {L"Near infrared",L"Mid infrared",L"Ultraviolet",L"X-ray"};
+        constexpr int bandCount = int(std::size(bandLabels));
+        static_assert(std::size(bandNames)==std::size(bandLabels));
         struct Option { int page; float Settings::*member; const wchar_t* name; float low, high, initial; };
         constexpr Option options[] = {
 #define PUV_CONTROL(page,id,label,low,high,initial) {page##Page, &Settings::id, L##label, float(low), float(high), float(initial)},
@@ -62,7 +71,7 @@ namespace star
 #define PUV_GUIDE(group,id,help) if(item.member==&Settings::id) text=L##help;
 #include "../Shared/Guide.inc"
 #undef PUV_GUIDE
-                    sequence.push_back({page,i++/PageSize(page),item.name,text,item.member,item.low,item.high,Lesson::none});
+                    sequence.push_back({page,OptionLeaf(page,i++),item.name,text,item.member,item.low,item.high,Lesson::none});
                 }
             };
 #define STEP_moveMenu nullptr,0,0,Lesson::moveMenu
@@ -91,8 +100,10 @@ namespace star
             return sequence;
         }();
         constexpr float kSliderRowStride = 64.0f;
-        float SliderRowHeight(const Option& option)
+        float ControlRowHeight(const Option& option)
         {
+            if (option.member == &Settings::telescope) return 42.f;
+            if (option.member == &Settings::spectrum) return 75.f;
             return kSliderRowStride + (option.member == &Settings::dust ? 12.0f : 0.0f);
         }
 
@@ -429,6 +440,11 @@ namespace star
                 StrokeRounded(rt,Inset(active->rect,1,1),8,Rgba(kCyan,.85f),1.3f);
         }
 
+        if (chillzone_.Permission() != Chillzone::Device::none) DrawPermission(rt);
+        else {
+            permissionDown_ = permissionHot_ = -1;
+            permissionFocus_ = 0;
+        }
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
         const HRESULT hr = rt->EndDraw();
         if (hr == D2DERR_RECREATE_TARGET)
@@ -564,6 +580,19 @@ namespace star
         guideWave_=step.member || step.effect!=Lesson::none ? wave : 0.f;
         if (step.effect==Lesson::moveMenu) demoMove_=wave;
         if (step.effect==Lesson::spread) lesson_.Spread(wave>.24f);
+        // Discrete choices bypass the slider path. Restore the complete preset on early exit.
+        if (step.member==&Settings::telescope || step.member==&Settings::spectrum) {
+            const bool toggle=step.member==&Settings::telescope;
+            const bool preview=toggle ? wave>.2f : wave>0;
+            s.telescope=preview ? float(!toggle || saved.telescope<.5f) : saved.telescope;
+            s.spectralMix=preview && saved.spectralMix==0 ? 1.f : saved.spectralMix;
+            const int band=particleMotion_ ? std::clamp(int((tourTime_-.82f)*bandCount/4.3f),0,bandCount-1)
+                                           : (int(saved.spectrum)+1)%bandCount;
+            s.spectrum=preview && !toggle ? float(band) : saved.spectrum;
+            return;
+        }
+        if (step.member==&Settings::spectralMix) s.telescope=wave>0 ? 1.f : saved.telescope;
+        if (step.member==&Settings::coreLight && saved.milkyWay==0.f) s.milkyWay=wave;
         if (step.member) {
             int id=step.member==&Settings::flightSpeed?kIdSpeed:step.member==&Settings::fieldOfView?kIdFieldOfView:
                    step.member==&Settings::density?kIdDensity:step.member==&Settings::starRichness?kIdStars:0;
@@ -744,6 +773,7 @@ namespace star
 
     bool Interface::WantsHandCursor() const
     {
+        if (Picking()) return permissionHot_ >= 0;
         return capturedId_ != 0 || hotId_ != 0;
     }
 
@@ -1077,6 +1107,11 @@ namespace star
     void Interface::DrawToast(ID2D1RenderTarget* rt, float deltaTime, const Settings& settings)
     {
         if (toastRemaining_ <= 0.0f) return;
+        if (!settings.hideInterface && toastText_ == kHiddenHint)
+        {
+            toastRemaining_ = 0.0f;
+            return;
+        }
         const float elapsed = toastDuration_ - toastRemaining_;
         const float alphaIn = Clamp01(elapsed / 0.22f);
         const float alphaOut = Clamp01(toastRemaining_ / 0.35f);
@@ -1194,12 +1229,12 @@ namespace star
         if (glint) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumbX - 1.5f, centerY - 1.8f), 1.8f, 1.2f), glint);
     }
 
-    void Interface::DrawSegmented(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* const* labels, int count, int selected, float deltaTime, float opacity)
+    void Interface::DrawSegmented(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* const* labels, int count, int selected, float deltaTime, float opacity, bool active)
     {
         (void)graphics;
         const float height = 34.0f;
         const D2D1_RECT_F rect = D2D1::RectF(x, y, x + width, y + height);
-        AddWidget(id, WidgetType::segmented, rect);
+        widgets_.push_back({id, WidgetType::segmented, rect, count});
 
         FillRounded(rt, rect, 10.5f, Rgba(0xFFFFFF, 0.042f * opacity));
         StrokeRounded(rt, Inset(rect, 0.5f, 0.5f), 10.5f, Rgba(0xFFFFFF, 0.075f), 1.0f);
@@ -1212,7 +1247,7 @@ namespace star
         if (hotId_ == id && pointX_ >= rect.left && pointX_ <= rect.right)
         {
             const int hoverIndex = std::clamp(static_cast<int>((pointX_ - (rect.left + 3.0f)) / segmentWidth), 0, count - 1);
-            if (hoverIndex != selected)
+            if (!active || hoverIndex != selected)
             {
                 const D2D1_RECT_F hoverRect = D2D1::RectF(rect.left + 3.0f + hoverIndex * segmentWidth + 1.0f, y + 4.0f,
                     rect.left + 3.0f + (hoverIndex + 1) * segmentWidth - 1.0f, y + height - 4.0f);
@@ -1220,9 +1255,11 @@ namespace star
             }
         }
 
+        // Keep the last band visible as a preset when observing in visible light.
+        const float emphasis = active ? 1.f : .35f;
         const float knobX = rect.left + 3.0f + position * segmentWidth;
         const D2D1_RECT_F knob = D2D1::RectF(knobX, y + 3.0f, knobX + segmentWidth, y + height - 3.0f);
-        FillRounded(rt, D2D1::RectF(knob.left - 1.0f, knob.top + 2.0f, knob.right + 1.0f, knob.bottom + 4.0f), 9.0f, Rgba(0x3D6BFF, 0.16f * opacity));
+        FillRounded(rt, D2D1::RectF(knob.left - 1.0f, knob.top + 2.0f, knob.right + 1.0f, knob.bottom + 4.0f), 9.0f, Rgba(0x3D6BFF, 0.16f * opacity * emphasis));
         D2D1_GRADIENT_STOP knobStops[3] = {
             { 0.0f, Rgba(0x4E94FF, 0.48f) },
             { 0.55f, Rgba(0x4A6EEA, 0.38f) },
@@ -1235,19 +1272,19 @@ namespace star
             ComPtr<ID2D1LinearGradientBrush> knobBrush;
             if (SUCCEEDED(rt->CreateLinearGradientBrush(&props, nullptr, knobCollection.Get(), &knobBrush)))
             {
-                knobBrush->SetOpacity(opacity);
+                knobBrush->SetOpacity(opacity * emphasis);
                 rt->FillRoundedRectangle(D2D1::RoundedRect(knob, 8.0f, 8.0f), knobBrush.Get());
             }
         }
-        StrokeRounded(rt, Inset(knob, 0.5f, 0.5f), 8.0f, Rgba(0xA5D6FF, 0.48f), 1.0f);
+        StrokeRounded(rt, Inset(knob, 0.5f, 0.5f), 8.0f, Rgba(0xA5D6FF, 0.48f * emphasis), 1.0f);
         // Top glint.
-        ID2D1SolidColorBrush* glint = ColorBrush(rt, 0xFFFFFF, 0.12f);
+        ID2D1SolidColorBrush* glint = ColorBrush(rt, 0xFFFFFF, 0.12f * emphasis);
         if (glint) rt->DrawLine(D2D1::Point2F(knob.left + 9.0f, knob.top + 1.6f), D2D1::Point2F(knob.right - 9.0f, knob.top + 1.6f), glint, 1.0f);
 
         for (int i = 0; i < count; ++i)
         {
             const D2D1_RECT_F labelRect = D2D1::RectF(rect.left + 3.0f + i * segmentWidth, y + 1.0f, rect.left + 3.0f + (i + 1) * segmentWidth, y + height - 1.0f);
-            if (i == selected)
+            if (active && i == selected)
             {
                 DrawText(rt, labels[i], segmentFormat_.Get(), labelRect, 0xFFFFFF, 0.99f);
             }
@@ -1376,6 +1413,7 @@ namespace star
 
     float Interface::Animate(int id, float target, float deltaTime)
     {
+        if (!particleMotion_) return target;
         auto [it, inserted] = animations_.try_emplace(id, target);
         if (inserted) return target;
         it->second += (target - it->second) * (1.0f - std::exp(-deltaTime * 18.0f));
@@ -1406,14 +1444,14 @@ namespace star
                 nav.leaf[nav.page]=nav.nextLeaf;
             }
         }
-        const int page=nav.page,leaf=nav.leaf[page],perPage=PageSize(page);
+        const int page=nav.page,leaf=nav.leaf[page];
         int total=0;
         float rowsHeight=0;
         for(const auto& item:options) if(item.page==page) {
-            if(total/perPage==leaf) rowsHeight+=SliderRowHeight(item);
+            if(OptionLeaf(page,total)==leaf) rowsHeight+=ControlRowHeight(item);
             ++total;
         }
-        nav.count=page==MusicPage?3:std::max(1,(total+perPage-1)/perPage);
+        nav.count=page==MusicPage ? 3 : total ? OptionLeaf(page,total-1)+1 : 1;
         const float start=nav.count>1?191.f:138.f;
         float height=side?kUniversePanelHeight:kFlightPanelHeight;
         if(page) height=start+55+rowsHeight;
@@ -1427,8 +1465,18 @@ namespace star
         if(page==VideoPage) height=movie_.worker.valid()?296.f:movie_.snapshot?426.f:386.f;
         nav.matches.clear();
         if (!nav.query.empty()) {
-            auto match = [&](const wchar_t* name,int page,int sheet=0) {
-                if (StrStrIW(name,nav.query.c_str()))
+            const auto searchKey=[](std::wstring& text) {
+                std::erase_if(text,[](wchar_t c){return c==L'-' || iswspace(c);});
+            };
+            std::wstring query=nav.query, candidate;
+            searchKey(query);
+            auto contains=[&](const wchar_t* name) {
+                candidate=name;
+                searchKey(candidate);
+                return !query.empty() && StrStrIW(candidate.c_str(),query.c_str());
+            };
+            auto match = [&](const wchar_t* name,int page,int sheet=0,const wchar_t* alias=nullptr) {
+                if (contains(name) || (alias && contains(alias)))
                     nav.matches.push_back({std::wstring(pageNames[page])+(page && name!=pageNames[page]?L" · ":L"")+
                         (name==pageNames[page]?L"":name),page,sheet});
             };
@@ -1436,10 +1484,18 @@ namespace star
                 match(pageNames[p],p);
                 for(int i=0;i<3 && sections[p][i];i++) match(sections[p][i],p,i);
                 int n=0;
-                for (auto& spec : options) if(spec.page==p) {match(spec.name,p,n/PageSize(p));++n;}
+                for (const auto& spec : options) if(spec.page==p) {
+                    const auto alias=spec.member==&Settings::spectrum ? L"Spectrum" :
+                                     spec.member==&Settings::milkyWay ? L"Galaxy" :
+                                     spec.member==&Settings::coreLight ? L"Galactic core" :
+                                     spec.member==&Settings::farDust ? L"Far dust" :
+                                     spec.member==&Settings::telescope ? L"Visible light" : nullptr;
+                    match(spec.name,p,OptionLeaf(p,n++),alias);
+                }
             }
             if (side) {
                 for (auto text:{L"Particle quality",L"Volumetric density",L"Star richness",L"Generate 4K image"}) match(text,Home);
+                for (int i=0;i<bandCount;i++) match(bandNames[i],OpticsPage,2,bandLabels[i]);
                 for (auto text:{L"Palette",L"Deep blue",L"Glacier",L"Violet",L"Adaptive",L"Custom color",L"Region tint",L"Nursery",L"Verdant",L"Ember"}) match(text,ColorsPage);
                 for (auto text:{L"Save environment",L"Load environment",L"New environment",L"Import settings",L"Export settings"}) match(text,UniversePage);
             } else {
@@ -1563,13 +1619,25 @@ namespace star
         for (int i=0; i<int(std::size(options)); ++i)
         {
             const auto& spec = options[i];
-            if (spec.page != page || position++/PageSize(page) != leaf) continue;
-            float value = s.*spec.member;
-            const auto text = spec.member == &Settings::dust
-                ? (value > 0.0005f ? FormatNumber(L"%+.2f", value) : FormatNumber(L"%.2f", value))
-                : i==2 ? FormatNumber(L"%+.2f EV",value) : i==3 ? FormatNumber(L"%.2f",value) : (i==1 || spec.high == 1) ? FormatNumber(L"%.0f%%",value*100) : FormatNumber(L"%.2f×",value);
-            DrawSlider(g,rt,s,optionId+i,x,y,width,spec.name,text,GetSliderNormalized(optionId+i,s),i==0 || i==2 || i==3);
-            y += SliderRowHeight(spec);
+            if (spec.page != page || OptionLeaf(page,position++) != leaf) continue;
+            const int id=optionId+i;
+            const float value=s.*spec.member;
+            if (spec.member==&Settings::telescope) {
+                DrawToggle(g,rt,id,x,y,width,spec.name,value>=.5f,dt,opacity);
+            } else if (spec.member==&Settings::spectrum) {
+                const int band=std::clamp(int(std::round(value)),0,bandCount-1);
+                const bool on=s.telescope>=.5f;
+                DrawText(rt,spec.name,labelFormat_.Get(),{x,y,x+width*.5f,y+19},kInkSoft);
+                DrawText(rt,on?bandNames[band]:L"Visible",valueFormat_.Get(),
+                    {x+width*.5f,y,x+width,y+19},on?kCyan:kInkSoft);
+                DrawSegmented(g,rt,id,x,y+27,width,bandLabels,bandCount,band,dt,opacity,on);
+            } else {
+                const auto text = spec.member == &Settings::dust
+                    ? (value > 0.0005f ? FormatNumber(L"%+.2f", value) : FormatNumber(L"%.2f", value))
+                    : i==2 ? FormatNumber(L"%+.2f EV",value) : i==3 ? FormatNumber(L"%.2f",value) : (i==1 || spec.high == 1) ? FormatNumber(L"%.0f%%",value*100) : FormatNumber(L"%.2f×",value);
+                DrawSlider(g,rt,s,id,x,y,width,spec.name,text,GetSliderNormalized(id,s),i==0 || i==2 || i==3);
+            }
+            y += ControlRowHeight(spec);
         }
         if (page == CameraPage && leaf) { DrawFlightGuide(rt,x,y+14,width,frame,opacity); y+=188; }
         if (page == MusicPage) DrawLibrary(g,rt,opacity,x,y,width,leaf);
@@ -2227,10 +2295,10 @@ namespace star
     // -----------------------------------------------------------------------
     // Slider bindings
     // -----------------------------------------------------------------------
-    bool Interface::IsDustSlider(int id)
+    bool Interface::IsOption(int id, float Settings::*member)
     {
         const int index = id - optionId;
-        return index >= 0 && index < int(std::size(options)) && options[index].member == &Settings::dust;
+        return index >= 0 && index < int(std::size(options)) && options[index].member == member;
     }
 
     float Interface::DustValue(float normalized)
@@ -2387,19 +2455,104 @@ namespace star
     {
         if (id == kIdAutoFlight) settings.autoFlight = !settings.autoFlight;
         else if (id == kIdPause) settings.paused = !settings.paused;
+        else if (IsOption(id,&Settings::telescope)) settings.telescope = settings.telescope>=.5f ? 0.f : 1.f;
     }
 
-    void Interface::SelectSegment(int id, const Widget& widget, float x, Settings& settings)
+    void Interface::SelectSegmentAt(const Widget& widget, float x, Settings& settings)
     {
-        constexpr int count=3;
-        const float segmentWidth = (widget.rect.right - widget.rect.left - 6.0f) / static_cast<float>(count);
-        const int index = std::clamp(static_cast<int>((x - (widget.rect.left + 3.0f)) / segmentWidth), 0, count - 1);
-        if (id == kIdQuality) settings.quality = static_cast<Quality>(index);
+        const float segmentWidth=(widget.rect.right-widget.rect.left-6.f)/widget.segments;
+        const int index=int((x-widget.rect.left-3.f)/segmentWidth);
+        SelectSegment(widget,std::clamp(index,0,widget.segments-1),settings);
+    }
+
+    void Interface::SelectSegment(const Widget& widget, int index, Settings& settings)
+    {
+        if (widget.id==kIdQuality) settings.quality=static_cast<Quality>(index);
+        else if (IsOption(widget.id,&Settings::spectrum)) {
+            settings.spectrum=float(index);
+            settings.telescope=1.f;
+        }
     }
 
     // -----------------------------------------------------------------------
     // Pointer events
     // -----------------------------------------------------------------------
+    void Interface::DrawPermission(ID2D1RenderTarget* rt)
+    {
+        const bool camera = chillzone_.Permission() == Chillzone::Device::camera;
+        const float x = std::round(viewWidth_ * .5f) - 198, y = std::round(viewHeight_ * .5f) - 99;
+        const D2D1_RECT_F box{x,y,x+396,y+198};
+        FillRounded(rt,box,22,Rgba(0x071226,.98f));
+        Smoke(rt,box,.44f,143);
+        StrokeRounded(rt,box,22,Rgba(kCyan,.45f));
+        DrawBrandMark(rt,x+17,y+14,32);
+        DrawText(rt,L"Chillzone",panelTitleFormat_.Get(),{x+54,y+15,x+370,y+45},kCyan);
+        DrawText(rt,camera?L"Allow camera access?":L"Allow microphone access?",
+                 panelTitleFormat_.Get(),{x+24,y+55,x+372,y+81},kInk);
+        DrawText(rt,camera?L"People in the public room can watch your video.":
+                           L"People in the public room can hear your voice.",
+                 labelFormat_.Get(),{x+24,y+84,x+372,y+106},kInk);
+        DrawText(rt,L"Access ends when you stop sharing or leave.",smallFormat_.Get(),
+                 {x+24,y+106,x+372,y+126},kInkSoft);
+        for (int i=0;i<2;++i) {
+            const float left=x+24+i*180;
+            const auto rect=permissionButtons_[i]=D2D1::RectF(left,y+138,left+168,y+176);
+            const bool hot=permissionHot_==i;
+            FillRounded(rt,rect,12,Rgba(i?0x285588:0x182A46,hot && permissionDown_==i?.55f:hot?1.f:.82f));
+            StrokeRounded(rt,rect,12,Rgba(i?kCyan:kInkSoft,permissionFocus_==i || hot?.95f:.38f),
+                          permissionFocus_==i?1.6f:1.f);
+            DrawText(rt,i?L"Allow once":L"Cancel",buttonFormat_.Get(),rect,hot?kCyan:kInk);
+        }
+    }
+
+    bool Interface::PickerInput(UINT message, WPARAM key, LPARAM coordinates)
+    {
+        const bool device=chillzone_.Permission()!=Chillzone::Device::none;
+        const auto answer=[&](bool allow) {
+            permissionDown_=permissionHot_=-1;
+            permissionFocus_=0;
+            chillzone_.Answer(allow);
+        };
+        if (message==WM_CAPTURECHANGED || message==WM_KILLFOCUS || message==WM_CANCELMODE) {
+            permissionDown_=-1;
+            if (device && GetCapture()==window_ && message!=WM_CAPTURECHANGED) ReleaseCapture();
+        }
+        if (message==WM_KEYDOWN && device && !(coordinates & 0x40000000)) {
+            if (key==VK_ESCAPE) answer(false);
+            if (key==VK_TAB || key==VK_LEFT || key==VK_RIGHT) permissionFocus_=1-permissionFocus_;
+            if (key==VK_RETURN || key==VK_SPACE) answer(permissionFocus_==1);
+        }
+        if (message==WM_KEYDOWN || message==WM_KEYUP || message==WM_CHAR || message==WM_CONTEXTMENU) return true;
+        if (message!=WM_MOUSEMOVE && message!=WM_LBUTTONDOWN && message!=WM_LBUTTONUP && message!=WM_MOUSEWHEEL)
+            return false;
+        // The WebView's picker can extend well beyond the panel and video
+        // tiles. Keep the underlying flight and menu controls out of the hit test.
+        if (!device) {
+            chillzone_.Mouse(message,key,coordinates);
+            return true;
+        }
+        if (message==WM_MOUSEWHEEL) return true;
+        const float x=static_cast<short>(LOWORD(coordinates))/dpiScale_;
+        const float y=static_cast<short>(HIWORD(coordinates))/dpiScale_;
+        permissionHot_=-1;
+        for (int i=0;i<2;++i) {
+            const auto& b=permissionButtons_[i];
+            if (x>=b.left && x<b.right && y>=b.top && y<b.bottom) permissionHot_=i;
+        }
+        if (message==WM_LBUTTONDOWN) {
+            SetFocus(window_);
+            permissionDown_=permissionHot_;
+            if (permissionDown_>=0) SetCapture(window_);
+        }
+        if (message==WM_LBUTTONUP) {
+            const bool chosen=permissionDown_>=0 && permissionHot_==permissionDown_ && GetCapture()==window_;
+            permissionDown_=-1;
+            if (GetCapture()==window_) ReleaseCapture();
+            if (chosen) answer(permissionHot_==1);
+        }
+        return true;
+    }
+
     bool Interface::PanelMouse(UINT message, WPARAM keys, LPARAM coordinates)
     {
         if (quick_ || Guiding() || !showingRoom_ || menuPhase_ > 0) return false;
@@ -2431,7 +2584,7 @@ namespace star
             {
                 if (widget->id==328 || widget->id==329) PickColor(x,y,*widget,settings);
                 else if (widget->type == WidgetType::slider) ApplySliderFromX(*widget, x, settings);
-                else if (widget->type == WidgetType::segmented) SelectSegment(widget->id, *widget, x, settings);
+                else if (widget->type == WidgetType::segmented) SelectSegmentAt(*widget, x, settings);
             }
             hotId_ = capturedId_;
             return;
@@ -2483,7 +2636,7 @@ namespace star
         }
         else if (widget->type == WidgetType::segmented)
         {
-            SelectSegment(id, *widget, x, settings);
+            SelectSegmentAt(*widget, x, settings);
         }
         return true;
     }

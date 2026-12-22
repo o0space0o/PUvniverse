@@ -132,7 +132,7 @@ export function projectHoles(camera, projection, aspect, time, field, universe, 
     const transport = view.map((n, i) => (n + forward[i]) * (distance / divisor));
     const local = v => [dot(v, right) - dot(v, transport) * dot(right, view),
       dot(v, up) - dot(v, transport) * dot(up, view), -dot(v, view)];
-    field.shadows.set([sx + .5, sy + .5, radius, 0], count * 4);
+    field.shadows.set([sx + .5, sy + .5, radius, distance], count * 4);
     field.poles.set([...local(pole), time * (58 / size)], count * 4);
     field.axes.set([...local(axis), phase], count * 4);
     field.disks.set([pick(25), .55 + .85 * pick(26), .80 + .70 * pick(27), pick(28)], count * 4);
@@ -150,22 +150,39 @@ export class Universe {
     this.particleSeed = particles & 0x7fffffff;
     this.regionSeed = regions;
     this.discoveries = [];
-    // A meteor lives for at most 2.2 simulation seconds. Remember the
-    // requested rate at launch so existing trails can finish naturally.
-    this.rates=new Float32Array(24);
-    this.rates.fill(options.meteors??1);
-    this.lastRate=-1;
+    // Keep launch conditions with the environment, including video snapshots.
+    this.rates = new Float32Array(24);
+    this.meteorOrigins = new Float64Array(24 * 3);
+    this.meteorLenses = new Float32Array(24);
+    this.meteorViews = new Float32Array(24 * 4);
+    this.meteorAxes = new Float32Array(24 * 4);
     this.cloudOrigin = [(regions & 1023) / 16 - 32, ((regions >>> 10) & 2047) / 32 - 32, (regions >>> 21) / 32 - 32];
     this.palette = new Float32Array(16);
     this.reset(initialPosition, palette);
   }
 
-  updateRates(time,rate) {
-    const current=Math.floor(time*10);
-    if(current<this.lastRate) this.rates.fill(rate);
-    for(let n=Math.max(current-23,this.lastRate+1);n<=current;n++)
-      this.rates[n%24]=rate;
-    this.lastRate=current;
+  updateMeteors(time, rate, fov, match, camera, aspect) {
+    const now = Math.floor(Math.fround(Math.fround(time) * 10));
+    if (now === this.lastRate) return;
+    // Match MeteorHistory::Advance. Store the camera at birth so turning or
+    // resizing cannot pull a live meteor into a different flight path.
+    const angle = Math.max(80, Math.min(120, fov));
+    const ratio = Math.sin(angle * Math.PI / 720) / Math.sin(80 * Math.PI / 720);
+    const volume = ratio * ratio;
+    const lens = Math.tan(angle * Math.PI / 720);
+    const bins = this.rates.length;
+    const count = this.lastRate < 0 || now < this.lastRate ? bins : Math.min(bins, now - this.lastRate);
+    for (let age = 0; age < count; ++age) {
+      const bin = (now + bins - age) % bins;
+      this.meteorOrigins.set(camera.position, bin * 3);
+      this.meteorViews.set(camera.forward, bin * 4);
+      this.meteorViews[bin * 4 + 3] = aspect;
+      this.meteorAxes.set(camera.right, bin * 4);
+      this.meteorAxes[bin * 4 + 3] = match;
+      this.meteorLenses[bin] = lens;
+      this.rates[bin] = rate * volume;
+    }
+    this.lastRate = now;
   }
 
   survey(position, time, kind) {
@@ -244,6 +261,7 @@ export class Universe {
   }
 
   reset(position, selected) {
+    this.lastRate = -1;
     this.applyPalette(sectorPalette(position, selected, this.regionSeed, this.options));
   }
 
@@ -254,13 +272,16 @@ export class Universe {
   }
 }
 
-const clampPitch = (pitch) => Math.max(-1.57079, Math.min(1.57079, pitch));
 const remaining = x => (1-x)*(1-x)*(1+2*x);
+function direction(v) {
+  const length = Math.hypot(...v);
+  return length > 1e-6 ? v.map(n => n / length) : [0, 0, 1];
+}
 
-function bearing([x, , z], previous) {
-  if (Math.hypot(x, z) < 1e-6) return previous;
-  const delta = Math.atan2(x, z) - previous;
-  return previous + Math.atan2(Math.sin(delta), Math.cos(delta));
+// Keep the orientation as plain data for video snapshots.
+function compose([x,y,z,w], [a,b,c,d]) {
+  return [w*a + x*d + y*c - z*b, w*b - x*c + y*d + z*a,
+          w*c + x*b - y*a + z*d, w*d - x*a - y*b - z*c];
 }
 
 export class Camera {
@@ -271,59 +292,60 @@ export class Camera {
     this.position = [...initialPosition];
     this.flightTime = 0;
     this.velocity = [0, 0, 0];
-    this.yaw = 0.04;
-    this.pitch = 0.02;
-    this.previousYaw = this.yaw;
-    this.previousPitch = this.pitch;
+    this.orientation = [0, 0, 0, 1];
+    this.rotate(0, 0.04);
+    this.rotate(-0.02, 0);
+    this.previous = this.orientation;
     this.shutterRotation = [0, 0, 0];
     this.shutterTravel = [0, 0, 0];
-    this.updateBasis();
   }
 
   pointAt({key, offset}, kind) {
-    const [x, y, z] = offset;
-    const yaw = bearing(offset, this.yaw), pitch = Math.atan2(y, Math.hypot(x, z));
-    const angle = Math.hypot(yaw - this.yaw, pitch - this.pitch);
-    this.turn = {key, kind, yaw, pitch, duration: 0.60 + 0.52 * angle, elapsed: 0};
+    const target = direction(offset);
+    const angle = Math.atan2(Math.hypot(dot(target, this.right), dot(target, this.up)), dot(target, this.forward));
+    // Match Camera::PointAt. A quarter turn takes 5.7 seconds.
+    this.turn = {key, kind, target, duration: 1.30 + 2.80 * angle, elapsed: 0};
   }
 
   steer(dt, universe, time) {
     // Match Camera::Steer. Follow the selected orbit only during the turn.
-    // The target may cross the yaw seam or cease to be the nearest system.
+    // The target may cross a pole or cease to be the nearest system.
     const t = this.turn;
-    if (t.elapsed < t.duration) {
+    // Briefly correct for rate-limited motion near a pole, then release.
+    if (t.elapsed < t.duration + 4) {
       const target = universe.survey(this.position, time, t.kind).find(s => s.key === t.key);
-      if (target) {
-        const [x, y, z] = target.offset;
-        t.yaw = bearing(target.offset, t.yaw);
-        t.pitch = Math.atan2(y, Math.hypot(x, z));
-      }
+      if (target) t.target = direction(target.offset);
     }
     const prior = t.elapsed / t.duration;
-    t.elapsed = Math.min(t.duration, t.elapsed + dt);
+    t.elapsed += dt;
     const weight = t.elapsed >= t.duration ? 1 :
       1 - remaining(t.elapsed / t.duration) / Math.max(remaining(prior), 1e-12);
-    const dx = t.yaw - this.yaw, dy = t.pitch - this.pitch;
-    const limit = 3 * dt / Math.max(Math.hypot(dx, dy), 1e-6);
-    const step = Math.min(Math.max(0, weight), limit);
-    this.yaw += dx * step;
-    this.pitch += dy * step;
-    if (step >= 1) this.turn = null;
+    const x = dot(t.target, this.right), y = dot(t.target, this.up), z = dot(t.target, this.forward);
+    const radial = Math.hypot(x, y), angle = Math.atan2(radial, z);
+    const step = Math.min(0.55 * dt, angle * Math.max(0, Math.min(1, weight)));
+    if (radial > 1e-6) this.rotate(-y * step / radial, x * step / radial);
+    else if (z < 0) this.rotate(0, step);
+    if (t.elapsed >= t.duration && angle <= step + 1e-6) this.turn = null;
   }
 
   look(x, y) {
     if (x || y) this.turn = null;
-    this.yaw += x * 0.0021;
-    this.pitch = clampPitch(this.pitch - y * 0.0021);
-    this.updateBasis();
+    this.rotate(y * 0.0021, x * 0.0021);
   }
 
-  updateBasis() {
-    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
-    const sp = Math.sin(this.pitch), cp = Math.cos(this.pitch);
-    this.forward = [sy * cp, sp, cy * cp];
-    this.right = [cy, 0, -sy];
-    this.up = [-sy * sp, cp, -cy * sp];
+  rotate(x, y) {
+    // Rotate about the screen axes together so diagonal drags also follow
+    // a continuous arc and horizontal motion works directly above a pole.
+    const angle = Math.hypot(x, y);
+    if (!angle) return;
+    const s = Math.sin(angle * 0.5) / angle;
+    const q = compose(this.orientation, [x*s, y*s, 0, Math.cos(angle * 0.5)]);
+    const n = 1 / Math.hypot(...q);
+    this.orientation = q.map(value => value * n);
+    const [i,j,k,w] = this.orientation;
+    this.right = [1-2*(j*j+k*k), 2*(i*j+w*k), 2*(i*k-w*j)];
+    this.up = [2*(i*j-w*k), 1-2*(i*i+k*k), 2*(j*k+w*i)];
+    this.forward = [2*(i*k+w*j), 2*(j*k-w*i), 1-2*(i*i+j*j)];
   }
 
   update(dt, settings, forward, strafe, lift, boost, universe, time) {
@@ -331,9 +353,8 @@ export class Camera {
       const t = this.flightTime + .5 * dt;
       this.flightTime += dt;
       if (!this.turn) {
-        this.yaw += (0.037 * Math.sin(t * 0.11) + 0.018 * Math.sin(t * 0.37 + 1.4)) * dt;
-        this.pitch = clampPitch(this.pitch + 0.021 * Math.sin(t * 0.083 + 0.6) * dt);
-        this.updateBasis();
+        this.rotate(-0.021 * Math.sin(t * 0.083 + 0.6) * dt,
+          (0.037 * Math.sin(t * 0.11) + 0.018 * Math.sin(t * 0.37 + 1.4)) * dt);
       }
       forward += 1;
       strafe *= 0.5;
@@ -341,15 +362,14 @@ export class Camera {
     }
     const exposure = Math.min(dt, 1 / 120);
     const travel = settings.paused ? [0, 0, 0] : this.move(dt, exposure, settings, forward, strafe, lift, boost);
-    if (this.turn) {
-      this.steer(dt, universe, time);
-      this.updateBasis();
-    }
+    if (this.turn) this.steer(dt, universe, time);
     const fraction = exposure / Math.max(dt, 0.0001);
-    const turn = (this.yaw - this.previousYaw) * fraction;
-    this.shutterRotation = [(this.previousPitch - this.pitch) * fraction, this.up[1] * turn, this.forward[1] * turn];
-    this.previousYaw = this.yaw;
-    this.previousPitch = this.pitch;
+    const [i,j,k,w] = this.previous;
+    const [x,y,z,d] = compose([-i,-j,-k,w], this.orientation);
+    this.previous = this.orientation;
+    const sine = Math.hypot(x,y,z);
+    const scale = sine < 1e-12 ? 0 : 2 * fraction * Math.atan2(sine, Math.abs(d)) / (d < 0 ? -sine : sine);
+    this.shutterRotation = [x*scale, y*scale, z*scale];
     this.shutterTravel = [dot(this.right, travel), dot(this.up, travel), dot(this.forward, travel)];
   }
 
@@ -371,7 +391,7 @@ export class Camera {
         travel[axis] = this.velocity[axis] * exposure;
         continue;
       }
-      const desired = (this.forward[axis] * forward + this.right[axis] * strafe + (axis === 1 ? lift : 0)) * speed;
+      const desired = (this.forward[axis] * forward + this.right[axis] * strafe + this.up[axis] * lift) * speed;
       const change = (desired - this.velocity[axis]) * response;
       this.position[axis] += desired * dt - change / rate;
       this.velocity[axis] += change;

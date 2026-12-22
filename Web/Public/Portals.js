@@ -12,6 +12,7 @@ export function preferences(settings) {
     const saved=JSON.parse(localStorage.getItem(key));
     if(saved) for(const [,id,,min,max] of controls) {
       const n=saved[id];
+      if((id==="telescope" || id==="spectrum") && !Number.isInteger(n)) continue;
       if(Number.isFinite(n) && n>=min && n<=max) settings[id]=n;
     }
   } catch { /* Device storage may be disabled. */ }
@@ -62,13 +63,68 @@ const destinations = {
   Music:["Queue","Manage","Saved"],
   Electron:["Sound","Motion","Energy"],
   Stars:["Starlight","Motion"],
-  Clouds:["Gas","Dust"],
-  Optics:["Lens","Finish"]
+  Clouds:["Gas","Dust","Distance"],
+  Optics:["Lens","Finish","Scope"]
 };
+const bands = [["Near IR","Near infrared"],["Mid IR","Mid infrared"],["UV","Ultraviolet"],["X-ray","X-ray"]];
+const controlAliases = { spectrum:"Spectrum", telescope:"Visible light", milkyWay:"Galaxy", coreLight:"Galactic core", farDust:"Far dust" };
+const searchKey = text => text.toLowerCase().replace(/[\s-]+/g,"");
 
 // The guide, search results and page controls must resolve a slider identically.
 export function pageFor(name,index) {
-  return Math.floor(index / (["Electron","Stars","Clouds"].includes(name) ? 3 : 4));
+  if(name==="Clouds") return index<3 ? 0 : index<5 ? 1 : 2;
+  return Math.floor(index / (name==="Electron" ? 3 : 4));
+}
+
+function scopeControls(body,[toggle,wavelength,mix],settings,slider,save,invalidate) {
+  const power=action(body,toggle[2],()=>select(1-settings.telescope,settings.spectrum));
+  power.className="toggle";
+  power.id=toggle[1];
+  power.setAttribute("role","switch");
+  power.append(document.createElement("i"));
+
+  const field=document.createElement("fieldset");
+  field.className="wavelength";
+  const legend=document.createElement("legend");
+  const status=ink("");
+  legend.append(ink(wavelength[2]),status);
+  const row=document.createElement("div");
+  row.className="segment-row";
+  row.id=wavelength[1];
+  field.append(legend,row);
+  body.append(field);
+  const buttons=bands.map(([label,full],index)=>{
+    const b=action(row,label,()=>select(1,index));
+    b.className="";
+    b.setAttribute("aria-label",label===full ? label : label+" ("+full+")");
+    b.onkeydown=e=>{
+      if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key)) return;
+      e.preventDefault();
+      const next=e.key==="Home"?0:e.key==="End"?bands.length-1:
+        (index+bands.length+(e.key==="ArrowLeft"?-1:1))%bands.length;
+      buttons[next].focus({preventScroll:true});
+      select(1,next);
+    };
+    return b;
+  });
+  const updateMix=slider(mix);
+  function sync() {
+    const {telescope,spectrum}=settings;
+    power.setAttribute("aria-checked",!!telescope);
+    status.textContent=telescope ? bands[spectrum][1] : "Visible";
+    row.toggleAttribute("data-standby",!telescope);
+    buttons.forEach((b,i)=>b.setAttribute("aria-pressed",i===spectrum));
+    updateMix();
+  }
+  function select(enabled,index) {
+    settings.telescope=enabled;
+    settings.spectrum=index;
+    sync();
+    save();
+    invalidate();
+  }
+  sync();
+  return sync;
 }
 
 function pageLinks(parent,title,count,current,labels,choose) {
@@ -143,7 +199,8 @@ export class Portals {
       for (const name of names) {
         const list = specs[name] = controls.filter(([page])=>page===name);
         index.push([name,name,0],...(destinations[name]??[]).map((title,i)=>[title,name,i]),
-          ...list.map(([,id,title],i)=>[title,name,pageFor(name,i)]));
+          ...list.map(([,id,title],i)=>[title,name,pageFor(name,i),controlAliases[id]]));
+        if(name==="Optics") for(const [short,full] of bands) index.push([full,name,2,short]);
         for (const title of extra[name]??[]) index.push([title,name,title==="Saved playlists"?2:name==="Camera" || (name==="Music" && title!=="Playlist")?1:0]);
       }
       const navigate = (name,leaf,focus=false,trip=null) => {
@@ -172,8 +229,9 @@ export class Portals {
         }
         state.selected = name;
         search.placeholder=name ? "Search · "+name : search.getAttribute('aria-label');
-        const query = search.value.trim().toLowerCase();
-        const results = query ? index.filter(([label])=>label.toLowerCase().includes(query)) : [];
+        const query = searchKey(search.value);
+        const results = query ? index.filter(([label,,,alias])=>searchKey(label).includes(query) ||
+          (alias && searchKey(alias).includes(query))) : [];
         const list = specs[name]??[];
         const count = query ? Math.max(1,Math.ceil(results.length/5)) :
           destinations[name]?.length ?? 1;
@@ -193,7 +251,7 @@ export class Portals {
               navigate(name,index,keyboard,{level:"subnav",index:query?Number(!reverse):index,reverse,loop:!!query});
             });
         }
-        state.tick = null;
+        state.tick = state.syncScope = state.syncMilkyWay = null;
         if (!name && !query) { host.append(...home); return; }
         const body = document.createElement("div");
         body.className = "tools";
@@ -204,11 +262,17 @@ export class Portals {
           for (const [title,page,n] of results.slice(leaf*5,leaf*5+5))
             action(body,!page||title===page?title:page+" · "+title,()=>navigate(page,n,true));
         } else {
-          for (const [,id,label,min,max] of list.filter((_,i)=>pageFor(name,i)===leaf)) {
+          const slider=([,id,label,min,max])=>{
             const format = v=>id==="exposure" ? (v>=0?"+":"")+v.toFixed(2)+" EV" :
               id==="dust" ? (v>0.0005?"+":"")+v.toFixed(2) :
               id==="overlayOpacity" || max===1 ? Math.round(100*v)+"%" : v.toFixed(2)+(id==="bloom"?"":"×");
-            makeSlider(body,id,label,min,max,format,["motionSpeed","exposure","bloom"].includes(id));
+            return makeSlider(body,id,label,min,max,format,["motionSpeed","exposure","bloom"].includes(id));
+          };
+          const section=list.filter((_,i)=>pageFor(name,i)===leaf);
+          if (name==="Optics" && leaf===2) state.syncScope=scopeControls(body,section,settings,slider,save,invalidate);
+          else for(const spec of section) {
+            const sync=slider(spec);
+            if(spec[1]==="milkyWay") state.syncMilkyWay=sync;
           }
           if (name==="Camera" && leaf) body.append(guide);
           const refresh=()=>{

@@ -11,7 +11,9 @@ The observatory runs in a desktop browser with WebGL 2 and floating-point render
 
 The environment appears before the first song starts downloading. After the 14-second opening, drag to look around. Auto flight starts enabled. If your browser requests reduced motion, press **P** to start moving. If it blocks autoplay, choose **Play** below the electron.
 
-Use **W A S D** or the arrow keys to travel, **E** and **Q** to rise and descend, and **Shift** to boost. **F** toggles auto flight and **P** pauses or resumes motion. **Tab** hides or reveals the panels while the environment has focus. Right-click the environment for quick actions.
+Drag through either pole for continuous 360° rotation. With pointer lock enabled you can keep turning past the screen edge. Release the button or press **Esc** to release the pointer. If pointer lock is unavailable, you can continue with another drag.
+
+Use **W A S D** or the arrow keys to travel, **E** and **Q** to move up and down relative to the camera, and **Shift** to boost. **F** toggles auto flight and **P** pauses or resumes motion. **Tab** hides or reveals the panels while the environment has focus. Right-click the environment for quick actions.
 
 The field of view starts at its minimum of **0%** (80°) and reaches **100%** (120°). **Binary star** and **Black hole** turn smoothly toward a system once while preserving your flight and pause settings. Drag to take over mid-turn. If no target is in range, the app places one outside your view and remembers it until you refresh.
 

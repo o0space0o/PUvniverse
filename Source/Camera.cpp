@@ -6,17 +6,7 @@ namespace star
     namespace
     {
         constexpr float kShutterSeconds = 1.0f / 120.0f;
-        constexpr float kLookSensitivity = 0.0021f;
-        constexpr float kPitchLimit = 1.57079f;
-
-        // Unwrap around the previous bearing so a crossing of ±pi never
-        // changes the direction of a turn already in progress.
-        float Bearing(Vec3 offset, float previous)
-        {
-            if (std::hypot(offset.x, offset.z) < 1e-6f) return previous;
-            const float delta = std::atan2(offset.x, offset.z) - previous;
-            return previous + std::atan2(std::sin(delta), std::cos(delta));
-        }
+        constexpr double kLookSensitivity = 0.0021;
         constexpr float kThrustResponse = 4.5f;
         constexpr float kAutoFlightFactor = 1.3f;
     }
@@ -31,23 +21,22 @@ namespace star
         turn_ = {};
         position = kStartPosition;
         flightTime_ = 0.0;
-        yaw = 0.04f;
-        pitch = 0.02f;
+        orientation_ = {};
+        Rotate(0, 0.04);
+        Rotate(-0.02, 0);
+        previous_ = orientation_;
         velocity = {};
         shutterRotation = {};
         shutterTravel = {};
-        previousYaw_ = yaw;
-        previousPitch_ = pitch;
-        UpdateBasis();
     }
 
     void Camera::PointAt(const NearbySystem& target, SystemKind kind)
     {
-        const auto v = target.offset;
-        const float heading = Bearing(v, yaw);
-        const float elevation = std::atan2(v.y, std::hypot(v.x, v.z));
-        const float angle = std::hypot(heading - yaw, elevation - pitch);
-        turn_ = {target.key, kind, heading, elevation, 0.60f + 0.52f * angle, 0.f};
+        const auto direction = Normalize(target.offset);
+        const float angle = std::atan2(Length(Cross(forward, direction)), Dot(forward, direction));
+        // A quarter turn takes 5.7 seconds. Give small corrections time to
+        // ease in and out too, without changing manual look or flight speed.
+        turn_ = {target.key, kind, direction, 1.30f + 2.80f * angle, 0.f};
     }
 
     void Camera::Steer(float dt, const Universe& universe, float time)
@@ -55,12 +44,12 @@ namespace star
         // Follow this exact object's orbit only during the slew. If it leaves
         // the survey, finish toward the last bearing without changing targets.
         auto& t = turn_;
-        if (t.elapsed < t.duration) {
+        // Allow a short correction if motion near a pole hit the speed cap.
+        // Never keep chasing a target that the observer has flown past.
+        if (t.elapsed < t.duration + 4.f) {
             for (const auto& system : universe.Survey(position, time, t.kind)) {
                 if (system.key != t.key) continue;
-                const auto v = system.offset;
-                t.yaw = Bearing(v, t.yaw);
-                t.pitch = std::atan2(v.y, std::hypot(v.x, v.z));
+                t.direction = Normalize(system.offset);
                 break;
             }
         }
@@ -68,31 +57,46 @@ namespace star
         // Bound the rate even if a nearby target crosses directly overhead.
         const auto remaining = [](float x) { return (1.f-x)*(1.f-x)*(1.f+2.f*x); };
         const float prior = t.elapsed / t.duration;
-        t.elapsed = std::min(t.duration, t.elapsed + dt);
+        t.elapsed += dt;
         const float weight = t.elapsed >= t.duration ? 1.f :
             1.f - remaining(t.elapsed / t.duration) / std::max(remaining(prior), 1e-12f);
-        const float dx = t.yaw - yaw, dy = t.pitch - pitch;
-        const float limit = 3.f * dt / std::max(std::hypot(dx, dy), 1e-6f);
-        const float step = std::clamp(weight, 0.f, limit);
-        yaw += dx * step;
-        pitch += dy * step;
-        if (step >= 1.f) turn_ = {};
+        // Shortest arc in the current camera frame. A target directly
+        // behind has no preferred axis, so start toward screen right.
+        const float x = Dot(t.direction, right), y = Dot(t.direction, up);
+        const float radial = std::hypot(x, y), z = Dot(t.direction, forward);
+        const float angle = std::atan2(radial, z);
+        const float step = std::min(0.55f * dt, angle * std::clamp(weight, 0.f, 1.f));
+        if (radial > 1e-6f) Rotate(-y * step / radial, x * step / radial);
+        else if (z < 0.f) Rotate(0, step);
+        if (t.elapsed >= t.duration && angle <= step + 1e-6f) turn_ = {};
     }
 
     void Camera::Look(float deltaX, float deltaY)
     {
         if (deltaX || deltaY) turn_ = {};
-        yaw += deltaX * kLookSensitivity;
-        pitch -= deltaY * kLookSensitivity;
-        pitch = std::clamp(pitch, -kPitchLimit, kPitchLimit);
+        Rotate(deltaY * kLookSensitivity, deltaX * kLookSensitivity);
     }
 
-    void Camera::UpdateBasis()
+    Camera::Rotation Camera::Rotation::operator*(const Rotation& b) const
     {
-        const float cosPitch = std::cos(pitch);
-        forward = { std::sin(yaw) * cosPitch, std::sin(pitch), std::cos(yaw) * cosPitch };
-        right = { std::cos(yaw), 0.0f, -std::sin(yaw) };
-        up = Normalize(Cross(forward, right));
+        return { w*b.x + x*b.w + y*b.z - z*b.y, w*b.y - x*b.z + y*b.w + z*b.x,
+                 w*b.z + x*b.y - y*b.x + z*b.w, w*b.w - x*b.x - y*b.y - z*b.z };
+    }
+
+    void Camera::Rotate(double x, double y)
+    {
+        // Compose one axis-angle step about the local screen axes. Keep all
+        // three axes through the poles, where world up cannot define right.
+        const double angle = std::hypot(x, y);
+        if (angle == 0) return;
+        const double s = std::sin(angle * 0.5) / angle;
+        const auto q = orientation_ * Rotation{x*s, y*s, 0, std::cos(angle * 0.5)};
+        const double n = 1.0 / std::sqrt(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w);
+        orientation_ = { q.x*n, q.y*n, q.z*n, q.w*n };
+        const auto [i,j,k,w] = orientation_;
+        right   = { float(1-2*(j*j+k*k)), float(2*(i*j+w*k)), float(2*(i*k-w*j)) };
+        up      = { float(2*(i*j-w*k)), float(1-2*(i*i+k*k)), float(2*(j*k+w*i)) };
+        forward = { float(2*(i*k+w*j)), float(2*(j*k-w*i)), float(1-2*(i*i+j*j)) };
     }
 
     void Camera::Update(float deltaTime, const Settings& settings, const FlightInput& input,
@@ -104,23 +108,22 @@ namespace star
             const double t = flightTime_ + 0.5 * deltaTime;
             flightTime_ += deltaTime;
             if (!turning) {
-                yaw += float((0.037 * std::sin(t * 0.11) + 0.018 * std::sin(t * 0.37 + 1.4)) * deltaTime);
-                pitch += float(0.021 * std::sin(t * 0.083 + 0.6) * deltaTime);
-                pitch = std::clamp(pitch, -kPitchLimit, kPitchLimit);
+                Rotate(-0.021 * std::sin(t * 0.083 + 0.6) * deltaTime,
+                    (0.037 * std::sin(t * 0.11) + 0.018 * std::sin(t * 0.37 + 1.4)) * deltaTime);
             }
         }
-        if (!turning) UpdateBasis();
         const float exposure = std::min(deltaTime, kShutterSeconds);
         const Vec3 travel = settings.paused ? Vec3{} : Move(deltaTime, exposure, settings, input);
-        if (turning) {
-            Steer(deltaTime, universe, time);
-            UpdateBasis();
-        }
+        if (turning) Steer(deltaTime, universe, time);
         const float fraction = exposure / std::max(deltaTime, 0.0001f);
-        const float turn = (yaw - previousYaw_) * fraction;
-        shutterRotation = { (previousPitch_ - pitch) * fraction, up.y * turn, forward.y * turn };
-        previousYaw_ = yaw;
-        previousPitch_ = pitch;
+        // The relative quaternion gives the actual local shutter sweep,
+        // including roll, without a discontinuity after a complete turn.
+        const auto delta = Rotation{-previous_.x, -previous_.y, -previous_.z, previous_.w} * orientation_;
+        previous_ = orientation_;
+        const double sine = std::hypot(delta.x, delta.y, delta.z);
+        const double scale = sine < 1e-12 ? 0.0 :
+            2.0 * fraction * std::atan2(sine, std::abs(delta.w)) / std::copysign(sine, delta.w);
+        shutterRotation = { float(delta.x*scale), float(delta.y*scale), float(delta.z*scale) };
         shutterTravel = { Dot(travel, right), Dot(travel, up), Dot(travel, forward) };
     }
 
@@ -141,7 +144,7 @@ namespace star
         if (manualLength > 1e-4f)
         {
             const float scale = manualLength > 1.0f ? 1.0f / manualLength : 1.0f;
-            desired = (forward * forwardAmount + right * strafeAmount + Vec3{ 0.0f, 1.0f, 0.0f } * liftAmount) * scale;
+            desired = (forward * forwardAmount + right * strafeAmount + up * liftAmount) * scale;
         }
 
         float speed = settings.flightSpeed;

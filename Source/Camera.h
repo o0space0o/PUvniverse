@@ -67,20 +67,20 @@ namespace star
         Vec3 velocity{};
         Vec3 shutterRotation{};
         Vec3 shutterTravel{};
-        float yaw = 0.0f;
-        float pitch = 0.0f;
-
     private:
+        struct Rotation {
+            double x = 0, y = 0, z = 0, w = 1;
+            Rotation operator*(const Rotation& b) const;
+        } orientation_, previous_;
         struct Turn {
             uint32_t key;
             SystemKind kind;
-            float yaw, pitch, duration, elapsed;
+            Vec3 direction;
+            float duration, elapsed;
         } turn_{};
         void Steer(float dt, const Universe& universe, float time);
         Vec3 Move(float deltaTime, float exposure, const Settings& settings, const FlightInput& input);
-        void UpdateBasis();
+        void Rotate(double x, double y);
         double flightTime_ = 0.0;
-        float previousYaw_ = 0.0f;
-        float previousPitch_ = 0.0f;
     };
 }

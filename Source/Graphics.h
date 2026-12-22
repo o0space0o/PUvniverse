@@ -56,6 +56,7 @@ namespace star
         ID3D11VertexShader* GasVS() const { return gasVS_.Get(); }
         ID3D11PixelShader* GasPS() const { return gasPS_.Get(); }
         ID3D11VertexShader* FullscreenVS() const { return fullscreenVS_.Get(); }
+        ID3D11PixelShader* DistancePS() const { return distancePS_.Get(); }
         ID3D11PixelShader* CompositePS() const { return compositePS_.Get(); }
         ID3D11PixelShader* HoleEmissionPS() const { return holeEmissionPS_.Get(); }
         ID3D11PixelShader* HoleBlurPS() const { return holeBlurPS_.Get(); }
@@ -90,6 +91,7 @@ namespace star
         Microsoft::WRL::ComPtr<ID3D11VertexShader> gasVS_;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> gasPS_;
         Microsoft::WRL::ComPtr<ID3D11VertexShader> fullscreenVS_;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> distancePS_;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> compositePS_;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> holeEmissionPS_;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> holeBlurPS_;

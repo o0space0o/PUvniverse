@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <random>
 
 namespace star
@@ -142,8 +143,40 @@ namespace star
         return result;
     }
 
+    void MeteorHistory::Advance(float time, const Settings& settings, const Camera& camera, float aspect)
+    {
+        const int now = static_cast<int>(std::floor(time * 10.f));
+        if (now == tick) return;
+
+        // The birth rate scales with the viewing cone's solid angle. Each
+        // tenth of a second retains its first camera pose and projection.
+        constexpr double quarterDegree = std::numbers::pi / 720.0;
+        const double fov = std::clamp(settings.fieldOfView, kFovMin, kFovMax);
+        const double ratio = std::sin(fov * quarterDegree) / std::sin(kFovMin * quarterDegree);
+        const float aperture = static_cast<float>(std::tan(fov * quarterDegree));
+        const float rate = static_cast<float>(settings.meteors * (ratio * ratio));
+        const int count = tick < 0 || now < tick ? bins : std::min(bins, now - tick);
+        for (int age = 0; age < count; ++age)
+        {
+            const int bin = (now + bins - age) % bins;
+            origins[bin] = camera.position;
+            views[bin][0] = camera.forward.x;
+            views[bin][1] = camera.forward.y;
+            views[bin][2] = camera.forward.z;
+            views[bin][3] = aspect;
+            axes[bin][0] = camera.right.x;
+            axes[bin][1] = camera.right.y;
+            axes[bin][2] = camera.right.z;
+            axes[bin][3] = settings.flybyMatch;
+            lens[bin] = aperture;
+            rates[bin] = rate;
+        }
+        tick = now;
+    }
+
     void Universe::Reset(Palette palette, WorldPosition position)
     {
+        meteors.tick = -1;
         const int sx = FloorDiv(position.x, kSectorSize), sy = FloorDiv(position.y, kSectorSize), sz = FloorDiv(position.z, kSectorSize);
         const bool adaptive = palette == Palette::adaptive;
         const int biome = adaptive ? BiomeForSector(sx, sy, sz) : int(palette) - int(int(palette) > 3);
@@ -293,7 +326,7 @@ namespace star
             shadow[0] = sx + 0.5f;
             shadow[1] = sy + 0.5f;
             shadow[2] = radius;
-            shadow[3] = 0.0f;
+            shadow[3] = distance;
             write(field.poles[count], pole, time * (58.0f / size));
             write(field.axes[count], axis, phase);
             auto& disk = field.disks[count];

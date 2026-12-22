@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 
@@ -21,7 +22,8 @@ namespace star
         constexpr float kDustAbsorption = 1.60f;
         constexpr float kSharpen = 0.34f;
         constexpr float kVignette = 0.28f;
-        constexpr uint32_t kMeteorSlots = 144; // Keep in sync with Renderer.js.
+        // Ten 100 ms bins cover the longest ordinary flight and its 3× wake.
+        constexpr uint32_t kMeteorSlots = 4 * 10;
 
         std::wstring FormatError(const wchar_t* step, HRESULT hr)
         {
@@ -71,6 +73,7 @@ namespace star
     {
         graphics_ = &graphics;
         if (!CreateAtlas(graphics, error)) return false;
+        if (!CreateDensityLattice(graphics, error)) return false;
         if (!CreateConstantBuffers(graphics, error)) return false;
         return true;
     }
@@ -103,6 +106,38 @@ namespace star
         ID3D11UnorderedAccessView* nullUav[1] = { nullptr };
         context->CSSetUnorderedAccessViews(0, 1, nullUav, nullptr);
         context->CSSetShader(nullptr, nullptr, 0);
+        return true;
+    }
+
+    bool Renderer::CreateDensityLattice(Graphics& graphics, std::wstring& error)
+    {
+        // Duplicate the first plane on each far face for seamless interpolation.
+        // Each hash packs four noise channels in the same byte order as WebGL.
+        constexpr UINT period = 64, side = period + 1;
+        std::vector<uint32_t> cells(side * side * side);
+        for (UINT z = 0; z < side; ++z)
+        for (UINT y = 0; y < side; ++y)
+        for (UINT x = 0; x < side; ++x)
+        {
+            uint32_t v = x % period + period * (y % period + period * (z % period)) + 0x9e3779b9u;
+            v = (v ^ (v >> 16)) * 0x7feb352du;
+            v = (v ^ (v >> 15)) * 0x846ca68bu;
+            cells[x + side * (y + side * z)] = v ^ (v >> 16);
+        }
+
+        D3D11_TEXTURE3D_DESC desc{};
+        desc.Width = desc.Height = desc.Depth = side;
+        desc.MipLevels = 1;
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.Usage = D3D11_USAGE_IMMUTABLE;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        constexpr UINT pitch = side * sizeof(uint32_t);
+        const D3D11_SUBRESOURCE_DATA data{ cells.data(), pitch, pitch * side };
+        ComPtr<ID3D11Texture3D> texture;
+        HRESULT hr = graphics.Device()->CreateTexture3D(&desc, &data, &texture);
+        if (FAILED(hr)) { error = FormatError(L"Distance density lattice", hr); return false; }
+        hr = graphics.Device()->CreateShaderResourceView(texture.Get(), nullptr, &densitySrv_);
+        if (FAILED(hr)) { error = FormatError(L"Distance density view", hr); return false; }
         return true;
     }
 
@@ -309,7 +344,27 @@ namespace star
         return true;
     }
 
-    void Renderer::BuildFrameConstants(const Settings& settings, const Camera& camera, const Universe& universe, float universeTime,
+    static std::array<float,4> Bands(const Settings& settings)
+    {
+        std::array<float,4> weights{};
+        if (settings.telescope >= .5f) weights[std::clamp(int(settings.spectrum),0,3)] = settings.spectralMix;
+        return weights;
+    }
+
+    void Renderer::UpdateScope(const Settings& settings, float elapsed, bool animated)
+    {
+        // Use interface time so changing passbands still works during pause.
+        const auto target = Bands(settings);
+        const float amount = animated && scopeReady_ ? 1.f - std::exp(-7.f * elapsed) : 1.f;
+        scopeReady_ = true;
+        for (size_t i = 0; i < scope_.size(); ++i)
+        {
+            const float delta = target[i] - scope_[i];
+            scope_[i] = std::abs(delta) < .001f ? target[i] : scope_[i] + amount * delta;
+        }
+    }
+
+    void Renderer::BuildFrameConstants(const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
         float pixelScale, uint32_t viewportWidth, uint32_t viewportHeight, FrameConstants& constants) const
     {
         std::memset(&constants, 0, sizeof(constants));
@@ -321,6 +376,8 @@ namespace star
         // tan(theta / 2) / tan(vertical field of view / 4), preserving the
         // local shape of stars and cloud billboards near the edges.
         const float projScaleY = 1.0f / std::tan(fovRadians * 0.25f);
+        const auto weights = scopeReady_ ? scope_ : Bands(settings);
+        std::copy_n(weights.begin(), 4, constants.spectrumWeights);
 
         // cloudCenter.xyz is filled by PrepareClouds; w is simulation time.
         constants.cloudCenter[3] = universeTime;
@@ -329,6 +386,10 @@ namespace star
         constants.cloudOffset[1] = origin.y;
         constants.cloudOffset[2] = origin.z;
         const double position[] = { camera.position.x, camera.position.y, camera.position.z };
+        constexpr double distancePeriod = 131072.0;
+        for (int axis = 0; axis < 3; ++axis)
+            constants.distanceOffset[axis] = static_cast<float>(position[axis] - distancePeriod * std::floor(position[axis] / distancePeriod));
+
         constexpr float periods[] = { 8200.0f, 4600.0f, 2800.0f };
         // Keep the 24-bit star tile keys in the unused fourth palette channels.
         // Work in double precision until the camera is relative to each tile.
@@ -344,6 +405,23 @@ namespace star
             }
             constants.starOffset[layer][3] = periods[layer];
             constants.palette[layer][3] = static_cast<float>(key & 0x00ffffffu);
+        }
+
+        // Keep each flight anchored in the environment. Subtract positions
+        // in double precision before sending the camera-relative offset.
+        auto& history = universe.meteors;
+        history.Advance(universeTime, settings, camera, aspect);
+        for (int bin = 0; bin < MeteorHistory::bins; ++bin)
+        {
+            const auto& origin = history.origins[bin];
+            auto& field = constants.meteorFields[bin];
+            field[0] = static_cast<float>(origin.x - camera.position.x);
+            field[1] = static_cast<float>(origin.y - camera.position.y);
+            field[2] = static_cast<float>(origin.z - camera.position.z);
+            field[3] = history.lens[bin];
+            std::copy_n(history.views[bin], 4, constants.meteorViews[bin]);
+            std::copy_n(history.axes[bin], 4, constants.meteorAxes[bin]);
+            constants.meteorRates[bin] = history.rates[bin];
         }
 
         const auto pairs = universe.Survey(camera.position, universeTime, SystemKind::binaryStar);
@@ -387,15 +465,15 @@ namespace star
 
         const float tools[] = {settings.colored,settings.chroma,settings.blue,settings.twinkle,
             settings.flare,settings.spikes,settings.meteors,settings.wake,
-            settings.scatter,settings.filaments,settings.dust,float(settings.cloudTime)};
+            settings.scatter,settings.filaments,settings.dust,float(settings.cloudTime),
+            settings.milkyWay,settings.coreLight,settings.farDust,settings.absorption};
         std::copy_n(tools,4,constants.stars);
         std::copy_n(tools+4,4,constants.optics);
         std::copy_n(tools+8,4,constants.gas);
+        std::copy_n(tools+12,4,constants.distanceStyle);
         constants.quality[0] = settings.density;
         constants.quality[1] = settings.starRichness;
         constants.quality[2] = pixelScale;
-        // Galactic band stars use the mid-layer budget as their count.
-        constants.quality[3] = static_cast<float>(profile.starCount[1]);
 
         auto setColor = [&](int index, Vec3 color)
         {
@@ -439,7 +517,7 @@ namespace star
         }
     }
 
-    void Renderer::RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime,
+    void Renderer::RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
         SceneTargets& targets, uint32_t outputWidth, uint32_t outputHeight, ID3D11RenderTargetView* finalRtv)
     {
         ID3D11DeviceContext* context = graphics.Context();
@@ -455,30 +533,54 @@ namespace star
         // Both particle passes project into the same output rectangle.
         const float pixelScale = std::max(0.80f, static_cast<float>(outputHeight) / 1080.0f);
         FrameConstants frame{};
-        // A rate change applies to new meteors. Keep the full 2.4 s emission history.
-        const int tick=int(std::floor(universeTime*10));
-        if(lastRate_<0 || tick<lastRate_) std::fill_n(meteorRates_,24,settings.meteors);
-        for(int n=std::max(tick-23,lastRate_+1);n<=tick;++n) meteorRates_[n%24]=settings.meteors;
-        lastRate_=tick;
         BuildFrameConstants(settings, camera, universe, universeTime, pixelScale, outputWidth, outputHeight, frame);
-        std::copy_n(meteorRates_,24,frame.meteorRates);
+        PostConstants post{};
+        const int count = universe.ProjectHoles(camera, frame.camUp[3], frame.camRight[3], universeTime, post.holes, frame.viewport[3]);
+        for (int i = 0; i < count; ++i)
+        {
+            const auto& shadow = post.holes.shadows[i];
+            auto& lens = frame.encounterHoles[i];
+            lens[0] = 2.f * shadow[0] - 1.f; lens[1] = 2.f * shadow[1] - 1.f;
+            lens[2] = shadow[2] * frame.viewport[1]; lens[3] = shadow[3];
+            frame.encounterKeys[i / 4][i % 4] = std::round(post.holes.axes[i][3] * (65535.f / 6.2831853f));
+        }
+        frame.encounterInfo[0] = float(count);
+        frame.encounterInfo[2] = float(kMeteorSlots);
         PrepareClouds(settings, camera, frame);
         ID3D11Buffer* frameCb = frameBuffer_.Get();
         context->VSSetConstantBuffers(0, 1, &frameCb);
-        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 
-        // 1. Stars: full resolution, HDR additive.
+        // 1. Fill the full-resolution HDR background before adding the stars.
         {
             D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(outputWidth), static_cast<float>(outputHeight), 0.0f, 1.0f };
             context->RSSetViewports(1, &vp);
             ID3D11RenderTargetView* rtv = targets.stars.rtv.Get();
             context->OMSetRenderTargets(1, &rtv, nullptr);
-            context->ClearRenderTargetView(rtv, clearZero);
+            if (settings.milkyWay > 0.0f || settings.farDust > 0.0f)
+            {
+                ID3D11ShaderResourceView* density = densitySrv_.Get();
+                context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+                context->VSSetShader(graphics.FullscreenVS(), nullptr, 0);
+                context->PSSetShader(graphics.DistancePS(), nullptr, 0);
+                context->PSSetConstantBuffers(0, 1, &frameCb);
+                context->PSSetSamplers(0, 1, &sampler);
+                context->PSSetShaderResources(2, 1, &density);
+                context->Draw(3, 0);
+                density = nullptr;
+                context->PSSetShaderResources(2, 1, &density);
+                ID3D11SamplerState* noSampler = nullptr;
+                context->PSSetSamplers(0, 1, &noSampler);
+                ID3D11Buffer* noFrame = nullptr;
+                context->PSSetConstantBuffers(0, 1, &noFrame);
+            }
+            else context->ClearRenderTargetView(rtv, clearZero);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             context->OMSetBlendState(graphics.AdditiveBlend(), nullptr, 0xFFFFFFFFu);
             context->VSSetShader(graphics.StarVS(), nullptr, 0);
             context->PSSetShader(graphics.StarPS(), nullptr, 0);
-            const int32_t starTotal = profile.starCount[0] + profile.starCount[1] + profile.starCount[2] + profile.starCount[1] + static_cast<int32_t>(kMeteorSlots);
-            context->DrawInstanced(4, static_cast<UINT>(starTotal), 0, 0);
+            const int32_t starTotal = profile.starCount[0] + profile.starCount[1] + profile.starCount[2];
+            context->DrawInstanced(4, static_cast<UINT>(starTotal) + kMeteorSlots, 0, 0);
         }
 
         // 2. Volumetric gas and dust: lower resolution HDR additive target (rgb emission, a dust depth).
@@ -502,7 +604,6 @@ namespace star
         }
 
         // 3. Composite: stars attenuated by dust, plus emission.
-        PostConstants post{};
         if(movieElectron_) {
             post.grade[2]=1;
             std::copy_n(movieElectron_->data(),16,post.electron);
@@ -523,7 +624,6 @@ namespace star
         post.extras[1] = kVolumeExposure;
         post.extras[2] = kDustAbsorption * settings.absorption;
         post.grade[0] = settings.grain; post.grade[1] = settings.halation;
-        const int count = universe.ProjectHoles(camera, frame.camUp[3], frame.camRight[3], universeTime, post.holes, post.target[3]);
         post.extras[3] = static_cast<float>(count);
 
         // Only trace and filter the visible tiles. Their local sample grid stays
@@ -582,6 +682,23 @@ namespace star
             context->PSSetShader(graphics.CompositePS(), nullptr, 0);
             context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context->Draw(3, 0);
+        }
+
+        // Only foreground transits and close encounters bypass the background
+        // lens. They still pass through the same bloom, exposure and optics.
+        if (count > 0)
+        {
+            frame.encounterInfo[1] = 1;
+            UpdateConstantBuffer(frameBuffer_.Get(), &frame, sizeof(frame));
+            context->VSSetConstantBuffers(0, 1, &frameCb);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            context->OMSetBlendState(graphics.AdditiveBlend(), nullptr, 0xFFFFFFFFu);
+            context->VSSetShader(graphics.StarVS(), nullptr, 0);
+            context->PSSetShader(graphics.StarPS(), nullptr, 0);
+            context->DrawInstanced(4, kMeteorSlots + UINT(count), 0, 0);
+            context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(graphics.FullscreenVS(), nullptr, 0);
         }
 
         // Release all scene inputs before the next tile update.
@@ -670,7 +787,7 @@ namespace star
         context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
     }
 
-    bool Renderer::RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe,
+    bool Renderer::RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe,
         float universeTime, std::wstring& error)
     {
         if (!EnsureCloudBuffer(graphics, settings.quality, error) || !EnsureWindowTargets(graphics, settings, error)) return false;
@@ -685,7 +802,7 @@ namespace star
         return CreateSceneTargets(g,g.Width(),g.Height(),1.f,windowTargets_,error);
     }
 
-    void Renderer::MovieFrame(Graphics& g,const Settings& s,const Camera& camera,const Universe& universe,
+    void Renderer::MovieFrame(Graphics& g,const Settings& s,const Camera& camera,Universe& universe,
         float time,const std::array<float,16>* electron)
     {
         std::wstring error;
@@ -695,7 +812,7 @@ namespace star
         movieElectron_=nullptr;
     }
 
-    bool Renderer::RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime,
+    bool Renderer::RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
         uint32_t width, uint32_t height, std::wstring& savedPath, std::wstring& error)
     {
         if (!EnsureCloudBuffer(graphics, settings.quality, error)) return false;
@@ -771,6 +888,7 @@ namespace star
         cloudSites_.Reset();
         ResetClouds();
         cloudCapacity_ = Quality::count;
+        densitySrv_.Reset();
         atlasSrv_.Reset();
         atlasTexture_.Reset();
         graphics_ = nullptr;

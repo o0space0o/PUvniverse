@@ -2,6 +2,8 @@
 #include "Settings.h"
 #include <windows.h>
 #include <array>
+#include <cstddef>
+#include <initializer_list>
 #include <string>
 
 namespace star
@@ -12,11 +14,11 @@ namespace star
         std::wstring Import(const std::wstring& path, Settings& settings);
 
         constexpr wchar_t root[]=LR"(Software\PUvniverse)";
-        template<class T> bool Read(const wchar_t* name,T& data)
+        template<class T> bool Read(const wchar_t* name,T& data,std::initializer_list<size_t> previousSizes={})
         {
             DWORD bytes=sizeof(T);
             return RegGetValueW(HKEY_CURRENT_USER,root,name,RRF_RT_REG_BINARY,nullptr,&data,&bytes)==ERROR_SUCCESS
-                && bytes==sizeof(T);
+                && (bytes==sizeof(T) || std::ranges::find(previousSizes,bytes)!=previousSizes.end());
         }
         template<class T> bool Write(const wchar_t* name,const T& data)
         {
@@ -35,17 +37,23 @@ namespace star
             }
         };
         struct Controls {
-#define PUV_CONTROL(page,id,label,low,high,initial) float id;
+#define PUV_CONTROL(page,id,label,low,high,initial) float id = float(initial);
 #include "../Shared/Controls.inc"
 #undef PUV_CONTROL
         };
+        inline bool ValidControl(float Settings::*member,double value,double low,double high)
+        {
+            const bool discrete = member == &Settings::telescope || member == &Settings::spectrum;
+            return value >= low && value <= high && (!discrete || std::floor(value) == value);
+        }
         inline void Load(Settings& s)
         {
             Colors colors(s);
             if(Read(L"Palette",colors)) colors.Apply(s);
             Controls v{};
-            if(!Read(L"Controls 1",v)) return;
-#define PUV_CONTROL(page,id,label,low,high,initial) if(v.id>=float(low) && v.id<=float(high)) s.id=v.id;
+            // Only complete v1 and v2 records may be shorter. Appended controls retain their defaults.
+            if(!Read(L"Controls 1",v,{offsetof(Controls,telescope),offsetof(Controls,milkyWay)})) return;
+#define PUV_CONTROL(page,id,label,low,high,initial) if(ValidControl(&Settings::id,v.id,float(low),float(high))) s.id=v.id;
 #include "../Shared/Controls.inc"
 #undef PUV_CONTROL
         }

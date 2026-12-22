@@ -140,7 +140,7 @@ const movement = new Set(["w", "a", "s", "d", "e", "q", " ", "control", "shift",
 let renderer;
 let time = 0;
 let inkTime = 0;
-let drag;
+let drag, lockOwner;
 let closed = false;
 let renderingStill = false;
 let dirty = true;
@@ -249,12 +249,17 @@ function show(message) {
   invalidate();
 }
 
+const hiddenHint = "Interface hidden · press Tab to show";
 function setHidden(hidden) {
   if (hidden) controlOrbits.clear();
   if (hidden) particleInterface.select("universe", true);
   settings.hidden = hidden;
   syncVisibility();
-  if (hidden) show("Interface hidden · press Tab to show");
+  if (hidden) show(hiddenHint);
+  else if (!toast.hidden && toast.firstElementChild.textContent === hiddenHint) {
+    clearTimeout(toastTimer);
+    toast.hidden = true;
+  }
   invalidate();
 }
 
@@ -266,6 +271,7 @@ function setSwitch(key, enabled) {
 
 function setClosed(value) {
   if (value) {
+    releaseDrag();
     particleInterface.select("universe", true);
     particleInterface.music.pause();
   }
@@ -438,7 +444,8 @@ function render(now, clip) {
     const turning = !!camera.turn;
     if (!held) camera.update(dt, settings, forward, strafe, lift, boost, universe, time);
     const blending = (live || dirty) && universe.update(camera.position,settings.palette,live ? dt : 0);
-    if (clip || dirty || blending || (!held && (turning || hadShutterMotion)) || (live && (settings.motionSpeed > 0 || settings.autoFlight || keys.size || wasMoving))) {
+    const observing = renderer.updateScope(settings, dt, !motion.matches);
+    if (clip || dirty || blending || observing || (!held && (turning || hadShutterMotion)) || (live && (settings.motionSpeed > 0 || settings.autoFlight || keys.size || wasMoving))) {
       renderer.draw(camera, universe, time, settings, false, clip);
     }
     // The electron clock advances on every rendered frame, independently of the
@@ -504,28 +511,76 @@ function render(now, clip) {
 }
 
 canvas.addEventListener("pointerdown", (event) => {
-  if (guide.restore || !event.isPrimary || event.button !== 0) return;
+  if (opening || closed || guide.restore || drag || !event.isPrimary || event.button !== 0) return;
   main.focus({ preventScroll: true });
-  drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  drag = { id: event.pointerId, mouse: event.pointerType === "mouse",
+    x: event.clientX, y: event.clientY, travel: 0 };
   canvas.setPointerCapture(event.pointerId);
 });
+
+// Keep ordinary clicks, touch and pen on pointer capture. A real mouse drag
+// can continue over the screen edge once the browser grants pointer lock.
+function requestLookLock() {
+  const owner = lockOwner = drag;
+  owner.requested = true;
+  try {
+    canvas.requestPointerLock()?.catch(() => {
+      if (lockOwner === owner) lockOwner = undefined;
+    });
+  } catch {
+    lockOwner = undefined;
+  }
+}
+document.addEventListener("pointerlockerror", () => { lockOwner = undefined; });
+document.addEventListener("pointerlockchange", () => {
+  if (document.pointerLockElement === canvas) {
+    // Permission may arrive after mouseup, blur or a different drag.
+    if (!drag || drag !== lockOwner) document.exitPointerLock();
+    else drag.locked = true;
+  } else {
+    lockOwner = undefined;
+    if (drag?.locked) releaseDrag();
+  }
+});
+canvas.addEventListener("mousemove", (event) => {
+  if (!drag?.locked || document.pointerLockElement !== canvas) return;
+  if (!(event.buttons & 1)) return releaseDrag();
+  camera.look(event.movementX * settings.lookGain, event.movementY * settings.lookGain);
+  invalidate();
+});
 window.addEventListener("pointermove", (event) => {
+  if (document.pointerLockElement === canvas || drag?.locked) return;
   pointerY = event.clientY;
   if (drag?.id === event.pointerId) {
-    camera.look((event.clientX - drag.x)*settings.lookGain, (event.clientY - drag.y)*settings.lookGain);
+    if (drag.mouse && !(event.buttons & 1)) return releaseDrag();
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    camera.look(dx * settings.lookGain, dy * settings.lookGain);
     drag.x = event.clientX;
     drag.y = event.clientY;
+    drag.travel += Math.hypot(dx, dy);
+    if (drag.mouse && drag.travel >= 4 && !drag.requested && !lockOwner && canvas.requestPointerLock)
+      requestLookLock();
     invalidate();
   }
   syncVisibility();
 });
 function releaseDrag() {
-  const id = drag?.id;
+  if (!drag) return;
+  const id = drag.id;
   drag = undefined;
-  if (id !== undefined && canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+  if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+  if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
-for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
-  canvas.addEventListener(event, (current) => {
+// Lock implicitly releases pointer capture. Keep tracking the same drag
+// through that handoff, even on browsers that only send mouse events in lock.
+canvas.addEventListener("lostpointercapture", (event) => {
+  if (drag?.id === event.pointerId && drag !== lockOwner) releaseDrag();
+});
+window.addEventListener("mouseup", (event) => {
+  if (drag?.mouse && event.button === 0) releaseDrag();
+});
+for (const event of ["pointerup", "pointercancel"]) {
+  window.addEventListener(event, (current) => {
     if (current.pointerId === drag?.id) releaseDrag();
     if (current.pointerType !== "mouse") pointerY = -100;
   });
@@ -603,7 +658,7 @@ window.addEventListener("keydown", (event) => {
 });
 window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
 window.addEventListener("blur", () => { particleInterface.chillzone.maskHints(); keys.clear(); pointerY = -100; releaseDrag(); });
-window.addEventListener("pagehide", () => {guide.stop(true);particleInterface.select("universe", true);});
+window.addEventListener("pagehide", () => {releaseDrag();guide.stop(true);particleInterface.select("universe", true);});
 chrome.addEventListener("focusin", () => keys.clear());
 document.addEventListener("fullscreenchange", () => {
   const button = document.querySelector('[data-action="fullscreen"]');
@@ -615,6 +670,7 @@ document.addEventListener("fullscreenchange", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    releaseDrag();
     panels.end(true);
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
@@ -633,6 +689,7 @@ motion.addEventListener("change", (event) => {
 });
 canvas.addEventListener("webglcontextlost", (event) => {
   event.preventDefault();
+  releaseDrag();
   if (frame !== undefined) cancelAnimationFrame(frame);
   frame = undefined;
   renderer = null;

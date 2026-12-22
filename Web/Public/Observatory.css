@@ -172,6 +172,11 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 .segment-row { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; height: 34px; padding: 3px; }
 .segment-row button { min-width: 0; padding: 0 2px; border: 0; color: #94a3bf; font-size: 11.8px; font-weight: 600; white-space: nowrap; }
 .segment-row button[aria-pressed="true"] { color: #fff; }
+.wavelength { margin-block: 4px 6px; }
+.wavelength legend { width: 100%; }
+.wavelength legend span:last-child { float: right; color: #97e6ff; font-size: 11.5px; }
+.wavelength .segment-row[data-standby] button[aria-pressed="true"] { color: #c9d9f3; }
+.wavelength button:is(:hover,:focus-visible) { color: var(--ink); }
 
 .music {
   position: absolute;

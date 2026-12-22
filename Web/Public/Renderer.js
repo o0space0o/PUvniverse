@@ -4,13 +4,41 @@ import { profiles, projectHoles, systemSlots } from "./Universe.js";
 import expansion from "./Shared/Expansion.js";
 
 const periods = [8200, 4600, 2800];
-const meteorSlots = 144;
+const meteorSlots = 10 * 4; // One second covers the longest ordinary flight plus a 3× wake.
 const zero = new Float32Array(4);
 const holeTile = 64;
 const cloudCells = 125; // 5x5x5 streaming window, see Source/Settings.h
 // Stereographic projection: a vertical angle theta maps to tan(theta / 2),
 // preserving the local shape of stars and cloud billboards near the edges.
 const projectionScale = fov => 1 / Math.tan(fov * Math.PI / 720);
+const distancePosition = p => p - 131072 * Math.floor(p / 131072);
+
+// Match the immutable Windows noise lattice. The extra slice on each axis
+// lets trilinear filtering interpolate across the period boundary.
+function densityLattice(gl) {
+  const bytes = new Uint8Array(65 ** 3 * 4);
+  let i = 0;
+  for (let z = 0; z <= 64; z++) for (let y = 0; y <= 64; y++) for (let x = 0; x <= 64; x++) {
+    let v = (x & 63) + (y & 63) * 64 + (z & 63) * 4096 + 0x9e3779b9;
+    v = Math.imul(v ^ (v >>> 16), 0x7feb352d);
+    v = Math.imul(v ^ (v >>> 15), 0x846ca68b);
+    v ^= v >>> 16;
+    bytes[i++] = v;
+    bytes[i++] = v >>> 8;
+    bytes[i++] = v >>> 16;
+    bytes[i++] = v >>> 24;
+  }
+  const texture = gl.createTexture();
+  if (!texture) throw Error("Distance volume unavailable.");
+  gl.bindTexture(gl.TEXTURE_3D, texture);
+  gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 65, 65, 65, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+  for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R])
+    gl.texParameteri(gl.TEXTURE_3D, axis, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.bindTexture(gl.TEXTURE_3D, null);
+  return texture;
+}
 
 function compile(gl, kind, source) {
   const stage = gl.createShader(kind);
@@ -90,6 +118,7 @@ export class Renderer {
     const gl = this.gl;
     if (!gl?.getExtension("EXT_color_buffer_float")) throw Error("PUvniverse needs WebGL 2 with floating-point render targets.");
     const programs = {
+      distance: program(gl, "Distant light", shader.fullscreenVertex, shader.distanceFragment),
       stars: program(gl, "Stars", shader.starVertex, shader.starFragment),
       gas: program(gl, "Gas", shader.gasVertex, shader.gasFragment),
       seed: program(gl, "Cloud seed", shader.seedVertex,
@@ -104,8 +133,13 @@ export class Renderer {
       final: program(gl, "Scene grading", shader.fullscreenVertex, shader.finalFragment),
     };
     this.programs = Object.fromEntries(Object.entries(programs).map(([key, p]) => [key, finishProgram(gl, p)]));
+    this.lattice = densityLattice(gl);
     this.starPalette = new Float32Array(16);
     this.starOffsets = new Float32Array(12);
+    this.meteorFields = new Float32Array(24 * 4);
+    this.encounterHoles = new Float32Array(systemSlots * 4);
+    this.encounterKeys = new Float32Array(systemSlots);
+    this.bands = new Float32Array(4);
     this.binaryCenters = new Float32Array(systemSlots * 4);
     this.binaryKeys = new Float32Array(systemSlots);
     this.holes = { shadows: new Float32Array(systemSlots * 4), poles: new Float32Array(systemSlots * 4),
@@ -224,14 +258,29 @@ export class Renderer {
     gl.uniform1i(pass.uniform.SpriteAtlas ?? null, 0);
   }
 
+  updateScope(settings, elapsed, animated) {
+    const amount = animated && this.scopeReady ? 1 - Math.exp(-7 * elapsed) : 1;
+    let changed = false;
+    for (let i = 0; i < 4; ++i) {
+      const target = settings.telescope >= .5 && i === settings.spectrum ? settings.spectralMix : 0;
+      const delta = target - this.bands[i];
+      const previous = this.bands[i];
+      this.bands[i] = Math.abs(delta) < .001 ? target : previous + amount * delta;
+      changed ||= this.bands[i] !== previous;
+    }
+    this.scopeReady = true;
+    return changed;
+  }
+
   frame(pass, camera, universe, time, settings, profile, width, height, offset, center = this.cloudCenter) {
     const gl = this.gl;
     const u = pass.uniform;
     const scale = profile.gasSize;
     const projection = projectionScale(settings.fov);
     const send = (name, ...values) => gl.uniform4f(u[name] ?? null, ...values);
+    if (u.spectrumWeights) gl.uniform4fv(u.spectrumWeights, this.bands);
     send("starStyle",settings.colored,settings.chroma??.76,settings.blue??.38,settings.twinkle??0);
-    send("lensStyle",settings.flare??1,settings.spikes??1,settings.meteors??1,settings.wake??1);
+    send("lensStyle",settings.flare??1,settings.spikes??1,settings.meteors??3,settings.wake??1);
     send("gasStyle",settings.scatter??.25,settings.filaments??1,settings.dust??0,settings.cloudTime??time);
     send("cloudCenter", ...center, time);
     send("cloudOffset", ...offset, 0);
@@ -241,8 +290,7 @@ export class Renderer {
     if (u.shutterRotation) send("shutterRotation", ...camera.shutterRotation, 0);
     if (u.shutterTravel) send("shutterTravel", ...camera.shutterTravel, 0);
     send("viewport", width, height, 1 / width, 1 / height);
-    // quality.w holds the galactic band star count, matching the mid layer.
-    send("quality", settings.density, settings.stars, Math.max(0.8, height / 1080), profile.stars[1]);
+    send("quality", settings.density, settings.stars, Math.max(0.8, height / 1080), 0);
     // Keep the light per visible volume and sprite radius close to the old
     // 27-cell window; 0.62 balances the larger fully covered sphere.
     send("tuning", 0.62 * 3.70 * 256 * (16 / scale) / profile.gasPerCell, scale, 700, 1.65);
@@ -323,6 +371,7 @@ export class Renderer {
 
   draw(camera, universe, time, settings, still = false, clip = null) {
     const gl = this.gl;
+    if (!this.scopeReady) this.updateScope(settings, 0, false);
     const profile = profiles[settings.quality];
     if (!still) this.resize(clip ? 1 : profile.scale, clip);
     if (clip && (gl.drawingBufferWidth !== clip.width || gl.drawingBufferHeight !== clip.height))
@@ -330,16 +379,56 @@ export class Renderer {
     const targets = this.targets;
     const { width, height } = targets;
     const offset = this.prepareClouds(camera, universe, time, settings, profile, width, height);
-    const { stars, gas, holeEmission, holeBlur, composite, down, up } = this.programs;
+    const { distance, stars, gas, holeEmission, holeBlur, composite, down, up } = this.programs;
+    const band = settings.milkyWay ?? 1, clouds = settings.farDust ?? 1;
+    if (band > 0 || clouds > 0) {
+      gl.disable(gl.BLEND);
+      this.pass(distance, targets.stars);
+      this.frame(distance, camera, universe, time, settings, profile, width, height, offset);
+      const [x, y, z] = camera.position;
+      gl.uniform4f(distance.uniform.distanceStyle, band, settings.coreLight ?? 1, clouds, settings.absorption ?? 1);
+      gl.uniform4f(distance.uniform.distanceOffset, distancePosition(x), distancePosition(y), distancePosition(z), 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_3D, this.lattice);
+      gl.uniform1i(distance.uniform.Density, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindTexture(gl.TEXTURE_3D, null);
+    }
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
     this.pass(stars, targets.stars);
-    gl.clearBufferfv(gl.COLOR, 0, zero);
-    universe.updateRates(time,settings.meteors);
+    if (band <= 0 && clouds <= 0) gl.clearBufferfv(gl.COLOR, 0, zero);
+    const projection = projectionScale(settings.fov);
+    const count = projectHoles(camera, projection, width / height, time, this.holes, universe, 1 / height);
+    gl.uniform3f(stars.uniform.encounterInfo, count, 0, meteorSlots);
+    if (count) {
+      const { shadows, axes } = this.holes;
+      for (let i = 0; i < count; ++i) {
+        const k = 4 * i;
+        this.encounterHoles[k] = 2 * shadows[k] - 1;
+        this.encounterHoles[k+1] = 2 * shadows[k+1] - 1;
+        this.encounterHoles[k+2] = shadows[k+2] * height;
+        this.encounterHoles[k+3] = shadows[k+3];
+        this.encounterKeys[i] = Math.round(axes[k+3] * (65535 / (2 * Math.PI)));
+      }
+      gl.uniform4fv(stars.uniform.encounterHoles, this.encounterHoles, 0, 4 * count);
+      gl.uniform4fv(stars.uniform.encounterKeys, this.encounterKeys, 0, 4 * Math.ceil(count / 4));
+    }
+    universe.updateMeteors(time, settings.meteors ?? 3, settings.fov, settings.flybyMatch ?? 1, camera, width / height);
+    // Subtract in double precision before uploading camera-relative origins.
+    for (let bin = 0; bin < universe.meteorLenses.length; ++bin) {
+      for (let axis = 0; axis < 3; ++axis) {
+        this.meteorFields[bin * 4 + axis] = universe.meteorOrigins[bin * 3 + axis] - camera.position[axis];
+      }
+      this.meteorFields[bin * 4 + 3] = universe.meteorLenses[bin];
+    }
+    gl.uniform4fv(stars.uniform.meteorFields, this.meteorFields);
+    gl.uniform4fv(stars.uniform.meteorViews, universe.meteorViews);
+    gl.uniform4fv(stars.uniform.meteorAxes, universe.meteorAxes);
     gl.uniform1fv(stars.uniform.meteorRates, universe.rates);
     this.frame(stars, camera, universe, time, settings, profile, width, height, offset);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4,
-      profile.stars.reduce((sum, count) => sum + count, 0) + profile.stars[1] + meteorSlots);
+      profile.stars.reduce((sum, count) => sum + count, 0) + meteorSlots);
     this.pass(gas, targets.gas, [this.atlas]);
     gl.clearBufferfv(gl.COLOR, 0, zero);
     this.frame(gas, camera, universe, time, settings, profile, width, height, offset);
@@ -347,7 +436,6 @@ export class Renderer {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, cloudCells * profile.side ** 3);
     gl.disable(gl.BLEND);
     const { holeA, holeB } = targets;
-    const count = projectHoles(camera, projectionScale(settings.fov), width / height, time, this.holes, universe, 1 / height);
     if (count) {
       // Only occupied tiles are traced and filtered. The beam moves with the
       // source, independently of pixel alignment on the final framebuffer.
@@ -375,6 +463,14 @@ export class Renderer {
     gl.uniform4fv(composite.uniform.axes, this.holes.axes);
     gl.uniform4fv(composite.uniform.disks, this.holes.disks);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (count) {
+      // Draw only the transits in front of the lens and its local encounters.
+      this.pass(stars, targets.scene);
+      gl.enable(gl.BLEND);
+      gl.uniform3f(stars.uniform.encounterInfo, count, 1, meteorSlots);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, meteorSlots + count);
+      gl.disable(gl.BLEND);
+    }
     for (let i = 0; i < 5; i++) {
       const source = i === 0 ? targets.scene : targets.down[i - 1];
       this.pass(down, targets.down[i], [source]);

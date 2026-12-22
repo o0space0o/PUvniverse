@@ -1,4 +1,4 @@
-// The same spectral tint is used by field stars, binary pairs and the band.
+// Field stars and binary pairs share the same spectral tint.
 // Membership belongs to a sky seed, independent of direction and resolution.
 #ifdef GL_ES
 #define float3 vec3

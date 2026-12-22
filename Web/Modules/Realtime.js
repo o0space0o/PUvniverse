@@ -162,6 +162,16 @@ export class Room {
   }
 
   close() {
+    // A device prompt can outlive the socket, even across a reconnect.
+    if (this.request) {
+      this.request.cancelled = true;
+      // WebView2 owns an open screen chooser until the user dismisses it.
+      // Keep that surface clickable even if the room reconnects underneath.
+      if (!this.picker || this.request.source !== "screen") {
+        this.request = null;
+        this.picker?.("done");
+      }
+    }
     clearInterval(this.timer);
     clearTimeout(this.watchdog);
     clearTimeout(this.retry);
@@ -210,24 +220,29 @@ export class Room {
     if (!this.id) return this.notify("Waiting for room");
     const slot = captureSlot(source);
     const previous = this.calls.get(slot);
+    if (previous?.source === source) return this.stop(slot);
+    if (this.request) return this.notify("Finish the open request first");
     this.stop(slot);
-    if (previous?.source === source) return;
     const call = { slot, source, key: crypto.randomUUID() };
-    this.calls.set(slot, call);
+    this.request = call;
     try {
       const devices = navigator.mediaDevices;
-      if (!devices || (source === "screen" && !devices.getDisplayMedia)) {
+      if (typeof devices?.[source === "screen" ? "getDisplayMedia" : "getUserMedia"] !== "function") {
         throw Error(source === "screen" ? "Screen capture unavailable" : "Device access unavailable");
       }
+      // Start capture on the confirming click. The Windows composition host
+      // must route input to the whole picker until this promise settles.
+      this.picker?.(source);
       const stream = source === "screen"
         ? await devices.getDisplayMedia({ video: { frameRate: { ideal: 24, max: 30 } }, audio: false })
         : await devices.getUserMedia(source === "mic"
           ? { audio: { echoCancellation: true, noiseSuppression: true } }
           : { video: { resizeMode: { ideal: "none" }, frameRate: { ideal: 24, max: 30 } } });
-      if (this.calls.get(slot) !== call) {
+      if (call.cancelled || !this.id) {
         stream.getTracks().forEach(track => track.stop());
         return;
       }
+      this.calls.set(slot, call);
       call.stream = stream;
       stream.getTracks()[0].onended = () => {
         if (this.calls.get(slot) === call) this.stop(slot);
@@ -242,10 +257,21 @@ export class Room {
         this.context.resume().catch(() => {});
       }
       if (!this.send({ type: "publish", source, key: call.key })) throw Error("Room disconnected");
+      return true;
     } catch (error) {
-      if (this.calls.get(slot) !== call) return;
-      this.stop(slot);
-      this.notify(error.name === "NotAllowedError" ? "Sharing cancelled" : error.message);
+      if (this.calls.get(slot) === call) this.stop(slot);
+      if (call.cancelled) return;
+      const device = source === "mic" ? "Microphone" : "Camera";
+      if (error.name === "NotAllowedError" || error.name === "AbortError")
+        this.notify(source === "screen" ? "Sharing cancelled" : device + " access declined");
+      else if (error.name === "NotFoundError") this.notify(source === "screen" ? "No source available" : device + " not found");
+      else if (error.name === "NotReadableError") this.notify(source === "screen" ? "Source unavailable" : device + " unavailable");
+      else this.notify(error.message);
+    } finally {
+      if (this.request === call) {
+        this.request = null;
+        this.picker?.("done");
+      }
     }
   }
 

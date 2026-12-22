@@ -233,6 +233,7 @@ namespace star
     void Application::UpdateSimulation(float deltaTime)
     {
         ui_.UpdateGuide(settings_,deltaTime);
+        renderer_.UpdateScope(settings_, deltaTime, ui_.ParticleMotionEnabled());
         const bool active = !settings_.paused && !ui_.GuidePaused();
         if (active)
         {
@@ -439,13 +440,19 @@ namespace star
         if (lookDragging_)
         {
             POINT current{ pixelX, pixelY };
-            ClientToScreen(window_, &current);
-            const int deltaX = current.x - lookCenter_.x;
-            const int deltaY = current.y - lookCenter_.y;
+            // A queued WM_MOUSEMOVE may predate a recenter. Read the live
+            // cursor so a synthetic move cannot replay the previous turn.
+            if (relativeLook_ && !GetCursorPos(&current)) return;
+            const int deltaX = current.x - lookLast_.x;
+            const int deltaY = current.y - lookLast_.y;
             if (deltaX != 0 || deltaY != 0)
             {
                 camera_.Look(ToDipX(deltaX) * settings_.lookGain, ToDipY(deltaY) * settings_.lookGain);
-                SetCursorPos(lookCenter_.x, lookCenter_.y);
+                lookLast_ = current;
+                if (relativeLook_ && (std::abs(current.x - lookCenter_.x) > 96 ||
+                                      std::abs(current.y - lookCenter_.y) > 96) &&
+                    SetCursorPos(lookCenter_.x, lookCenter_.y))
+                    GetCursorPos(&lookLast_);
             }
             return;
         }
@@ -477,7 +484,7 @@ namespace star
             return;
         }
         if (ui_.IsOverChrome(x, y)) return;
-        BeginLookDrag();
+        BeginLookDrag({ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) });
     }
 
     void Application::OnLeftButtonUp(LPARAM lParam)
@@ -496,25 +503,42 @@ namespace star
         UpdateCursor();
     }
 
-    void Application::BeginLookDrag()
+    void Application::BeginLookDrag(POINT origin)
     {
-        lookDragging_ = true;
+        INPUT_MESSAGE_SOURCE source{};
+        GetCurrentInputMessageSource(&source);
         SetCapture(window_);
-        RECT client{};
-        GetClientRect(window_, &client);
-        POINT center{ (client.left + client.right) / 2, (client.top + client.bottom) / 2 };
-        ClientToScreen(window_, &center);
-        lookCenter_ = center;
+        if (GetCapture() != window_) return;
+        lookDragging_ = true;
         ui_.OnMouseLeave();
-        SetCursorPos(lookCenter_.x, lookCenter_.y);
         SetCursor(nullptr);
+        // Absolute devices keep their own contact coordinates. Recenter
+        // only a mouse, on the monitor where the drag began.
+        lookLast_ = origin;
+        lookOrigin_ = origin;
+        MONITORINFO info{ sizeof(info) };
+        relativeLook_ = source.deviceType != IMDT_TOUCH && source.deviceType != IMDT_PEN &&
+            ClientToScreen(window_, &lookOrigin_) &&
+            GetMonitorInfoW(MonitorFromPoint(lookOrigin_, MONITOR_DEFAULTTONEAREST), &info);
+        if (relativeLook_)
+        {
+            const RECT& r = info.rcMonitor;
+            lookCenter_ = { (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
+            lookLast_ = lookOrigin_;
+            if (SetCursorPos(lookCenter_.x, lookCenter_.y)) GetCursorPos(&lookLast_);
+        }
     }
 
     void Application::EndLookDrag()
     {
         if (!lookDragging_) return;
         lookDragging_ = false;
-        if (GetCapture() == window_) ReleaseCapture();
+        if (GetCapture() == window_)
+        {
+            if (relativeLook_ && GetForegroundWindow() == window_)
+                SetCursorPos(lookOrigin_.x, lookOrigin_.y);
+            ReleaseCapture();
+        }
         UpdateCursor();
     }
 
@@ -534,7 +558,7 @@ namespace star
             settings_.hideInterface = !settings_.hideInterface;
             if (settings_.hideInterface)
             {
-                ui_.ShowToast(L"Interface hidden · press Tab to show", true);
+                ui_.ShowToast(Interface::kHiddenHint, true);
             }
             break;
         case 'F':
@@ -620,6 +644,12 @@ namespace star
 
     LRESULT Application::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
     {
+        if (message==WM_MOVE || message==WM_MOVING) ui_.ParentMoved();
+        if (lookDragging_ && (ui_.Picking() || (message == WM_KEYDOWN && wParam == VK_ESCAPE))) {
+            EndLookDrag();
+            if (message == WM_KEYDOWN && wParam == VK_ESCAPE) return 0;
+        }
+        if (ui_.Picking() && ui_.PickerInput(message,wParam,lParam)) return 0;
         if (openingProgress_ < 1.0f && ((message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) ||
             message == WM_KEYDOWN || message == WM_CHAR || message == WM_CONTEXTMENU)) return 0;
         if (message==WM_KEYDOWN && wParam==VK_F11 && lParam==0x5055) { ToggleFullscreen(); return 0; }
@@ -656,7 +686,7 @@ namespace star
 
         case WM_NCHITTEST:
         {
-            if (openingProgress_ < 1.0f || ui_.Viewing()) return HTCLIENT;
+            if (openingProgress_ < 1.0f || ui_.Viewing() || ui_.Picking()) return HTCLIENT;
             POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             ScreenToClient(window_, &point);
             RECT client{};
@@ -768,11 +798,7 @@ namespace star
         case WM_CAPTURECHANGED:
             if (reinterpret_cast<HWND>(lParam) != window_)
             {
-                if (lookDragging_)
-                {
-                    lookDragging_ = false;
-                    UpdateCursor();
-                }
+                EndLookDrag();
                 if (uiCaptured_) ui_.CancelCapture();
                 uiCaptured_ = false;
             }
@@ -785,6 +811,7 @@ namespace star
             }
             return 0;
 
+        case WM_CANCELMODE:
         case WM_KILLFOCUS:
             if (lookDragging_) EndLookDrag();
             if (uiCaptured_) { ui_.CancelCapture(); uiCaptured_=false; ReleaseCapture(); }
@@ -807,6 +834,7 @@ namespace star
         }
 
         case WM_CLOSE:
+            EndLookDrag();
             DestroyWindow(window_);
             return 0;
 

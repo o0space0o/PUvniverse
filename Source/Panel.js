@@ -4,6 +4,13 @@ import { Viewer } from "./Viewer.js";
 
 const bridge = window.chrome.webview;
 const panel = new Chillzone(document.body, document.querySelector("meta[name=room]").content);
+// The engine normally accepts clicks only on the visible particle controls.
+// WebView2 can place its own chooser anywhere in the composition surface.
+let picking = false;
+panel.room.picker = source => {
+  picking = source !== "done";
+  bridge.postMessage("picker " + source);
+};
 const canvas = document.createElement("canvas");
 const ctx = canvas.getContext("2d", { willReadFrequently:true });
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -329,6 +336,7 @@ bridge.addEventListener("message",event=>{
 const usesPanelKeys=element=>element===panel.entry || element===panel.search ||
   element===panel.ownHint || element===panel.findHint || (element instanceof Node && panel.liveControls.contains(element));
 document.addEventListener("keydown",event=>{
+  if(picking) return;
   if(event.defaultPrevented || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
   const key=event.key.toUpperCase();
   if (event.target.matches("input:not([type=range]),textarea")) return;

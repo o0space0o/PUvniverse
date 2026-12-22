@@ -107,6 +107,10 @@ input,button { font:inherit; }
         bool typing = false;
         bool pressed = false;
         bool hovered = false;
+        bool picking = false;
+        Device prompt = Device::none;
+        ComPtr<ICoreWebView2PermissionRequestedEventArgs3> permission;
+        ComPtr<ICoreWebView2Deferral> decision;
         RECT rect{};
         D2D1_ROUNDED_RECT video{};
         float scale = 0;
@@ -151,6 +155,45 @@ input,button { font:inherit; }
             return CreateCoreWebView2EnvironmentWithOptions(nullptr, folder.c_str(), nullptr, completed.Get());
         }
 
+        void Answer(bool allow)
+        {
+            if (!decision) return;
+            auto args = std::move(permission);
+            auto pending = std::move(decision);
+            prompt = Device::none;
+            // Device startup can take time after the dialog closes. Let the
+            // user leave the room while the device is still initializing.
+            picking = false;
+            if (GetCapture() == window) ReleaseCapture();
+            args->put_State(allow && active ? COREWEBVIEW2_PERMISSION_STATE_ALLOW : COREWEBVIEW2_PERMISSION_STATE_DENY);
+            pending->Complete();
+        }
+
+        HRESULT RequestDevice(ICoreWebView2PermissionRequestedEventArgs* args)
+        {
+            COREWEBVIEW2_PERMISSION_KIND kind{};
+            if (FAILED(args->get_PermissionKind(&kind))) return E_FAIL;
+            if (kind != COREWEBVIEW2_PERMISSION_KIND_MICROPHONE && kind != COREWEBVIEW2_PERMISSION_KIND_CAMERA)
+                return S_OK;
+            // Only the embedded top-level panel may ask. The host owns the
+            // decision: a script message alone can never authorize a device.
+            ComPtr<ICoreWebView2PermissionRequestedEventArgs3> once;
+            if (FAILED(args->QueryInterface(IID_PPV_ARGS(&once))) || FAILED(once->put_SavesInProfile(FALSE)))
+                return args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
+            BOOL gesture = FALSE;
+            LPWSTR uri = nullptr;
+            const bool trusted = SUCCEEDED(args->get_Uri(&uri)) && uri && wcscmp(uri, origin) == 0;
+            CoTaskMemFree(uri);
+            if (!active || demo != -2 || !ready || !trusted || decision ||
+                FAILED(args->get_IsUserInitiated(&gesture)) || !gesture || FAILED(args->GetDeferral(&decision)))
+                return args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
+            permission = std::move(once);
+            prompt = kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA ? Device::camera : Device::microphone;
+            picking = true;
+            if (GetForegroundWindow() == window) SetFocus(window);
+            return S_OK;
+        }
+
         HRESULT Configure(ICoreWebView2CompositionController* host)
         {
             composition = host;
@@ -170,6 +213,25 @@ input,button { font:inherit; }
             settings->put_AreDevToolsEnabled(FALSE);
             settings->put_IsZoomControlEnabled(FALSE);
             EventRegistrationToken token{};
+            auto permissionRequested = Callback<ICoreWebView2PermissionRequestedEventHandler>(
+                [weak = weak_from_this()](ICoreWebView2*, ICoreWebView2PermissionRequestedEventArgs* args) -> HRESULT {
+                    if (auto self = weak.lock()) return self->RequestDevice(args);
+                    return args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
+                });
+            auto processFailed = Callback<ICoreWebView2ProcessFailedEventHandler>(
+                [weak = weak_from_this()](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
+                    COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+                    if (SUCCEEDED(args->get_ProcessFailedKind(&kind)) &&
+                        (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED ||
+                         kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED)) {
+                        if (auto self = weak.lock()) {
+                            self->Answer(false);
+                            self->picking = false;
+                            self->failed = true;
+                        }
+                    }
+                    return S_OK;
+                });
             auto requested = Callback<ICoreWebView2WebResourceRequestedEventHandler>(
                 [weak = weak_from_this()](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
                     auto self = weak.lock();
@@ -196,6 +258,8 @@ input,button { font:inherit; }
             if (FAILED(view->AddWebResourceRequestedFilter(L"https://chillzone.puvniverse.invalid/*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL))
                 || FAILED(view->add_WebResourceRequested(requested.Get(), &token))
                 || FAILED(view->add_NavigationStarting(navigation.Get(), &token))
+                || FAILED(view->add_PermissionRequested(permissionRequested.Get(), &token))
+                || FAILED(view->add_ProcessFailed(processFailed.Get(), &token))
                 || FAILED(view->add_WebMessageReceived(message.Get(), &token))) return E_FAIL;
             return view->Navigate(origin);
         }
@@ -208,6 +272,11 @@ input,button { font:inherit; }
                 configuration.clear();
             }
             if (!active) return;
+            if (demo == -2 && message.starts_with(L"picker ")) {
+                picking = message == L"picker mic" || message == L"picker camera" || message == L"picker screen";
+                if (!picking) Answer(false);
+                return;
+            }
             if (message == L"typing") typing = true;
             if (message == L"idle") typing = false;
             if (message == L"viewer on" || message == L"viewer off") {
@@ -330,6 +399,7 @@ input,button { font:inherit; }
 
         ~State()
         {
+            Answer(false);
             if (composition) composition->put_RootVisualTarget(nullptr);
             if (controller) controller->Close();
         }
@@ -370,6 +440,14 @@ input,button { font:inherit; }
     {
         if (!state_ || !state_->active) return;
         auto& state = *state_;
+        state.Answer(false);
+        if (state.picking) {
+            // Closing the controller also dismisses any outstanding native
+            // source picker. Never bring a stale capture into the next room.
+            if (state.pressed && GetCapture() == state.window) ReleaseCapture();
+            state_.reset();
+            return;
+        }
         state.grid=state.viewing=false;
         state.requestTime=-1;
         state.drawTime=state.sentTime=-2;
@@ -389,7 +467,14 @@ input,button { font:inherit; }
 
     void Chillzone::Shutdown() { state_.reset(); }
     void Chillzone::ReleaseTarget() { if (state_) state_->bitmap.Reset(); }
-    bool Chillzone::Typing() const { return state_ && state_->typing; }
+    bool Chillzone::Picking() const { return state_ && state_->active && state_->picking; }
+    Chillzone::Device Chillzone::Permission() const { return state_ ? state_->prompt : Device::none; }
+    void Chillzone::Answer(bool allow) { if (state_) state_->Answer(allow); }
+    void Chillzone::ParentMoved()
+    {
+        if (state_ && state_->controller) state_->controller->NotifyParentWindowPositionChanged();
+    }
+    bool Chillzone::Typing() const { return Picking() || (state_ && state_->typing); }
     bool Chillzone::Failed() const { return state_ && state_->failed; }
     bool Chillzone::Grid() const { return state_ && state_->grid; }
     bool Chillzone::Viewing() const { return state_ && state_->viewing; }
@@ -485,19 +570,20 @@ input,button { font:inherit; }
         }
         POINT point{ GET_X_LPARAM(coordinates), GET_Y_LPARAM(coordinates) };
         if (message == WM_MOUSEWHEEL) ScreenToClient(state.window, &point);
-        if (!state.pressed && !state.viewing && (!PtInRect(&state.rect, point) || !HitTest(point.x/state.scale,point.y/state.scale)))
+        if (!state.pressed && (!PtInRect(&state.rect, point) ||
+            (!state.picking && !state.viewing && !HitTest(point.x/state.scale,point.y/state.scale))))
         {
             if (state.hovered) state.composition->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
                 COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, {});
             state.hovered = false;
-            return false;
+            return state.picking;
         }
         point.x -= state.rect.left;
         point.y -= state.rect.top;
         state.hovered = true;
         if (message == WM_LBUTTONDOWN)
         {
-            state.controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            if (!state.picking) state.controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
             state.pressed = true;
             SetCapture(state.window);
         }

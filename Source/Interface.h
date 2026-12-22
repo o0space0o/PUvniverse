@@ -65,6 +65,9 @@ namespace star
         bool GuidePaused() const { return Guiding() && holdTour_ && !recordingScene_; }
         bool Typing() const { return Guiding() || editing_>=0 || chillzone_.Typing() || Viewing() || quick_ || drag_.side>=0 || keyFocus_; }
         bool Viewing() const { return !Guiding() && showingRoom_ && chillzone_.Viewing(); }
+        bool Picking() const { return chillzone_.Picking(); }
+        bool PickerInput(UINT message, WPARAM key, LPARAM coordinates);
+        void ParentMoved() { chillzone_.ParentMoved(); }
         void OpenQuick(float x,float y,const Settings&,bool keyboard=false);
         void StartMusic() { music_.Play(); }
         void BeginGuideClip(Settings&,const Camera&,const Universe&,double,bool);
@@ -92,6 +95,7 @@ namespace star
         bool WantsHandCursor() const;
 
         uint32_t ConsumeActions();
+        static constexpr auto kHiddenHint = L"Interface hidden · press Tab to show";
         void ShowToast(const std::wstring& text, bool success);
 
     private:
@@ -102,6 +106,7 @@ namespace star
             int id = 0;
             WidgetType type = WidgetType::none;
             D2D1_RECT_F rect{};
+            int segments = 0;
         };
 
         struct ControlOrbit
@@ -169,6 +174,9 @@ namespace star
         void Smoke(ID2D1RenderTarget*,D2D1_RECT_F,float,float,ID2D1Bitmap* mask=nullptr);
         void DrawGrip(ID2D1RenderTarget*,int,float);
         void DrawQuick(ID2D1RenderTarget*,const Settings&);
+        void DrawPermission(ID2D1RenderTarget*);
+        D2D1_RECT_F permissionButtons_[2]{};
+        int permissionHot_ = -1, permissionDown_ = -1, permissionFocus_ = 0;
         void RunQuick(int,Settings&);
         void DrawTargets(ID2D1RenderTarget*,float,float,float,float);
         bool NavigateKey(WPARAM,Settings&);
@@ -239,11 +247,12 @@ namespace star
         const Widget* FindWidget(int id) const;
         void DrawSlider(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, int id, float x, float y, float width,
             const wchar_t* label, const std::wstring& valueText, float normalized, bool accentWarm);
-        void DrawSegmented(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* const* labels, int count, int selected, float deltaTime, float opacity);
+        void DrawSegmented(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* const* labels, int count, int selected, float deltaTime, float opacity, bool active=true);
         void DrawToggle(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* label, bool enabled, float deltaTime, float opacity);
         void DrawButton(Graphics& graphics, ID2D1RenderTarget* rt, int id, const D2D1_RECT_F& rect, const wchar_t* label, bool primary, int icon, float opacity);
         static constexpr float kDustSteps = 20.0f;
-        static bool IsDustSlider(int id);
+        static bool IsOption(int id, float Settings::*member);
+        static bool IsDustSlider(int id) { return IsOption(id,&Settings::dust); }
         static float DustValue(float normalized);
         void ApplySliderFromX(const Widget& widget, float x, Settings& settings);
         void MoveSlider(const Widget& widget, float value, Settings& settings);
@@ -251,7 +260,8 @@ namespace star
         void SetSliderNormalized(int id, float t, Settings& settings) const;
         void ActivateButton(int id, Settings& settings);
         void ActivateToggle(int id, Settings& settings);
-        void SelectSegment(int id, const Widget& widget, float x, Settings& settings);
+        void SelectSegmentAt(const Widget& widget, float x, Settings& settings);
+        void SelectSegment(const Widget& widget, int index, Settings& settings);
         float Animate(int id, float target, float deltaTime);
         float HoverAmount(int id) const;
 

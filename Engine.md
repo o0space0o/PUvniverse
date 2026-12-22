@@ -25,7 +25,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1 -Architecture x6
 
 ## Rendering budgets
 
-The renderer draws the stars at the output resolution. The profile controls the number of star candidates, the number of gas samples in each of the 125 cells of the 5×5×5 streaming window and the resolution of the live gas layer. The galactic band adds one mid-layer-sized set of fixed-direction stars (29,000 / 64,000 / 140,000). A 4K still keeps the selected particle budget and renders both layers at full resolution.
+The renderer draws the stars at the output resolution. The profile controls the number of star candidates, the number of gas samples in each of the 125 cells of the 5×5×5 streaming window and the resolution of the live gas layer. A 4K still keeps the selected particle budget and renders both layers at full resolution.
 
 | [Quality](Source/Settings.h) | Gas samples per cell | Star candidates | Live gas scale per axis |
 | --- | ---: | ---: | ---: |
@@ -39,21 +39,47 @@ The renderer draws the stars at the output resolution. The profile controls the 
 
 [Camera.cpp](Source/Camera.cpp) integrates thrust acceleration with a response rate of 4.5 per second. With no thrust, velocity is conserved so the camera coasts through space; thrusting against the motion brakes. Positions use double precision. [Renderer.cpp](Source/Renderer.cpp) calculates offsets relative to the camera before sending them to the shaders.
 
+Mouse movement and auto flight rotate a unit quaternion about the current screen axes. The camera retains its right and up directions through both poles. The relative rotation between frames determines the shutter sweep, including roll. Each meteor also stores the camera’s right axis at launch so its path remains fixed when the view turns through vertical.
+
+**Binary star** and **Black hole** ease the view along the shortest arc toward a selected system while preserving flight and pause settings. A stationary target 90° to the side takes about 5.7 seconds to center, and one directly behind takes about 10 seconds. Tracking a moving target can take longer. The camera limits the turn rate to 0.55 radians per second and releases the target after a single turn. Dragging takes over immediately.
+
 An angle θ from the view center maps to the radius `tan(θ/2) / tan(vertical field of view / 4)` in half-frame heights. This stereographic projection preserves the shape of small circles near the edges, so stars and cloud billboards do not stretch radially at the rim. Stars, clouds, meteors, binary pairs and black holes use the same mapping.
 
 ## Stars, binary systems and meteors
 
 [Particles.hlsl](Shaders/Particles.hlsl) wraps three star fields around the observer with side lengths of 8,200, 4,600 and 2,800 world units. Each position has a stable key. Roughly one eighth of distant candidates belong to groups of 64 with a truncated Plummer density profile. The star richness control samples a fixed distribution so a turn of the camera leaves the same stars in place.
 
-A Milky Way band uses as many instances as the middle star layer. Its stars sit in fixed directions on a tilted galactic plane at effectively infinite distance, so they never translate with the camera, and are built from thin and thick disk populations, a triaxial bulge and a dark rift carved by rejection sampling. They use the same blackbody temperature pipeline and sit behind the foreground dust column.
+Stars start with a thermal color calculated from the visible spectrum. [Starlight.hlsl](Shared/Starlight.hlsl) applies the optional **Colored stars** effect to individual stars and binary pairs. The default selection rate is 10%. Each selected star moves around the hue wheel at its own rate. **Color intensity** blends the effect with the thermal color. **Blue balance** shifts the distribution toward blue while retaining every hue. Pausing motion freezes the color phase.
 
-Stars start with a thermal color calculated from the visible spectrum. [Starlight.hlsl](Shared/Starlight.hlsl) applies the optional **Colored stars** effect to individual stars, binary pairs and the galactic band. The default selection rate is 10%. Each selected star moves around the hue wheel at its own rate. **Color intensity** blends the effect with the thermal color. **Blue balance** shifts the distribution toward blue while retaining every hue. Pausing motion freezes the color phase.
-
-Each star has a Gaussian core, an inner glow and a wider halo. As the distance to an ordinary star or binary increases from 480 to 1,700 world units, the renderer gradually narrows the core and halo and brightens the center. The galactic band always uses this compact profile. The brightest nearby stars retain their four-vane diffraction patterns. The renderer integrates motion over a simulated 1/120-second shutter interval. A wider field of view reduces the footprint, and higher quality adds progressively fainter stars. **Twinkle** adds a slow shimmer and defaults to zero.
+Each star has a Gaussian core, an inner glow and a wider halo. As the distance to an ordinary star or binary increases from 480 to 1,700 world units, the renderer gradually narrows the core and halo and brightens the center. The brightest nearby stars retain their four-vane diffraction patterns. The renderer integrates motion over a simulated 1/120-second shutter interval. A wider field of view reduces the footprint, and higher quality adds progressively fainter stars. **Twinkle** adds a slow shimmer and defaults to zero.
 
 Each binary uses two ordinary stars below the diffraction threshold. They orbit a common center in a fixed plane. Separation ranges from 44 to 78 world units, and Kepler's third law sets the rate from the separation to the power 1.5 and the inverse square root of a per-system total mass. The more massive member orbits closer to the barycenter and is drawn as the hotter, brighter star, while its companion stays cooler and fainter. Time is compressed to make the motion visible.
 
-The renderer reserves 144 meteor slots. At the default rate, 48 can produce staggered events. Each cycle draws a new midpoint, velocity, composition and duration for a local meteor veil around the camera: positions wrap inside a 2,733-unit cube while travel is 160–520 units per simulated second. Flybys last 0.35–0.95 simulated seconds and their wakes retain 35–90 milliseconds of emission at the default trail length. Both ends of the wake follow the same 3D trajectory as you move.
+The **Shooting stars** control defaults to **3×**. Each tenth of a simulated second has three possible individual launches and an extra slot for a passing stream. The environment seed chooses independent start times within the interval. At 3× one launch is guaranteed in every interval, allowing at least nine scheduled starts in any rolling second. The other slots vary the rhythm. Short surges share a direction with some angular scatter.
+
+The expected number of individual launches per second is `12.4 × (rate / 3) × (sin(FOV / 4) / sin(20°))²`, before the extra stream. The viewing cone widens with the lens, so a 120° view gets about 2.14 times the individual launches of an 80° view. A setting of zero stops new events. The renderer retains 2.4 simulated seconds of launch conditions for showers and longer black hole encounters.
+
+Each launch uses the camera position, forward direction, aspect ratio and lens recorded for that interval. The inverse stereographic projection maps a point inside the frame to a world ray. Travel starts along its tangent with an independent radial component. Each head and wake is then projected from the current camera, so turning, flying and changing the field of view can move existing streaks out of sight. Camera origins are subtracted in double precision.
+
+Ordinary meteors emit for 0.22–0.51 simulated seconds. Their wakes retain 46–107 milliseconds of light at the default trail length. Full **Flyby boost** compensates for the change in lens magnification, then increases initial apparent speed, projected trail limit and brightness in proportion to FOV / 80°. The launch rate stays independent of the boost. Close encounters keep their own timing, with one opportunity per resolved lens every 22–42 simulated seconds at the default rate and 80°.
+
+The meteor shader samples a narrow head and a tapered, cooling trail. It limits the brightest flashes before the camera adds bloom. This keeps the head distinct without adding a second halo along the trail.
+
+[Encounters.hlsl](Shared/Encounters.hlsl) gives each resolved black hole an independent schedule tied to its seed and the shooting-star rate. A close approach follows a parabolic capture or a hyperbolic flyby in a world-space orbital plane. Three time samples bend the cooling wake. The renderer compares depth with the lens and clips the rear parts against the projected shadow. Ordinary stars behind the hole pass through the existing lens shader. Nearby foreground transits and close approaches are added after lensing and before bloom. These paths are visual approximations.
+
+## Distant light
+
+[Distance.hlsl](Shared/Distance.hlsl) reconstructs a world direction from each pixel using the inverse of the particle camera’s stereographic projection. An environment seed sets the galactic plane, tilt and core direction. The band wraps around the observer. Only the forward half of its own coordinate system contains the central bulge. Turbulent dust lanes attenuate the light of the bulge and the unresolved stellar populations. The point samples use an angular pixel footprint to limit flicker during motion.
+
+Two banks of gas sample density in front of and behind their centers, roughly 3,840 and 13,312 world units away. The nearer layer moves across the field more quickly in flight. Cloud motion drives the drift, while the palette, scattering, filament contrast and absorption shape their light. These are artistic scales in a generated environment.
+
+Both renderers generate the same four-channel 64³ noise lattice with one duplicated boundary plane per axis for trilinear filtering. It uses about 1.05 MiB of texel data. The camera wraps in double precision every 131,072 units. Integer harmonics preserve continuity across that boundary. The pass fills the existing full-resolution stellar buffer before additive stars, nearby volume extinction, lensing and post-processing. Setting both Milky Way and Distant clouds to zero skips the pass.
+
+## Telescope response
+
+[Spectrum.hlsl](Shared/Spectrum.hlsl) mixes visible light and four illustrative false-color bands in linear light. Stellar temperature and a stable activity value select the point-source response. Gas emission and dust optical depth are evaluated separately for each material. The band weights follow interface time so a paused observation can change wavelength. With the telescope off, the renderer returns the original light and extinction values.
+
+The visual references are [NASA's comparison of infrared views of the Pillars of Creation](https://science.nasa.gov/mission/webb/star-lifecycle/) and [NASA's multiwavelength observations of M101](https://science.nasa.gov/photojournal/pinwheel-galaxy-rainbow/). The engine uses its own procedural particles throughout.
 
 ## Black holes
 
@@ -66,6 +92,8 @@ The background uses a local lens approximation. Deflection tapers between four a
 Disk colors come from the blackbody locus instead of a false-color palette. Distances and orbital time remain artistic choices for the flight experience.
 
 ## Clouds and dust
+
+Some dense, illuminated cores carry two extra shades. A shared three-dimensional field selects these pockets so neighboring particles agree about the color. Where dense gas extends through both sides of a pocket, the shades blend farther into the surrounding gas. The moving folds use two channels of the same texture to mix colors at equal luminance. Overlapping particles add their light before dust absorption. This models the appearance of merging clouds without simulating fluid collisions.
 
 Gas sites live at fixed world coordinates on a 700-unit cell grid. The renderer streams a 5×5×5 cell window around the camera and rebuilds it only when the camera crosses a cell boundary; the window always covers the visible cloud sphere, and sites fade out between 1,040 and 1,310 units so nothing pops at the rim. Nearby clouds fade before they can cover a wide part of the view, and no sprite exceeds about 11° of angular radius, so a passing puff never becomes a magnified blur. Flight therefore produces true parallax: no layer rolls with the camera and there is no 1,400-unit resample. Each particle contains smaller moving wisps. [Atlas.hlsl](Shaders/Atlas.hlsl) bakes four 512 × 512 masks at startup to preserve fine ridges during flight.
 

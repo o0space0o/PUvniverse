@@ -28,10 +28,23 @@ namespace star
 
     struct HoleField
     {
-        float shadows[kSystemSlots][4]; // center (y up), projected radius
+        float shadows[kSystemSlots][4]; // center (y up), projected radius, distance
         float poles[kSystemSlots][4];   // spin direction in the local sky frame, orbital clock
         float axes[kSystemSlots][4];    // reference longitude and phase
         float disks[kSystemSlots][4];   // temperature, thickness, feeding rate and radial extent
+    };
+
+    // Keep launch conditions with the environment, including video snapshots.
+    struct MeteorHistory
+    {
+        static constexpr int bins = 24;
+        int tick = -1;
+        float rates[bins]{};
+        WorldPosition origins[bins]{};
+        float views[bins][4]{}; // xyz = forward at launch, w = aspect
+        float axes[bins][4]{};  // xyz = right at launch, w = flyby boost
+        float lens[bins]{};     // tan(vertical field of view / 4)
+        void Advance(float time, const Settings& settings, const Camera& camera, float aspect);
     };
 
     class Universe
@@ -43,6 +56,7 @@ namespace star
         void SetSeeds(uint32_t particles,uint32_t regions);
         uint32_t RegionSeed() const { return regionSeed_; }
         float holes = 1, pairs = 1;
+        MeteorHistory meteors;
         void Reset(Palette palette, WorldPosition position);
         void Update(float deltaTime, Palette palette, WorldPosition position);
         std::vector<NearbySystem> Survey(WorldPosition position, float time, SystemKind kind) const;

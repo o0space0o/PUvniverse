@@ -285,6 +285,7 @@ export class Chillzone {
     this.search.setAttribute("aria-label","Search Chillzone");
     this.search.oninput=()=>{
       if (this.trip) { this.search.value=this.query; return; }
+      if (this.confirm?.publish) this.confirm = null;
       this.leaf=0;
       this.updateSearch();
     };
@@ -354,6 +355,13 @@ export class Chillzone {
       }
     }, { passive: false });
     this.controls.addEventListener("keydown", event => {
+      if (event.key === "Escape" && this.confirm?.publish) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.restoreShare = this.confirm.source;
+        this.confirm = null;
+        return;
+      }
       if (event.target.dataset.control?.startsWith("pageSlot") && ["ArrowLeft","ArrowRight"].includes(event.key)) {
         event.preventDefault();
         event.stopPropagation();
@@ -548,6 +556,7 @@ export class Chillzone {
     this.liveSource = null;
     this.liveList.scrollTop = 0;
     this.confirm = null;
+    this.restoreShare = null;
   }
 
   get streams() {
@@ -864,7 +873,7 @@ export class Chillzone {
         label(ctx,listening?"Listening":"Muted",130,y+43,listening?cyan:soft,11);
       });
     } else if(this.page===3) {
-      this.actions(ctx,204,96);
+      this.actions(ctx,204,96,opacity);
       const top=room.calls.has("mic")?352:310;
       if(room.calls.has("mic")) this.microphone(ctx,311);
       note("Direct peer connections · no media relay",top);
@@ -1278,7 +1287,10 @@ export class Chillzone {
     icon(ctx, "bubble", 161, 52, cyan, 1.22);
     label(ctx, "Chillzone", 200, 42, white, 21, "left", 600);
     if (this.room.alias) label(ctx, this.room.alias, 404, 43, cyan, 12, "right", 600, 98);
-    if (this.confirm && performance.now() > this.confirm.until) this.confirm = null;
+    // Sharing has explicit buttons. Give the user time to read the question,
+    // but never carry it across a reconnect into a different session.
+    if (this.confirm && (this.confirm.publish ? this.confirm.session !== this.room.id :
+        performance.now() > this.confirm.until)) this.confirm = null;
     const notice = this.confirm ? "Peers can see your IP address" : performance.now() < this.until && this.notice;
     label(ctx, notice || this.room.status, 200, 68, notice ? "#ffcf97" : soft, 13, "left", 500, 207);
     this.directory(ctx,h,opacity,time,progress,trip);
@@ -1311,7 +1323,7 @@ export class Chillzone {
       this.preview(ctx, left, top, videoWidth, videoHeight, time, h, opacity);
       y += videoHeight + previewSpace;
     }
-    this.actions(ctx, y + 12);
+    this.actions(ctx, y + 12, 45, opacity);
     y += 103;
     const footer = h - 127;
     if (voice) {
@@ -1541,8 +1553,35 @@ export class Chillzone {
     }
   }
 
-  actions(ctx, y, left = 45) {
+  actions(ctx, y, left, opacity) {
     const room = this.room;
+    const ask = this.confirm;
+    if (ask?.publish) {
+      const { source } = ask;
+      const screen = source === "screen";
+      const name = screen ? "Share a screen with the public room?" :
+        source === "mic" ? "Join voice in the public room?" : "Share your camera with the public room?";
+      const width = 404 - left;
+      const half = (width - 10) / 2;
+      icon(ctx, source, left + 14, y + 14, cyan, .8);
+      label(ctx, name, left + 36, y + 14, white, 14, "left", 600, width - 36);
+      const dismiss = () => {
+        this.confirm = null;
+        this.restoreShare = source;
+      };
+      this.chip(ctx,"cancelShare","Cancel",left,y+35,half,dismiss,false,opacity);
+      this.chip(ctx,"acceptShare",screen ? "Choose source" : "Continue",left+half+10,y+35,half,async () => {
+        if (this.confirm !== ask || ask.session !== room.id) return;
+        dismiss();
+        if (await room.publish(source)) this.mediaConsent = true;
+      },true,opacity,screen ? "Choose a window or screen to share" : "Continue · " + name);
+      if (ask.focus) {
+        this.buttons.get("cancelShare").focus({preventScroll:true});
+        ask.focus = false;
+      }
+      rule(ctx, Math.max(66,left), 404, y + 77);
+      return;
+    }
     const visual = room.calls.get("visual")?.source;
     const choices = [
       ["mic", "Join voice", "Leave voice", room.calls.has("mic")],
@@ -1552,15 +1591,22 @@ export class Chillzone {
     const stride = (404-left+8)/3;
     choices.forEach(([source, start, stop, running], i) => {
       const x = left + (i+.5)*stride - 4;
-      const active = this.confirm?.source === source;
-      const title = running ? stop : active ? "Confirm" : start;
+      const active = room.request?.source === source;
+      const title = running ? stop : active ? "Waiting…" : start;
+      const call = room.calls.get(source === "mic" ? "mic" : "visual");
       const hot = this.button(source, title, left+i*stride, y, stride-8, 68, () => {
-        if (running || this.confirm?.source === source) {
-          this.mediaConsent = true;
-          this.confirm = null;
-          room.publish(source);
-        } else this.confirm = { source, until: performance.now() + 5000 };
+        if (running) {
+          if (room.calls.get(call.slot) === call) room.stop(call.slot);
+          return;
+        }
+        if (room.request) return room.notify("Finish the open request first");
+        this.confirm = { source, publish:true, focus:true, session:room.id };
       });
+      if (this.restoreShare === source && !room.request) {
+        this.restoreShare = null;
+        if (document.activeElement === document.body || ["cancelShare","acceptShare"].includes(document.activeElement?.dataset.control))
+          this.buttons.get(source).focus({preventScroll:true});
+      }
       if (i) {
         ctx.fillStyle = "#b8ceff42";
         ctx.fillRect(x - stride/2, y + 8, 1, 50);

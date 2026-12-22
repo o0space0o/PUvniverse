@@ -32,10 +32,10 @@ Choose **Guide** in the title bar for an interactive tour. It demonstrates the c
 
 | In the environment | Action |
 | --- | --- |
-| Drag | Look around |
+| Drag | Rotate continuously in any direction, including past both poles |
 | Right-click | Open quick actions |
 | **W A S D** or arrow keys | Fly forward, left, backward or right |
-| **E** / **Q** | Rise / descend |
+| **E** / **Q** | Move up or down relative to your view |
 | Hold **Shift** | Boost speed |
 | **F** | Toggle auto flight |
 | **P** | Pause or resume motion |
@@ -43,7 +43,15 @@ Choose **Guide** in the title bar for an interactive tour. It demonstrates the c
 | **Tab** | Hide or show the interface |
 | **F11** | Toggle full screen |
 
-In flight the camera carries its momentum: releasing the keys leaves you coasting through space, and thrusting against your motion slows you down. Use the **Hold to drag** grip to move a menu on its side of the screen. Choose **Search** to find a setting or **Return** to go back. Particle quality starts at **High**. Try **Ultra** or **Astronomical** for more cloud detail and more stars.
+Keep dragging upward to fly upside down and complete a full loop. Release the mouse button to return to the controls. In flight, releasing the keys leaves you coasting through space. Thrust against your motion to slow down.
+
+Use the **Hold to drag** grip to move a menu on its side of the screen. Choose **Search** to find a setting or **Return** to go back. Particle quality starts at **High**. Try **Ultra** or **Astronomical** for more cloud detail and more stars.
+
+### Explore the environment
+
+- **Clouds → Distance** adjusts the Milky Way, its luminous core and the distant layers of gas and dust.
+- **Stars → Motion** controls the continuous meteor shower, trail length and wide-view boost. Watch for occasional close passes near a black hole.
+- **Optics → Scope** blends visible light with simulated near-infrared, mid-infrared, ultraviolet or X-ray views.
 
 ## Music and 4K video
 

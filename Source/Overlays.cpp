@@ -416,6 +416,12 @@ namespace star
             MoveSlider(*w,GetSliderNormalized(id,settings)+step*(dx-dy),settings);
             return true;
         }
+        if(w->type==WidgetType::segmented && (dx || dy || key==VK_HOME || key==VK_END || key==VK_RETURN || key==VK_SPACE)){
+            const int current=id==kIdQuality ? int(settings.quality) : int(std::round(settings.spectrum));
+            const int index=key==VK_HOME ? 0 : key==VK_END ? w->segments-1 : (current+dx+dy+w->segments)%w->segments;
+            SelectSegment(*w,index,settings);
+            return true;
+        }
         if(key==VK_RETURN || key==VK_SPACE) {
             if(w->type==WidgetType::toggle) ActivateToggle(id,settings);
             else ActivateButton(id,settings);

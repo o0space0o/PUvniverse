@@ -155,6 +155,7 @@ namespace star
         if (!LoadShader(IDR_SHADER_GAS_VS, L"GasVS", gasVS_, error)) return false;
         if (!LoadShader(IDR_SHADER_GAS_PS, L"GasPS", gasPS_, error)) return false;
         if (!LoadShader(IDR_SHADER_FULLSCREEN_VS, L"FullscreenVS", fullscreenVS_, error)) return false;
+        if (!LoadShader(IDR_SHADER_DISTANCE_PS, L"DistancePS", distancePS_, error)) return false;
         if (!LoadShader(IDR_SHADER_COMPOSITE_PS, L"CompositePS", compositePS_, error)) return false;
         if (!LoadShader(IDR_SHADER_HOLE_EMISSION_PS, L"HoleEmissionPS", holeEmissionPS_, error)) return false;
         if (!LoadShader(IDR_SHADER_HOLE_BLUR_PS, L"HoleBlurPS", holeBlurPS_, error)) return false;
@@ -473,6 +474,7 @@ namespace star
         compositePS_.Reset();
         holeEmissionPS_.Reset();
         holeBlurPS_.Reset();
+        distancePS_.Reset();
         fullscreenVS_.Reset();
         gasPS_.Reset();
         gasVS_.Reset();
