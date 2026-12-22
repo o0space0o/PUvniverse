@@ -1,4 +1,5 @@
 import { action, group, ink } from "./Portals.js";
+import { retired } from "./Shared/Music%20tracks.js";
 import { choose, download, field } from "./Files.js";
 
 const header="PUvniverse playlist 1";
@@ -15,11 +16,13 @@ export function parse(text, music) {
   if (signature!==header || !items.length || items.length>1000) throw Error("Invalid playlist");
   const sources=new Map([...music.bundled,...music.songs].map(t=>[t.key,t]));
   return items.map(line=>{
-    const match=/^(song[0-5]|[a-f0-9]{64})\t(\d{1,9})\t([^\t\r\n\\/:]{1,259})$/.exec(line);
+    const match=/^(song\d+|[a-f0-9]{64})\t(\d{1,9})\t([^\t\r\n\\/:]{1,259})$/.exec(line);
     if(!match) throw Error("Invalid playlist entry");
-    const [,key,ms,title]=match;
+    const [,savedKey,ms,title]=match;
+    const key=retired[savedKey]??savedKey;
     // Each queue position has its own identity, even when two songs share a file.
     const source=sources.get(key);
+    if (!source && key.startsWith("song")) throw Error("Unknown bundled song");
     if (!source) return {key,title:clean(title),duration:Number(ms)/1000};
     return {key,title:source.title,duration:source.duration,file:source.file,local:source.local};
   });
@@ -140,7 +143,7 @@ export class Library {
           show("Saved locally · "+name);
         } catch {show("Cannot save · check browser storage");}
       });
-      action(tools,"Restore songs",()=>{m.replace(m.bundled);this.start=0;refresh();show("Six bundled songs restored");});
+      action(tools,"Restore songs",()=>{m.replace(m.bundled);this.start=0;refresh();show(m.bundled.length+" bundled songs restored");});
       action(tools,"Import",()=>choose(".puvlist",false,async file=>{
         if(file.size>1048576) throw Error("Playlist too large");
         load(nameOf(file),await file.text());

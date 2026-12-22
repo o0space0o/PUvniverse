@@ -8,13 +8,16 @@ namespace star
 {
     namespace
     {
+        // Each preset is built from real nebular colour families: H-alpha and
+        // [S II] crimson gas (cool body, warm filaments), [O III] / H-beta
+        // teal-blue cavities and rims (pale), and blue dust reflection (accent).
         constexpr PaletteSet kPalettes[] = {
-            { { 0.055f, 0.235f, 1.000f }, { 0.500f, 0.780f, 1.000f }, { 1.000f, 0.370f, 0.090f }, { 1.000f, 0.170f, 0.380f } },
-            { { 0.030f, 0.400f, 0.340f }, { 0.560f, 1.000f, 0.780f }, { 1.000f, 0.700f, 0.240f }, { 0.280f, 0.950f, 0.540f } },
-            { { 0.240f, 0.110f, 0.860f }, { 1.000f, 0.600f, 0.540f }, { 1.000f, 0.290f, 0.060f }, { 1.000f, 0.120f, 0.290f } },
-            { {.016f,.085f,.73f}, {.30f,.71f,1}, {.19f,.43f,1}, {.54f,.22f,.92f} },
-            { {.027f,.44f,.83f}, {.83f,1,1}, {.39f,.66f,.96f}, {.06f,.96f,.94f} },
-            { {.13f,.06f,.75f}, {.79f,.66f,1}, {.86f,.25f,.54f}, {.60f,.18f,1} },
+            { { 0.460f, 0.055f, 0.075f }, { 0.055f, 0.520f, 0.500f }, { 1.000f, 0.200f, 0.210f }, { 0.170f, 0.360f, 0.950f } },
+            { { 0.025f, 0.270f, 0.200f }, { 0.360f, 0.950f, 0.760f }, { 0.860f, 0.280f, 0.170f }, { 0.100f, 0.440f, 0.860f } },
+            { { 0.420f, 0.055f, 0.045f }, { 1.000f, 0.480f, 0.260f }, { 1.000f, 0.170f, 0.090f }, { 0.680f, 0.110f, 0.300f } },
+            { { 0.018f, 0.070f, 0.500f }, { 0.240f, 0.550f, 1.000f }, { 0.120f, 0.310f, 0.880f }, { 0.380f, 0.420f, 0.950f } },
+            { { 0.022f, 0.220f, 0.480f }, { 0.660f, 0.900f, 1.000f }, { 0.210f, 0.460f, 0.820f }, { 0.050f, 0.550f, 0.660f } },
+            { { 0.280f, 0.050f, 0.360f }, { 0.720f, 0.550f, 1.000f }, { 0.930f, 0.160f, 0.420f }, { 0.360f, 0.260f, 0.950f } },
         };
 
         int FloorDiv(double value, double size)
@@ -106,11 +109,12 @@ namespace star
     {
         const uint32_t sector = SectorKey(sx, sy, sz) ^ regionSeed_;
         if (biome == 6 && !vary_) return custom_;
-        if (biome == 6) adaptive=true;
+        const bool regional = adaptive || biome == 6;
         const PaletteSet& base = biome==6?custom_:kPalettes[biome];
         PaletteSet result = base;
+        result.cloudMix = adaptive ? 0.50f + 0.08f * variation_ : 0.f;
         float range = 0.14f;
-        if (adaptive)
+        if (regional)
         {
             const int partner = (biome + 1 + RandomInt(sector, 59) % 5) % 6;
             const float mix = variation_ * (0.12f + 0.30f * Pick(sector, 60));
@@ -130,7 +134,7 @@ namespace star
             total += bias[k];
         }
         const float normalize = 4.0f / total;
-        const float energy = adaptive ? (0.92f + 0.16f * Pick(sector, 65)) : (0.95f + 0.10f * Pick(sector, 65));
+        const float energy = regional ? (0.92f + 0.16f * Pick(sector, 65)) : (0.95f + 0.10f * Pick(sector, 65));
         result.cool = result.cool * (bias[0] * normalize * energy);
         result.pale = result.pale * (bias[1] * normalize * energy);
         result.warm = result.warm * (bias[2] * normalize * energy);
@@ -152,12 +156,24 @@ namespace star
         const int sx = FloorDiv(position.x, kSectorSize), sy = FloorDiv(position.y, kSectorSize), sz = FloorDiv(position.z, kSectorSize);
         const bool adaptive = palette == Palette::adaptive;
         const int biome = adaptive ? BiomeForSector(sx, sy, sz) : int(palette) - int(int(palette) > 3);
-        target_ = SectorPalette(biome, adaptive, sx, sy, sz);
+        const auto next = SectorPalette(biome, adaptive, sx, sy, sz);
+        if (deltaTime == 0.0f)
+        {
+            // Freeze an in-progress regional blend. A new palette or tint is
+            // an edit and must be visible even when the clock is stopped.
+            const auto same = [](Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+            if (!same(next.cool, target_.cool) || !same(next.pale, target_.pale) ||
+                !same(next.warm, target_.warm) || !same(next.accent, target_.accent) || next.cloudMix != target_.cloudMix)
+                active_ = target_ = next;
+            return;
+        }
+        target_ = next;
         const float blend = 1.0f - std::exp(-deltaTime * 1.6f);
         active_.cool = active_.cool + (target_.cool - active_.cool) * blend;
         active_.pale = active_.pale + (target_.pale - active_.pale) * blend;
         active_.warm = active_.warm + (target_.warm - active_.warm) * blend;
         active_.accent = active_.accent + (target_.accent - active_.accent) * blend;
+        active_.cloudMix += (target_.cloudMix - active_.cloudMix) * blend;
     }
 
     // Each site moves at most .18 cell per axis from its corner. A .77-cell
@@ -203,7 +219,7 @@ namespace star
         return systems;
     }
 
-    Vec3 Universe::FindTarget(const Camera& camera, float time, SystemKind kind)
+    NearbySystem Universe::FindTarget(const Camera& camera, float time, SystemKind kind)
     {
         const auto p = camera.position;
         const auto systems = Survey(p, time, kind);
@@ -211,7 +227,7 @@ namespace star
         // to resolve as a pair or a shadow at the default field of view.
         const bool hole = kind == SystemKind::blackHole;
         if (!systems.empty() && systems.front().distance <= (hole ? 11500.0f : 9200.0f))
-            return systems.front().offset;
+            return systems.front();
 
         // Sample a cone behind the current view, allowing room for the entire
         // orbit. Store the anchor in world space across turns, resets and stills.
@@ -223,10 +239,10 @@ namespace star
         const Vec3 lateral = camera.right * std::cos(azimuth) + camera.up * std::sin(azimuth);
         const Vec3 center = (lateral * std::sqrt(1.0f - rear * rear) - camera.forward * rear) * distance;
         discoveries_.push_back({ { p.x + center.x, p.y + center.y, p.z + center.z }, key, kind });
-        return Locate(center, Reach(hole), key, time, hole).offset;
+        return Locate(center, Reach(hole), key, time, hole);
     }
 
-    int Universe::ProjectHoles(const Camera& camera, float projection, float aspect, float time, HoleField& field) const
+    int Universe::ProjectHoles(const Camera& camera, float projection, float aspect, float time, HoleField& field, float pixelHeight) const
     {
         int count = 0;
         for (const NearbySystem& system : Survey(camera.position, time, SystemKind::blackHole))
@@ -238,15 +254,21 @@ namespace star
             if (divisor <= 0.00001f * distance) continue;
             const auto pick = [&](int salt) { return Pick(system.key, salt); };
 
-            // A soft angular limit keeps the apparent shadow distant.
+            // Apparent shadow radius as a fraction of the viewport height.
+            // A soft limit at 2.2% keeps close holes from warping most of the
+            // view; otherwise it follows source size and distance directly.
             const float size = 27.0f + 58.0f * pick(14);
             const float apparent = 0.25f * projection * size / distance;
-            const float limit = 0.0083f * std::min(aspect, 1.0f);
+            const float limit = 0.022f * std::min(aspect, 1.0f);
             const float radius = limit * apparent / std::hypot(apparent, limit);
             const float focal = 0.5f * projection / divisor;
             const float sx = Dot(offset, camera.right) * focal / aspect;
             const float sy = Dot(offset, camera.up) * focal;
-            if (std::abs(sx) > 0.5f + 5.2f * radius / aspect || std::abs(sy) > 0.5f + 5.2f * radius) continue;
+
+            // Cull only after the entire ten-radius lens and the unresolved
+            // five-pixel footprint have moved out of the frame.
+            const float margin = std::max(10.0f * radius, 5.0f * pixelHeight);
+            if ((std::abs(sx) - 0.5f) * aspect >= margin || std::abs(sy) - 0.5f >= margin) continue;
 
             // The plane and its material longitude are fixed in the world.
             // Transport the camera basis to the ray, including at a pole-on view.

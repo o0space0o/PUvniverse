@@ -1,5 +1,7 @@
 import {fixedViews} from "./Menu%20travel.js";
 import portalShader from "./Shared/Portals.js";
+import cloudColors from "./Shared/Cloud%20colors.js";
+import starlight from "./Shared/Starlight.js";
 import blackHoleShader from "./Shared/Black%20hole.js";
 import electronShader from "./Shared/Electron.js";
 
@@ -37,37 +39,62 @@ uniform vec4 starStyle, lensStyle, gasStyle;
 uniform float meteorRates[24];
 uniform vec4 starOffset[3], camRight, camUp, camForward, viewport, quality, palette[4], tuning;
 uniform ivec4 counts, counts2;
-uniform vec4 frameRows[21];
-struct CloudFrame { vec4 x; vec4 y; vec4 z; };
-CloudFrame FrameAt(uint stratum) {
-    int index = int(stratum) * 3;
-    return CloudFrame(frameRows[index], frameRows[index + 1], frameRows[index + 2]);
-}
 ${particleRandom}
-vec3 BlackbodySrgb(float kelvin)
+float BlackbodyGaussian(float x, float center, float left, float right)
 {
-    float t = clamp(kelvin / 100.0, 10.0, 400.0);
-    float r;
-    float g;
-    float b;
-    if (t <= 66.0)
-    {
-        r = 255.0;
-        g = 99.4708025861 * log(t) - 161.1195681661;
-        b = t <= 19.0 ? 0.0 : 138.5177312231 * log(t - 10.0) - 305.0447927307;
-    }
-    else
-    {
-        r = 329.698727446 * pow(max(t - 60.0, 0.0001), -0.1332047592);
-        g = 288.1221695283 * pow(max(t - 60.0, 0.0001), -0.0755148492);
-        b = 255.0;
-    }
-    return saturate(vec3(r, g, b) / 255.0);
+    float width = x < center ? left : right;
+    float offset = (x - center) / width;
+    return exp(-0.5 * offset * offset);
 }
 
-vec3 SrgbToLinear(vec3 c)
+// Planck's law integrated over the visible band against the CIE 1931
+// 2-degree observer (Wyman, Sloan & Shirley 2013 multi-lobe fit), then
+// converted to linear sRGB (D65) and normalised to unit peak channel.
+vec3 BlackbodyLinear(float kelvin)
 {
-    return pow(max(c, 0.0), vec3(2.2));
+    float temperature = clamp(kelvin, 700.0, 60000.0);
+    vec3 xyz = vec3(0.0);
+    for (int i = 0; i < 15; ++i)
+    {
+        float wavelength = 390.0 + 26.0 * float(i);
+        float xbar = 1.056 * BlackbodyGaussian(wavelength, 599.8, 37.9, 31.0)
+                   + 0.362 * BlackbodyGaussian(wavelength, 442.0, 16.0, 26.7)
+                   - 0.065 * BlackbodyGaussian(wavelength, 501.1, 20.4, 26.2);
+        float ybar = 0.821 * BlackbodyGaussian(wavelength, 568.8, 46.9, 40.5)
+                   + 0.286 * BlackbodyGaussian(wavelength, 530.9, 16.3, 31.1);
+        float zbar = 1.217 * BlackbodyGaussian(wavelength, 437.0, 11.8, 36.0)
+                   + 0.681 * BlackbodyGaussian(wavelength, 459.0, 26.0, 13.8);
+        float micrometres = wavelength * 0.001;
+        float m2 = micrometres * micrometres;
+        float radiance = 1.0 / (m2 * m2 * micrometres
+            * (exp(14387768.77 / (wavelength * temperature)) - 1.0));
+        xyz += vec3(xbar, ybar, zbar) * radiance;
+    }
+    vec3 rgb = vec3(
+         3.2404542 * xyz.x - 1.5371385 * xyz.y - 0.4985314 * xyz.z,
+        -0.9692660 * xyz.x + 1.8760108 * xyz.y + 0.0415560 * xyz.z,
+         0.0556434 * xyz.x - 0.2040259 * xyz.y + 1.0572252 * xyz.z);
+    rgb = max(rgb, 0.0);
+    return rgb / max(max(rgb.x, max(rgb.y, rgb.z)), 1e-6);
+}
+
+// Local field stars are mostly cool M and K dwarfs. The bright tail is a
+// magnitude-limited population, where luminous B, A and F stars dominate.
+// u selects the star within its population; bright is its flux quantile.
+float StellarTemperature(float u, float bright)
+{
+    float b = smoothstep(0.55, 0.99, bright);
+    float p0 = mix(0.76, 0.06, b);
+    float p1 = mix(0.88, 0.20, b);
+    float p2 = mix(0.955, 0.42, b);
+    float p3 = mix(0.985, 0.64, b);
+    float p4 = mix(0.997, 0.86, b);
+    if (u < p0) return mix(2550.0, 3900.0, u / p0);
+    if (u < p1) return mix(3900.0, 5300.0, (u - p0) / (p1 - p0));
+    if (u < p2) return mix(5300.0, 6000.0, (u - p1) / (p2 - p1));
+    if (u < p3) return mix(6000.0, 7500.0, (u - p2) / (p3 - p2));
+    if (u < p4) return mix(7500.0, 10000.0, (u - p3) / (p4 - p3));
+    return mix(10000.0, 33000.0, pow(saturate((u - p4) / max(1.0 - p4, 0.0001)), 1.6));
 }
 float CoolStarOutburst(uint key, vec3 seed, float time)
 {
@@ -85,8 +112,8 @@ float CoolStarOutburst(uint key, vec3 seed, float time)
 
 vec2 ProjectShutter(vec2 view, float depth, float eyeRange, float focalPixels, float pixelScale)
 {
-    // Differentiate the same projection used for the star. Rotation alone
-    // cannot change the range, so only translation contributes to its derivative.
+    // Differentiate the same stereographic projection used for the star.
+    // Rotation alone cannot change the range, so only translation contributes.
     vec3 ray = vec3(view, depth);
     vec3 earlier = cross(shutterRotation.xyz, ray) + shutterTravel.xyz;
     float divisor = depth + eyeRange;
@@ -155,8 +182,8 @@ StarVaryings MeteorVS(uint vertexId, uint slot)
     float age = (clock - cycle) * period;
     uint eventKey = slotKey + uint(cycle) * 0x85ebca6bu;
     vec3 event = ParticleRandom(eventKey + 0xc13fa9a9u);
-    float duration = mix(0.50, 1.85, event.x);
-    float wakeDuration = mix(0.045, 0.115, event.y) * lensStyle.w;
+    float duration = mix(0.35, 0.95, event.x);
+    float wakeDuration = mix(0.035, 0.090, event.y) * lensStyle.w;
     if (age >= duration + wakeDuration) return o;
     int bin = int(mod(floor((cloudCenter.w-age)*10.0),24.0));
     if (float(slot) + schedule.z >= meteorRates[bin] * 48.0) return o;
@@ -167,11 +194,12 @@ StarVaryings MeteorVS(uint vertexId, uint slot)
     float vertical = 2.0 * flight.y - 1.0;
     float horizontal = sqrt(max(1.0 - vertical * vertical, 0.0));
     vec3 direction = vec3(horizontal * cos(azimuth), vertical, horizontal * sin(azimuth));
-    vec3 velocity = direction * mix(1400.0, 3600.0, flight.z);
+    vec3 velocity = direction * mix(160.0, 520.0, flight.z);
 
-    // Reuse the distant star layer's world offset. Only the event midpoint
-    // wraps. Both ends of the wake stay on the same straight 3D trajectory.
-    float span = starOffset[0].w;
+    // Local meteor veil around the camera. The star layer period is three
+    // times this span, so folding its world offset by the new span keeps the
+    // 3D trajectory fixed in the world while only the midpoint wraps.
+    float span = starOffset[0].w / 3.0;
     vec3 midpoint = (location - 0.5) * span - starOffset[0].xyz;
     midpoint -= span * floor(midpoint / span + 0.5);
     vec3 edge = abs(midpoint);
@@ -181,11 +209,11 @@ StarVaryings MeteorVS(uint vertexId, uint slot)
     float history = min(age, wakeDuration);
     vec3 tail = head - velocity * history;
     float distance = length(head);
-    if (distance <= 450.0) return o;
+    if (distance <= 180.0) return o;
 
     float pixel = quality.z;
     float maxLength = 30.0 * pixel;
-    float width = mix(0.46, 0.30, smoothstep(1200.0, 5600.0, distance)) * pixel;
+    float width = mix(0.46, 0.36, smoothstep(400.0, 1300.0, distance)) * pixel;
     float pad = 3.0 * width + 1.5;
     vec2 projection = vec2(camUp.w / camRight.w, camUp.w);
     float headDepth = distance + dot(head, camForward.xyz);
@@ -210,8 +238,8 @@ StarVaryings MeteorVS(uint vertexId, uint slot)
     vec2 offset = axis * along + acrossAxis * across;
 
     float brightnessSeed = ParticleRandom(eventKey + 0xad90777du).x;
-    float distanceFade = smoothstep(450.0, 900.0, distance)
-        * mix(1.0, 0.54, smoothstep(1300.0, 6200.0, distance));
+    float distanceFade = smoothstep(180.0, 420.0, distance)
+        * mix(1.0, 0.72, smoothstep(800.0, 1330.0, distance));
     float directionFade = smoothstep(0.22, 0.92, projectedLength / pixel);
     float brightness = mix(0.52, 1.32, brightnessSeed) * tileFade * distanceFade * directionFade;
     vec3 material = MeteorMaterial(event.z);
@@ -242,13 +270,100 @@ vec3 SystemOffset(bool pair, uint member, uint systemKey, float span)
         return radius * vec3(radial * cos(angle), radial * sin(angle), z);
     }
 
-    // Both stars use a common plane, phase and Kepler-scaled angular speed.
+    // Both stars use a common plane, phase and Kepler's third law. The total
+    // mass varies between systems and enters the rate as sqrt(M / a^3).
     float separation = mix(44.0, 78.0, orbit.z);
-    float phase = kTwoPi * orbit.y + cloudCenter.w * 0.34 * pow(60.0 / separation, 1.5);
+    float totalMass = 0.55 + 2.10 * fract(orbit.x * 7.31 + orbit.z * 3.17);
+    float phase = kTwoPi * orbit.y + cloudCenter.w * 0.34 * sqrt(totalMass) * pow(60.0 / separation, 1.5);
     vec3 a = vec3(cos(angle), sin(angle), 0.0);
     vec3 b = vec3(-a.y * z, a.x * z, radial);
     float arm = mix(0.27, 0.50, orbit.x) - float(member);
     return separation * arm * (a * cos(phase) + b * sin(phase));
+}
+
+// Milky Way band: fixed directions on a tilted galactic plane with a thin and
+// thick disk, a triaxial central bulge and a dark rift carved by rejection.
+${starlight}
+
+bool BandDirection(uint k, out vec3 direction)
+{
+    // The band's rising bulge sits in the default view; its plane sweeps
+    // diagonally down across the frame.
+    vec3 pole = normalize(vec3(0.92, 0.0, -0.35));
+    vec3 center = normalize(vec3(0.35, 0.18, 0.92));
+    vec3 across = cross(pole, center);
+    vec3 r = ParticleRandom(k + 0x9e3779b9u);
+    vec3 s = ParticleRandom(k + 0x243f6a89u);
+    vec3 t = ParticleRandom(k + 0xc2b2ae35u);
+    float longitude = kTwoPi * r.x;
+    if (r.y < 0.22)
+    {
+        float nx = sqrt(-2.0 * log(max(s.x, 1e-4))) * cos(kTwoPi * s.y);
+        float ny = sqrt(-2.0 * log(max(s.z, 1e-4))) * cos(kTwoPi * t.x);
+        direction = normalize(center + across * (0.30 * nx) + pole * (0.14 * ny));
+        return true;
+    }
+    float normalDraw = sqrt(-2.0 * log(max(s.x, 1e-4))) * cos(kTwoPi * s.y);
+    float latitude = normalDraw * (r.z < 0.75 ? 0.065 : 0.17);
+    float lane = latitude - 0.036 * sin(3.0 * longitude + 0.7);
+    float rift = exp(-lane * lane / (0.044 * 0.044)) * (0.55 + 0.45 * cos(longitude - 0.6));
+    float clump = 0.86 + 0.14 * sin(7.0 * longitude + 2.0 * sin(2.0 * latitude));
+    if (t.z > (1.0 - 0.78 * rift) * clump) return false;
+    direction = normalize(center * cos(longitude) + across * sin(longitude) + pole * sin(latitude));
+    return true;
+}
+
+StarVaryings SetBandStarVertex(uint vertexId, uint k)
+{
+    StarVaryings o;
+    o.position = vec4(2.0, 2.0, 2.0, 1.0);
+    o.local = vec2(0.0);
+    o.color = vec3(0.0);
+    o.shape = vec3(0.0);
+    o.spikes = vec4(0.0, 0.0, 1.0, 1.0);
+    o.halfSize = 0.0;
+    o.incidence = vec2(0.0);
+    o.motion = vec2(0.0);
+    o.kind = 0.0;
+    o.foreground = 0.0;
+    o.optics = vec2(0.0);
+    uint key = ParticleKey(k + 0x6a09e667u);
+    vec3 direction;
+    float gate = saturate(quality.y / max(tuning.w, 0.001)) - ParticleRandom(key + 0xa24baed5u).x;
+    if (gate <= 0.0 || !BandDirection(key, direction)) return o;
+    float far = 100000.0;
+    vec3 rel = direction * far;
+    float depth = dot(rel, camForward.xyz);
+    float eyeRange = far;
+    float divisor = eyeRange + depth;
+    if (divisor <= 0.00001 * eyeRange) return o;
+    float aspect = camRight.w;
+    float projScaleY = camUp.w;
+    float pixel = SensorScale();
+    vec3 view = vec3(dot(rel, camRight.xyz), dot(rel, camUp.xyz), depth);
+    vec2 ndcCenter = view.xy * vec2(projScaleY / aspect, projScaleY) / divisor;
+    if (any(greaterThan(abs(ndcCenter), vec2(1.0 + 20.0 * pixel * viewport.zw * 2.0)))) return o;
+    vec3 source = ParticleRandom(key + 0x5bf03635u);
+    float tail = source.x;
+    float sigmaRaw = (0.36 + 0.30 * pow(tail, 2.0)) * pixel;
+    float haloScale = sigmaRaw * 2.2;
+    float halfSize = max(max(sigmaRaw * 4.2, haloScale * 3.6), 1.8 * pixel);
+    float variance = sigmaRaw * sigmaRaw + 1.0 / 12.0;
+    float peak = (0.11 + 0.85 * pow(tail, 6.0)) * (sigmaRaw * sigmaRaw) / variance
+        * smoothstep(0.0, 0.05, gate) * CatalogFlux(k, 29000.0);
+    float sigma = sqrt(variance);
+    float temp = StellarTemperature(source.z, 0.18 + 0.52 * tail);
+    vec2 corner = vec2(((vertexId & 1u) != 0u) ? 1.0 : -1.0, ((vertexId & 2u) != 0u) ? 1.0 : -1.0);
+    o.motion = ProjectShutter(view.xy, depth, eyeRange, viewport.y * projScaleY * 0.5, pixel);
+    vec2 local = corner * halfSize + 0.5 * (corner * abs(o.motion) + o.motion);
+    o.position = vec4(ndcCenter + local * viewport.zw * 2.0, 0.5, 1.0);
+    o.local = local;
+    o.color = StarTint(key, BlackbodyLinear(temp));
+    o.shape = vec3(peak, sigma, haloScale);
+    o.spikes = vec4(1.0, 0.0, 1.0, 1.0);
+    o.halfSize = halfSize;
+    o.incidence = view.xy / eyeRange;
+    return o;
 }
 
 StarVaryings StarVS(uint vertexId, uint instanceId)
@@ -269,8 +384,14 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
     uint n0 = uint(counts2.y);
     uint n1 = uint(counts2.z);
     uint n2 = uint(counts2.w);
+    uint bandCount = uint(max(quality.w, 0.0));
     uint total = n0 + n1 + n2;
-    if (instanceId >= total) return MeteorVS(vertexId, instanceId - total);
+    if (instanceId >= total)
+    {
+        uint kind = instanceId - total;
+        if (kind < bandCount) return SetBandStarVertex(vertexId, kind);
+        return MeteorVS(vertexId, kind - bandCount);
+    }
 
     uint layer = 0u;
     uint k = instanceId;
@@ -329,7 +450,7 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
 
     float aspect = camRight.w;
     float projScaleY = camUp.w;
-    float pixel = quality.z;
+    float pixel = SensorScale();
     float lensScale = pixel * clamp(projScaleY * 0.33725425, 0.72, 1.35);
 
     vec2 corner = vec2(((vertexId & 1u) != 0u) ? 1.0 : -1.0, ((vertexId & 2u) != 0u) ? 1.0 : -1.0);
@@ -351,11 +472,17 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
     // Independent stellar properties give even close pairs distinct spectra.
     vec3 h3 = ParticleRandom(key + 0xb7e15163u);
     vec3 source = ParticleRandom(key + 0x5bf03635u);
-    // Select ordinary stars below the 0.935 diffraction threshold for both members.
-    float tail = pair ? mix(0.86, 0.932, source.x) : source.x;
+    // Select ordinary stars below the 0.935 diffraction threshold for both
+    // members. The primary sits closer to the barycenter, so it is modelled
+    // as the hotter and brighter star of the pair.
+    float tail = pair
+        ? mix(member == 0u ? 0.905 : 0.860, member == 0u ? 0.932 : 0.900, source.x)
+        : source.x;
     float peak;
     float sigma;
     float haloScale;
+    float budget = layer == 0u ? 66000.0 : (layer == 1u ? 29000.0 : 7500.0);
+    float flux = CatalogFlux(k, budget);
     float spikeStrength = 0.0;
     float spikeHalf = 1.0;
     float spikeSpread = 1.0;
@@ -383,36 +510,30 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
         spikeSpread = mix(0.55, 1.50, h3.z);
     }
 
-    peak *= fade * gateFade * (pair ? 1.0 : axisMax * axisMax) * falloff;
+    peak *= flux * fade * gateFade * (pair ? 1.0 : axisMax * axisMax) * falloff;
+    haloScale *= 0.65 + 0.35 * flux;
 
     float halfSize = max(sigma * 4.2, haloScale * 3.6);
-    spikeStrength *= lensStyle.x;
+    spikeStrength *= lensStyle.x * smoothstep(0.45, 0.96, flux);
     spikeHalf *= lensStyle.y;
     if (spikeStrength > 0.0001) halfSize = max(halfSize, spikeHalf);
     halfSize = max(halfSize, 1.8 * pixel);
 
-    // Temperature from a blackbody approximation biased toward warm giants.
-    float temp = 2650.0 + 15500.0 * pow(source.z, 1.80);
-    vec3 tint = SrgbToLinear(BlackbodySrgb(temp));
-    float tintLuma = dot(tint, vec3(0.2126,0.7152,0.0722));
-    // Stable per-star membership. Temperature still drives the underlying spectrum.
-    vec3 family = ParticleRandom(key + 0x5c28a31du);
-    float strength = family.x < starStyle.x ? starStyle.y : 0.0;
-    vec3 accent;
-    if (family.y < starStyle.z)
-        accent = mix(vec3(0.08,0.24,1.0),vec3(0.57,0.93,1.0),family.z)
-               + vec3(0.0,0.19,0.0) * sin(3.14159 * family.z);
-    else if (source.y < 0.33) accent = mix(vec3(1.0,0.12,0.26),vec3(1.0,0.68,0.26),family.z);
-    else if (source.y < 0.59) accent = mix(vec3(0.05,0.49,0.21),vec3(0.43,1.0,0.77),family.z);
-    else accent = mix(vec3(0.35,0.14,1.0),vec3(0.95,0.52,1.0),family.z);
-    float luminosity = max(0.18,dot(accent,vec3(0.2126,0.7152,0.0722)));
-    tint = mix(tint,accent * (tintLuma / luminosity),strength);
+    // A field population of cool dwarfs with a luminous hot tail, expressed
+    // as a true thermal spectrum rather than a synthetic hue. A binary's
+    // primary draws from the hot part of its class and its companion from the
+    // cool part, so the more massive star stays the hotter one.
+    float thermal = pair
+        ? (member == 0u ? mix(0.35, 1.0, source.z) : mix(0.0, 0.65, source.z))
+        : source.z;
+    float temp = StellarTemperature(thermal, tail);
+    vec3 tint = StarTint(key, BlackbodyLinear(temp));
     if (spikeStrength > 0.0001 && temp < 4400.0 && h2.y < 0.65)
     {
+        // A cool giant brightens and reddens during an outburst, like a Mira variable.
         float outburst = CoolStarOutburst(key, h2, cloudCenter.w);
-        vec3 hotContinuum = vec3(0.65, 0.76, 1.0);
-        tint = (tint + outburst * hotContinuum) / (1.0 + outburst);
-        peak *= 1.0 + outburst;
+        tint = (tint + outburst * vec3(1.0, 0.48, 0.18)) / (1.0 + 0.75 * outburst);
+        peak *= 1.0 + 1.35 * outburst;
     }
 
     // The variance of a unit-width pixel is 1/12. Integrating a subpixel
@@ -607,7 +728,7 @@ vec3 MeteorSample(vec2 local, vec3 color, vec3 shape, vec4 wake, vec2 projection
     float width = shape.y;
     float s = saturate(local.x / shape.z);
     float projectedFraction = s * projection.x;
-    // Interpolate the projection divisor along this short wake for emission time.
+    // Interpolate the depth ratio along this short wake for emission time.
     float delay = wake.z * projectedFraction / mix(projection.y, 1.0, projectedFraction);
     float pastEmission = MeteorEnvelope((wake.y - delay) / wake.w);
     float cooling = exp(-delay / 0.042);
@@ -651,205 +772,20 @@ void main() {
 }
 `;
 
-const cloudTransport = `
-vec3 Turn(CloudFrame frame, vec3 v)
-{
-    return vec3(dot(frame.x.xyz, v), dot(frame.y.xyz, v), dot(frame.z.xyz, v));
-}
-
-uint Stratum(float distance)
-{
-    return min(6u, uint(max(0.0, distance - 200.0) / 140.0));
-}
-
-vec3 Transport(vec3 rest, float distance, CloudFrame frame)
+const cloudDrift = `
+vec3 Drift(vec3 field)
 {
     // Broad waves carry neighboring wisps together along all three world axes.
-    // Stronger motion in the inner strata gives visible incoming and lateral flow.
+    // The pattern is anchored to the world field, so flight produces true
+    // parallax: nothing here depends on the camera position.
     float t = gasStyle.w;
-    vec3 p = rest / tuning.z;
-    float inner = 1.0 - smoothstep(410.0, 1060.0, distance);
-    vec3 drift = (24.0 + 56.0 * inner) * sin(3.2 * p.yzx + 2.4 * p.zxy + t * vec3(0.14, -0.12, 0.16));
-    drift += (9.0 + 15.0 * inner) * sin(10.3 * p.zxy - 6.4 * p.yzx + t * vec3(-0.27, 0.32, 0.24) + 1.7);
-    drift += 5.5 * sin(25.6 * p.yzx + 19.5 * p.zxy + t * vec3(0.73, 0.56, -0.68) + 3.1);
-    return Turn(frame, rest + drift) + vec3(frame.x.w, frame.y.w, frame.z.w);
+    vec3 drift = 42.0 * sin(3.2 * field.yzx + 2.4 * field.zxy + t * vec3(0.14, -0.12, 0.16));
+    drift += 12.0 * sin(10.3 * field.zxy - 6.4 * field.yzx + t * vec3(-0.27, 0.32, 0.24) + 1.7);
+    drift += 4.5 * sin(25.6 * field.yzx + 19.5 * field.zxy + t * vec3(0.73, 0.56, -0.68) + 3.1);
+    return drift;
 }
 `;
-
-const mergeCurrents = `
-// Colliding cloud currents. Rest-space lattice corners host pair events on a
-// long staggered cycle: two localized clumps condense, drift together along
-// their eased paths, fuse at the contact point and coast on with the combined
-// momentum and a shared spin. Only the displacement field is stored, so a
-// setting change or pause keeps every cloud in place.
-struct MergeFlow
-{
-    vec3 displacement;
-    float compress;
-    float condense;
-};
-const float kMergeChance = 0.90;
-const float kMergeStart = 0.04;
-const float kMergeIn = 0.02;
-const float kMergeInEnd = 0.10;
-const float kMergeCollide = 0.34;
-const float kMergeEnd = 0.54;
-const float kMergeFade = 0.50;
-const float kMergeGone = 0.68;
-const float kMergeCoast = 0.10;
-
-vec3 RotateAxis(vec3 v, vec3 axis, float angle)
-{
-    float s = sin(angle);
-    float c = cos(angle);
-    return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1.0 - c));
-}
-
-float MergeKernel(float d2, float invR2)
-{
-    float x = saturate(1.0 - d2 * invR2);
-    return x * x;
-}
-
-MergeFlow MergeCurrents(vec3 rest)
-{
-    vec3 pull = vec3(0.0);
-    float coverSum = 0.0;
-    float compress = 0.0;
-    vec3 q = rest / tuning.z;
-    float t = gasStyle.w;
-    ivec3 base = ivec3(floor(q));
-    for (int i = 0; i < 8; i++)
-    {
-        vec3 nf = vec3(base + ivec3(i & 1, (i >> 1) & 1, i >> 2));
-        // Face and edge lattice anchors ring the observer from 700 to 990 units.
-        float anchor2 = dot(nf, nf);
-        if (anchor2 < 0.25 || anchor2 > 2.56) continue;
-        // Every kernel lies inside 0.90 cells of its anchor.
-        if (dot(q - nf, q - nf) > 0.90) continue;
-        uint anchor = uint(dot(nf, vec3(1.0, 3.0, 9.0)) + 13.0);
-        uint anchorKey = ParticleKey(0xb5297a4du + anchor);
-        vec3 ha = ParticleRandom(anchorKey);
-        if (ha.x >= kMergeChance) continue;
-        float period = mix(64.0, 112.0, ha.y);
-        float clock = t / period + ha.z;
-        float cycle = floor(clock);
-        float u = clock - cycle;
-        if (u <= kMergeIn || u >= kMergeGone) continue;
-
-        uint eventKey = anchorKey + uint(cycle) * 0x85ebca6bu;
-        vec3 h1 = ParticleRandom(eventKey + 0xd1b54a35u);
-        vec3 h2 = ParticleRandom(eventKey + 0x9e3779b9u);
-        vec3 h3 = ParticleRandom(eventKey + 0x94d049bbu);
-
-        float za = 2.0 * h1.x - 1.0;
-        float ra = sqrt(max(1.0 - za * za, 0.0));
-        float pa = kTwoPi * h1.y;
-        vec3 uA = vec3(ra * cos(pa), za, ra * sin(pa));
-        // The two currents meet within 100 degrees of head-on.
-        float cosT = mix(-0.966, -0.20, h1.z);
-        float sinT = sqrt(max(1.0 - cosT * cosT, 0.0));
-        vec3 helper = abs(uA.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-        vec3 p1 = normalize(cross(uA, helper));
-        vec3 p2 = cross(uA, p1);
-        float phiB = kTwoPi * h2.x;
-        vec3 uB = uA * cosT + (p1 * cos(phiB) + p2 * sin(phiB)) * sinT;
-
-        vec3 c = nf + (h1.zxy - 0.5) * 0.12;
-        float dA = mix(0.40, 0.52, h2.y);
-        float dB = mix(0.40, 0.52, h2.z);
-        vec3 a0 = c - uA * dA;
-        vec3 b0 = c - uB * dB;
-        float rA = mix(0.20, 0.27, h3.x);
-        float rB = mix(0.20, 0.27, h3.y);
-        float mA = rA * rA * rA;
-        float mB = rB * rB * rB;
-        float invM = 1.0 / (mA + mB);
-        float gain = 2.0 / (kMergeCollide - kMergeStart);
-        vec3 vM = ((c - a0) * mA + (c - b0) * mB) * (gain * invM);
-        vec3 cM = c + vM * kMergeCoast;
-        float rM = pow(mA + mB, 1.0 / 3.0);
-
-        // Keep both source kernels inside the seeded shell, the clumps clear
-        // of the camera and the merged drift inside the cloud volume.
-        float a2 = dot(a0, a0);
-        float b2 = dot(b0, b0);
-        float farA = 1.886 - rA;
-        float farB = 1.886 - rB;
-        if (a2 < (0.30 + rA) * (0.30 + rA) || a2 > farA * farA) continue;
-        if (b2 < (0.30 + rB) * (0.30 + rB) || b2 > farB * farB) continue;
-        float c2 = dot(c, c);
-        float projA = dot(c, uA);
-        float projB = dot(c, uB);
-        float sa = clamp(projA, 0.0, dA);
-        float sb = clamp(projB, 0.0, dB);
-        float nearA = 0.46 + rA;
-        float nearB = 0.46 + rB;
-        if (c2 - 2.0 * sa * projA + sa * sa < nearA * nearA) continue;
-        if (c2 - 2.0 * sb * projB + sb * sb < nearB * nearB) continue;
-        float v2 = dot(vM, vM);
-        float pm = dot(c, vM);
-        float sm = clamp(-pm / max(v2, 1.0e-6), 0.0, kMergeCoast);
-        float nearM = 0.46 + rM;
-        if (c2 + 2.0 * sm * pm + sm * sm * v2 < nearM * nearM) continue;
-        float farM = 1.886 - rM;
-        if (dot(cM, cM) > farM * farM) continue;
-
-        vec3 da = q - a0;
-        vec3 db = q - b0;
-        float wA = MergeKernel(dot(da, da), 1.0 / (rA * rA));
-        float wB = MergeKernel(dot(db, db), 1.0 / (rB * rB));
-        float wSum = wA + wB;
-        if (wSum <= 0.0) continue;
-
-        float p = saturate((u - kMergeStart) / (kMergeCollide - kMergeStart));
-        float ease = p * p;
-        float qm = saturate((u - kMergeCollide) / (kMergeEnd - kMergeCollide));
-        float turnM = qm * (2.0 - qm);
-        vec3 coast = vM * (kMergeCoast * turnM);
-        bool merged = u >= kMergeCollide;
-        vec3 centerA = merged ? c + coast : a0 + (c - a0) * ease;
-        vec3 centerB = merged ? c + coast : b0 + (c - b0) * ease;
-
-        float spinA = mix(-1.25, 1.25, h3.z);
-        float spinB = mix(-1.25, 1.25, fract(h3.x * 7.31 + h3.z * 3.17));
-        float spinM = (mA * spinA + mB * spinB) * invM + (h2.x - 0.5) * 1.1;
-        float zc = 2.0 * h2.y - 1.0;
-        float rc = sqrt(max(1.0 - zc * zc, 0.0));
-        float pc = kTwoPi * h2.z;
-        vec3 axis = vec3(rc * cos(pc), zc, rc * sin(pc));
-        float angleA = spinA * p + spinM * turnM;
-        float angleB = spinB * p + spinM * turnM;
-
-        float env = smoothstep(kMergeIn, kMergeInEnd, u) * (1.0 - smoothstep(kMergeFade, kMergeGone, u));
-        float swell = smoothstep(kMergeCollide, kMergeCollide + 0.10, u);
-        vec3 rotA = RotateAxis(da, axis, angleA) * mix(1.0, rM / rA, swell);
-        vec3 rotB = RotateAxis(db, axis, angleB) * mix(1.0, rM / rB, swell);
-        vec3 dispA = centerA + rotA - q;
-        vec3 dispB = centerB + rotB - q;
-        // Blend overlapping kernels so touching clumps read as one flow.
-        vec3 target = (wA * dispA + wB * dispB) / wSum;
-        float cover = env * min(wSum, 1.0);
-        pull += cover * target;
-        coverSum += cover;
-
-        // Leading faces compress where the clumps meet: the seam brightens and
-        // gathers dust, then coasts with the merged cloud.
-        float pulse = smoothstep(kMergeCollide - 0.03, kMergeCollide + 0.04, u) * (1.0 - smoothstep(0.44, kMergeGone, u));
-        float faceA = smoothstep(0.05, 0.75, dot(da, uA) / rA);
-        float faceB = smoothstep(0.05, 0.75, dot(db, uB) / rB);
-        compress += env * pulse * max(wA * faceA, wB * faceB) * 3.2;
-    }
-    // The displacement is returned in rest units, matching the seeded positions.
-    MergeFlow flow;
-    flow.displacement = pull / max(1.0, coverSum) * tuning.z;
-    flow.compress = min(compress, 1.0);
-    flow.condense = min(coverSum, 1.0);
-    return flow;
-}
-`;
-
-const cloudLighting = "const vec3 kCloudKeyLight = vec3(0.36284, 0.58457, -0.72568);";
+const cloudLighting = cloudColors + "\nconst vec3 kCloudKeyLight = vec3(0.36284, 0.58457, -0.72568);";
 
 export const seedVertex = `#version 300 es
 precision highp float;
@@ -862,13 +798,7 @@ uniform vec4 cloudCenter, cloudOffset;
 uniform vec4 starStyle, lensStyle, gasStyle;
 uniform vec4 starOffset[3], camRight, camUp, camForward, viewport, quality, palette[4], tuning;
 uniform ivec4 counts, counts2;
-uniform vec4 frameRows[21];
 const float kTwoPi = 6.28318530718;
-struct CloudFrame { vec4 x; vec4 y; vec4 z; };
-CloudFrame FrameAt(uint stratum) {
-    int index = int(stratum) * 3;
-    return CloudFrame(frameRows[index], frameRows[index + 1], frameRows[index + 2]);
-}
 ${particleRandom}
 vec3 NoiseVec(vec3 p)
 {
@@ -956,6 +886,7 @@ struct Fields
     float dust;
     float dustFraction;
     float coldDust;
+    float tone;
 };
 
 Fields EvaluateFields(vec3 worldInCells)
@@ -1005,6 +936,7 @@ Fields EvaluateFields(vec3 worldInCells)
     float fold = Fbm3S(sheet + vec3(71.8, 39.4, 18.2));
     float coldLanes = 1.0 - smoothstep(0.027, 0.123, abs(fold - 0.49));
     float coldBody = smoothstep(0.51, 0.685, base + 0.19 * (detail - 0.5));
+    f.tone = CloudTone(wt, detail, rim);
     f.coldDust = coldBody * (0.14 + 0.86 * coldLanes) * (1.0 - 0.88 * cavity);
     return f;
 }
@@ -1027,15 +959,10 @@ vec4 PaletteWeights(Fields f)
 }
 struct CloudSite
 {
-    vec4 geometry;  // xyz = rest position relative to the starting eye, w = radius
+    vec4 geometry;  // xyz = cell-relative position, w = radius
     vec4 weights;   // emission in the four palette colors
-    vec4 light;     // white emission, dust optical depth, orientation, mask index + half cold dust
+    vec4 light;     // white emission, dust optical depth, orientation, mask index + half material tone
 };
-${cloudTransport}
-${mergeCurrents}
-layout(location=0) in vec4 previousGeometry;
-layout(location=1) in vec4 previousWeights;
-layout(location=2) in vec4 previousLight;
 out vec4 geometry, weights, light;
 void WriteSite(CloudSite site) {
     geometry = site.geometry;
@@ -1046,9 +973,9 @@ void WriteSite(CloudSite site) {
 void main()
 {
     gl_Position = vec4(0.0);
-    geometry = previousGeometry;
-    weights = previousWeights;
-    light = previousLight;
+    geometry = vec4(0.0);
+    weights = vec4(0.0);
+    light = vec4(0.0);
     uint instanceId = uint(gl_VertexID);
     uint perCell = uint(counts.x);
     uint side = uint(counts.y);
@@ -1057,46 +984,29 @@ void main()
     uint particleId = instanceId - cellIndex * perCell;
     if (cellIndex >= uint(counts2.x)) return;
 
-    uvec3 lattice = uvec3(particleId % side, (particleId / side) % side, particleId / (side * side));
-    vec3 site = (vec3(lattice) + 0.5) / float(side);
-    ivec3 worldCell = ivec3(cellIndex % span, (cellIndex / span) % span, cellIndex / (span * span));
-    worldCell -= int(span) * ivec3(floor((vec3(worldCell) + site - cloudCenter.xyz) / float(span) + 0.5));
+    // Local cell in [-2, 2] around the camera's base cell. The 5x5x5
+    // window always covers the visible cloud sphere; sites stay at fixed
+    // world coordinates between rebuilds and fade out near the window edge.
+    int halfSpan = int(span) / 2;
+    ivec3 localCell = ivec3(int(cellIndex % span), int((cellIndex / span) % span), int(cellIndex / (span * span))) - halfSpan;
+    ivec3 baseCell = ivec3(floor(cloudCenter.xyz));
+    ivec3 worldCell = baseCell + localCell;
     uvec3 key = uvec3(worldCell) * uvec3(73856093u, 19349663u, 83492791u);
     uint id = ParticleKey(key.x + key.y + key.z + particleId * 0x85ebca6bu + 0x3c6ef372u);
     vec3 jitter = ParticleRandom(id);
     vec3 rnd = ParticleRandom(id + 0x1b56c4e9u);
-    vec3 material = vec3(worldCell) + (vec3(lattice) + jitter) / float(side);
-    vec3 rest = (material - cloudCenter.xyz) * tuning.z;
-    float distance = length(rest);
-    CloudSite result = CloudSite(vec4(0), vec4(0), vec4(0));
-    if (distance < 200.0 || distance >= 1320.0)
-    {
-        WriteSite(result);
-        return;
-    }
-
-    // Include the maximum merger and nearby wisp scale in the quad's bound.
-    // Only resample material fully behind the observer.
-    if (cloudOffset.w == 0.0)
-    {
-        CloudFrame frame = FrameAt(Stratum(distance));
-        MergeFlow merge = MergeCurrents(rest);
-        vec3 rel = Transport(rest, distance, frame) + Turn(frame, merge.displacement);
-        // Allow for the widest visible corner and a full nearby cloud quad.
-        // Its projected half diagonal is at most sqrt(2) / 2 before scaling.
-        float depth = dot(rel, camForward.xyz);
-        float eyeRange = length(rel);
-        float bound = length(vec2(camRight.w, 1.0)) / camUp.w + 0.71;
-        if (depth >= 0.0 || (eyeRange + depth) * (1.0 + bound * bound) >= 2.0 * eyeRange) return;
-    }
-
+    uvec3 lattice = uvec3(particleId % side, (particleId / side) % side, particleId / (side * side));
+    vec3 material = vec3(localCell) + (vec3(lattice) + jitter) / float(side);
     vec3 field = material + cloudOffset.xyz;
+
+    CloudSite result = CloudSite(vec4(0), vec4(0), vec4(0));
     Fields f = EvaluateFields(field);
+    // Every site keeps its world-fixed field position. The camera can pass
+    // close to any site in the window; GasVS fades those passes by distance.
     float radius = mix(20.0, 56.0, pow(max(rnd.y, 0.0), 2.1)) * tuning.y;
     radius *= 1.0 + 0.85 * saturate((rnd.z - 0.925) / 0.075);
-    radius = min(radius * (0.82 + 0.36 * f.cloud), 0.18 * distance);
-    float column = Stratum(distance) == 6u ? 0.44 : 1.0;
-    float weight = max(f.density, 0.64 * f.coldDust) * tuning.x * (32.0 / radius) * column;
+    radius *= 0.82 + 0.36 * f.cloud;
+    float weight = max(f.density, 0.64 * f.coldDust) * tuning.x * (32.0 / radius);
     if (weight < 0.00005)
     {
         WriteSite(result);
@@ -1105,7 +1015,7 @@ void main()
 
     // Directional starlight baked in material space: the face toward the key
     // light passes more gas than the shadowed side, so each clump reads as a
-    // lit volume while it drifts with the currents.
+    // lit volume while the field drifts with its currents.
     vec3 lightStep = kCloudKeyLight * 0.34;
     Fields toward = EvaluateFields(field + lightStep);
     Fields away = EvaluateFields(field - lightStep);
@@ -1121,11 +1031,11 @@ void main()
     float coldCore = smoothstep(0.12, 0.72, f.coldDust);
     float radiance = emission * (1.0 - dust) * (1.0 - 0.94 * coldCore) * weight * (0.86 + 0.28 * grain.y) * illumination;
     float heat = saturate(f.rim * 0.62 + f.filament * 0.62 + f.cavity * 0.32);
-    result.geometry = vec4(rest, radius);
+    result.geometry = vec4(material, radius);
     result.weights = PaletteWeights(f) * radiance;
     result.light = vec4(0.30 * heat * heat * (0.65 + 0.35 * f.detail) * radiance,
-                          (opacity * dust + 1.65 * f.coldDust) * weight,
-                          rnd.x * kTwoPi, floor(grain.z * 4.0) + 0.5 * f.coldDust);
+                          (opacity * dust + 1.65 * f.coldDust) * weight * 0.48,
+                          rnd.x * kTwoPi, floor(grain.z * 4.0) + 0.5 * f.tone);
     WriteSite(result);
 }
 `;
@@ -1141,22 +1051,15 @@ uniform vec4 cloudCenter, cloudOffset;
 uniform vec4 starStyle, lensStyle, gasStyle;
 uniform vec4 starOffset[3], camRight, camUp, camForward, viewport, quality, palette[4], tuning;
 uniform ivec4 counts, counts2;
-uniform vec4 frameRows[21];
 const float kTwoPi = 6.28318530718;
-struct CloudFrame { vec4 x; vec4 y; vec4 z; };
-CloudFrame FrameAt(uint stratum) {
-    int index = int(stratum) * 3;
-    return CloudFrame(frameRows[index], frameRows[index + 1], frameRows[index + 2]);
-}
 struct CloudSite
 {
-    vec4 geometry;  // xyz = rest position relative to the starting eye, w = radius
+    vec4 geometry;  // xyz = cell-relative position, w = radius
     vec4 weights;   // emission in the four palette colors
-    vec4 light;     // white emission, dust optical depth, orientation, mask index + half cold dust
+    vec4 light;     // white emission, dust optical depth, orientation, mask index + half material tone
 };
-${cloudTransport}
+${cloudDrift}
 ${particleRandom}
-${mergeCurrents}
 struct GasVaryings
 {
     vec4 position;
@@ -1187,39 +1090,44 @@ GasVaryings GasVS(uint vertexId)
     float radius = site.geometry.w;
     if (radius == 0.0) return o;
 
+    // Subtract only small coordinates for parallax, even on long flights.
+    // The drift still follows the absolute material field across cell edges.
     vec3 rest = site.geometry.xyz;
-    float distance = length(rest);
-    CloudFrame frame = FrameAt(Stratum(distance));
-    MergeFlow merge = MergeCurrents(rest);
-    vec3 rel = Transport(rest, distance, frame) + Turn(frame, merge.displacement);
+    vec3 rel = (rest - cloudCenter.xyz) * tuning.z + Drift(rest + cloudOffset.xyz);
     vec3 view = ToView(rel);
     vec2 projection = vec2(camUp.w / camRight.w, camUp.w);
     // The two pairs of shears can move a texel by up to sqrt(2) * (0.052 + 0.023).
     // The mask ends at 0.985, so 1.10 includes all moving wisps at the corners.
     float eyeRange = length(rel);
+    // Fade out before the edge of the 5x5x5 streaming window.
+    float veil = 1.0 - smoothstep(1040.0, 1310.0, eyeRange);
+    if (veil <= 0.0) return o;
     float mist = 1.0 - smoothstep(105.0, 330.0, eyeRange);
-    float extent = 1.10 * radius * (1.0 + 0.22 * merge.condense + 0.12 * merge.compress) * (1.0 + 0.22 * mist);
-    // Fade before a passing wisp could grow to cover the lens.
-    float clearance = smoothstep(max(35.0, 2.0 * extent), max(108.0, 3.8 * extent), eyeRange);
+    float extent = 1.10 * radius * (1.0 + 0.22 * mist);
+    // Fade nearby clouds before they can cover a wide part of the view with a
+    // magnified mask. A site is fully visible only below roughly 9 degrees of
+    // angular radius and starts appearing below about 15 degrees.
+    float clearance = smoothstep(max(55.0, 3.6 * extent), max(170.0, 6.5 * extent), eyeRange);
     if (clearance <= 0.0) return o;
     float divisor = eyeRange + view.z;
     if (divisor <= 0.00001 * eyeRange) return o;
     vec2 center = view.xy / divisor;
-    // Bound the apparent size beyond 90 degrees so a patch near the rear
-    // pole cannot wrap back into the image on an ultrawide display.
-    float scale = extent / max(divisor, eyeRange);
+    // No cloud may exceed about 11 degrees of angular radius, and the
+    // stereographic bound keeps a patch near the rear pole from wrapping in.
+    float visibleExtent = min(extent, 0.20 * eyeRange);
+    float scale = visibleExtent / max(divisor, eyeRange);
     vec2 limit = 1.0 + 1.415 * scale * projection;
     if (any(greaterThan(abs(center) * projection, limit))) return o;
 
-    // Carry a material tangent with the site. Turning the camera projects the
-    // same patch from another angle without rotating the texture on screen.
-    vec3 n = normalize(rest);
+    // Each site carries a fixed world-space tangent frame, so the same patch
+    // projects from any camera angle without swimming on screen.
+    float angle = site.light.z;
+    vec3 n = normalize(vec3(0.37, 0.84, 0.40) + 0.25 * vec3(cos(angle), sin(angle), cos(2.0 * angle)));
     vec3 axis = abs(n.y) < 0.90 ? vec3(0, 1, 0) : vec3(1, 0, 0);
     vec3 u = normalize(cross(axis, n));
-    float angle = site.light.z;
-    vec3 tangent = Turn(frame, u * cos(angle) + cross(n, u) * sin(angle));
+    vec3 tangent = u * cos(angle) + cross(n, u) * sin(angle);
     vec3 dir = rel / eyeRange;
-    vec3 up = normalize(cross(dir, tangent));
+    vec3 up = normalize(cross(dir, abs(dot(dir, tangent)) > 0.99999 ? n : tangent));
     vec3 right = cross(up, dir);
     vec2 corner = vec2(((vertexId & 1u) != 0u) ? 1.0 : -1.0, ((vertexId & 2u) != 0u) ? 1.0 : -1.0);
     // Transport the tangent basis to the sensor. Both axes retain the same
@@ -1231,14 +1139,9 @@ GasVaryings GasVS(uint vertexId)
     vec3 emission = palette[0].rgb * site.weights.x + palette[1].rgb * site.weights.y
                           + palette[2].rgb * site.weights.z + palette[3].rgb * site.weights.w
                           + vec3(0.78, 0.86, 1.0) * site.light.x;
-    // Cold dust gains opacity as it condenses, with little seed glow.
-    vec3 glowTint = palette[0].rgb * 0.48 + palette[1].rgb * 0.24
-                  + palette[2].rgb * 0.19 + palette[3].rgb * 0.09;
-    float seedGlow = 0.050 * (merge.condense + 0.8 * merge.compress) * tuning.x * (32.0 / radius);
-    float glow = seedGlow * (1.0 - 1.88 * fract(site.light.w));
     vec3 mergedEmission = (emission + vec3(0.045,0.33,1.25) * gasStyle.x *
         (site.weights.x + 0.5 * site.weights.y + 0.26 * site.light.x)) *
-        max(0.15, 1.0 + (gasStyle.y-1.0) * (smoothstep(0.0001,0.018,site.weights.z) - 0.28)) * (1.0 + 1.00 * merge.condense + 0.75 * merge.compress) + glowTint * glow;
+        max(0.15, 1.0 + (gasStyle.y-1.0) * (smoothstep(0.0001,0.018,site.weights.z) - 0.28));
     // Single scattering with a Henyey-Greenstein phase: looking toward the
     // key light brightens the wisps on their lit faces and adds a soft
     // forward-scattered halo, the visual cue of a volume rather than a decal.
@@ -1253,14 +1156,17 @@ GasVaryings GasVS(uint vertexId)
     vec3 scatterTint = palette[1].rgb * 0.55 + palette[0].rgb * 0.30 + palette[2].rgb * 0.15;
     float mergedLuma = dot(mergedEmission, vec3(0.2126, 0.7152, 0.0722));
     vec3 litEmission = mergedEmission * (0.74 + 0.78 * forward) + scatterTint * (mergedLuma * 0.34 * forward * forward);
-    float dustDepth = site.light.y * (1.0 + 2.00 * merge.condense + 1.00 * merge.compress);
+    float dustDepth = site.light.y;
     float radiance = dot(litEmission, vec3(0.2126, 0.7152, 0.0722));
-    vec3 closeEmission = mix(litEmission, radiance * vec3(0.84, 0.92, 1.0), 0.52 * mist);
+    float localMix = palette[3].w;
+    vec3 tint = CloudTint(2.0 * fract(site.light.w), radiance);
+    vec3 body = mix(litEmission, tint, localMix);
+    vec3 closeEmission = mix(body, radiance * vec3(0.84, 0.92, 1.0), 0.52 * mist);
     // Some clouds carry a multicolor core: the dense heart of the puff marries
     // two different palette families, chosen per site, while the wisps at its
     // edge keep the body colour. Dust clumps gain glowing multicolor cores too.
     float coreHash = fract(site.light.z * 1.173 + site.geometry.w * 0.219);
-    float coreStrength = min(0.90 * smoothstep(0.22, 0.72, coreHash) * (1.0 + 0.35 * merge.compress), 1.0);
+    float coreStrength = min(0.90 * smoothstep(0.22, 0.72, coreHash), 1.0);
     float selectHash = fract(site.light.z * 2.710 + site.geometry.w * 0.613);
     vec3 coreTint;
     vec3 coreTint2;
@@ -1271,13 +1177,15 @@ GasVaryings GasVS(uint vertexId)
     vec3 lumaWeights = vec3(0.2126, 0.7152, 0.0722);
     float coreLuma = max(dot(coreTint, lumaWeights), 0.001);
     float coreLuma2 = max(dot(coreTint2, lumaWeights), 0.001);
-    vec3 coreEmission = coreTint * (radiance * 1.12 / coreLuma);
-    vec3 coreEmission2 = coreTint2 * (radiance * 1.04 / coreLuma2);
+    vec3 coreEmission = mix(coreTint * (radiance * 1.12 / coreLuma), tint * 1.12, localMix);
+    vec3 coreEmission2 = mix(coreTint2 * (radiance * 1.04 / coreLuma2), tint * 1.04, localMix);
     vec3 closeCore = mix(coreEmission, radiance * 1.12 * vec3(0.84, 0.92, 1.0), 0.52 * mist);
     vec3 closeCore2 = mix(coreEmission2, radiance * 1.04 * vec3(0.84, 0.92, 1.0), 0.52 * mist);
     float closeDust = (dustDepth + 0.20 * mist * radiance) * (1.0 - 0.36 * mist);
-    float extentFade = clearance * quality.x;
-    o.color = vec4(closeEmission * (1.0 - 0.46 * mist), closeDust * gasStyle.z) * extentFade;
+    float extentFade = clearance * veil * quality.x;
+    // Dark dust is a signed offset around the calibrated dust opacity:
+    // -0.10 removes 10% and +0.10 adds 10%, with 0.00 as the standard environment.
+    o.color = vec4(closeEmission * (1.0 - 0.46 * mist), closeDust * (1.0 + gasStyle.z)) * extentFade;
     o.core = vec4(closeCore * (1.0 - 0.46 * mist), coreStrength) * extentFade;
     o.core2 = vec4(closeCore2 * (1.0 - 0.46 * mist) * extentFade, angle * 1.9 + site.geometry.w * 0.07);
     o.spriteChannel = uint(site.light.w);
@@ -1466,7 +1374,12 @@ vec3 SampleEnvironment(vec2 sampleUv)
     vec4 volume = textureLod(SourceB, sampleUv, 0.0);
     // Cardelli, Clayton & Mathis (1989), R_V = 3.1, at 650, 550 and 440 nm.
     vec3 extinction = vec3(0.82747, 0.99885, 1.32452);
-    vec3 tau = max(volume.a, 0.0) * extras.z * extinction;
+    // Fine lanes retain their contrast. Gradually limit overlapping columns
+    // so the densest dust still passes background light and local emission.
+    float depth = max(volume.a, 0.0) * extras.z;
+    float excess = max(depth - 0.65, 0.0);
+    float column = min(depth, 0.65) + excess / (1.0 + excess);
+    vec3 tau = column * extinction;
     vec3 transmittance = exp(-tau);
     // Integrate exp(-t) over the column. Use its series near zero to avoid 0/0.
     vec3 mixed = mix((1.0 - transmittance) / max(tau, 0.001), 1.0 - 0.5 * tau, lessThan(tau, vec3(0.001)));
@@ -1474,11 +1387,7 @@ vec3 SampleEnvironment(vec2 sampleUv)
     vec3 emission = volume.rgb * extras.y * mix(mixed, transmittance, 0.34);
     float flux = dot(stars.rgb, vec3(0.2126, 0.7152, 0.0722));
     float foreground = saturate(stars.a / max(flux, 0.00001));
-    // Retain full extinction contrast in thinner clouds. Smooth the transition
-    // to partial coverage only when overlapping sprites make a column opaque.
-    vec3 shoulder = saturate(1.0 - abs(transmittance - 0.16) / 0.08);
-    vec3 throughCloud = max(transmittance, 0.16) + 0.02 * shoulder * shoulder;
-    return stars.rgb * mix(throughCloud, vec3(1.0), foreground) + emission;
+    return stars.rgb * mix(transmittance, vec3(1.0), foreground) + emission;
 }
 `;
 
@@ -1493,7 +1402,7 @@ out vec4 outputColor;
 uniform vec4 target, extras, shadows[32], poles[32], axes[32], disks[32];
 uniform sampler2D SourceA, SourceB, HoleBlur;
 ${environmentFunctions}
-vec2 ReadBeam(vec2 pos) { return textureLod(HoleBlur, pos, 0.0).rg; }
+vec4 ReadBeam(vec2 pos) { return textureLod(HoleBlur, pos, 0.0); }
 #define SKY_COMPOSITE
 ${blackHoleShader}
 void main() { outputColor = vec4(LensSky(uv), 1.0); }
@@ -1506,7 +1415,7 @@ in vec2 uv;
 out vec4 outputColor;
 uniform vec4 extras, poles[32], axes[32], disks[32];
 ${blackHoleShader}
-void main() { outputColor = vec4(BlackHoleEmission(uv), 0.0, 1.0); }
+void main() { outputColor = BlackHoleEmission(uv); }
 `;
 
 export const holeBlurFragment = `#version 300 es
@@ -1638,7 +1547,8 @@ uniform vec2 videoRadii;
 struct FullscreenVaryings { vec2 uv; };
 vec3 LinearToSrgb(vec3 c)
 {
-    return pow(max(c, 0.0), vec3(1.0 / 2.2));
+    c = max(c, 0.0);
+    return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
 }
 
 float Hash21(vec2 p)
@@ -1678,7 +1588,7 @@ vec4 FinalPS(FullscreenVaryings i)
 
     // Keep the edge tint subpixel at any viewport size, including a 4K still.
     vec2 fringePixels = centered * target.xy;
-    vec2 fringe = fringePixels * (0.35 * smoothstep(0.04, 0.85, radius2) / max(length(fringePixels), 1.0)) * target.zw;
+    vec2 fringe = fringePixels * (0.16 * smoothstep(0.04, 0.85, radius2) / max(length(fringePixels), 1.0)) * target.zw;
     vec3 center = texture(SourceA, uv).rgb;
     vec3 hdr = vec3(
         texture(SourceA, uv - fringe).r,
@@ -1693,7 +1603,10 @@ vec4 FinalPS(FullscreenVaryings i)
                                 + texture(SourceA, uv - vec2(t.x, 0.0)).rgb
                                 + texture(SourceA, uv + vec2(0.0, t.y)).rgb
                                 + texture(SourceA, uv - vec2(0.0, t.y)).rgb;
-        hdr = max(hdr + (center - neighbours * 0.25) * sharpen, 0.0);
+        // Limit the negative lobe at bright stars. Fine cloud filaments
+        // get more local contrast without drawing dark rings around points.
+        vec3 detail = (center - neighbours * 0.25) * sharpen;
+        hdr += clamp(detail, -0.16 * hdr, 0.42 * hdr);
     }
 
     // Halation stays centered on the light that produced it.

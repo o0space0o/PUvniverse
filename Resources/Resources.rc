@@ -31,6 +31,8 @@ IDR_SMOKE RCDATA "Shared/Smoke.js"
 IDR_OXANIUM RCDATA "Resources/Oxanium.ttf"
 IDR_OXANIUM_LICENSE RCDATA "Resources/Oxanium license.txt"
 IDR_THIRD_PARTY_NOTICES RCDATA "Shared/Third-party notices.txt"
-#define PUV_TRACK(resource, title, file) resource RCDATA file
+#define PUV_TRACK(resource, key, title, file, ms) resource RCDATA file
+#define PUV_RETIRED(key, hash)
 #include "../Shared/Music tracks.inc"
+#undef PUV_RETIRED
 #undef PUV_TRACK

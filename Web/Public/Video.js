@@ -154,8 +154,8 @@ async function render(job,config,source,scene,file,preview) {
       }
       const t=i/fps, end=Math.min((i+1)/fps,length);
       if (i) {
-        camera.update(1/fps,settings,0,0,0,false);
-        universe.update(camera.position,settings.palette,1/fps);
+        camera.update(1/fps,settings,0,0,0,false,universe,scene.time+(settings.paused?0:t*settings.motionSpeed));
+        if(!settings.paused) universe.update(camera.position,settings.palette,1/fps);
       }
       const delta=settings.paused?0:t*settings.motionSpeed;
       settings.cloudTime=scene.cloudTime+delta*settings.currents;
@@ -249,6 +249,25 @@ async function encode(job,config,audio,scene,file,preview) {
 
 const duration=seconds=>Math.floor(seconds/60)+":"+String(Math.floor(seconds%60)).padStart(2,"0");
 
+// Only our private staging directory is eligible. A shared lock covers each
+// export, even while the worker is preparing audio or writing a long movie.
+const cacheName="PUvniverse video staging";
+const cacheFolder=async create=>(await navigator.storage.getDirectory()).getDirectoryHandle(cacheName,{create});
+async function cleanStaging() {
+  if(!navigator.storage?.getDirectory || !navigator.locks) return;
+  await navigator.locks.request(cacheName,{ifAvailable:true},async lock=>{
+    if(!lock) return;
+    const folder=await cacheFolder(false);
+    const cutoff=Date.now()-3600000;
+    for await(const file of folder.values()) {
+      if(file.kind!=="file" || !/^Render [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.mp4$/.test(file.name)) continue;
+      try {
+        if((await file.getFile()).lastModified<cutoff) await folder.removeEntry(file.name);
+      } catch { /* A download may still hold the file. Retry on the next visit. */ }
+    }
+  });
+}
+
 export class Video {
   constructor(music,capture,show) {
     this.music=music;
@@ -258,6 +277,7 @@ export class Video {
     this.electron=true;
     this.opening=false;
     this.probes=[];
+    cleanStaging().catch(()=>{});
   }
 
   open(body,refresh) {
@@ -333,6 +353,24 @@ export class Video {
   async start(track,config,name,preview) {
     if(this.job || !config) return;
     const job=this.job={track,opening:this.opening,electron:this.electron,label:"Preparing audio",progress:0};
+    const small=track.duration*(config.bitrate+audioConfig.bitrate)/8 < 48*1024*1024;
+    const staged=!preview && !small && !window.showSaveFilePicker;
+    const write=()=>this.write(job,config,name,preview,small);
+    try {
+      if(staged && navigator.locks) {
+        await cleanStaging().catch(()=>{});
+        await navigator.locks.request(cacheName,{mode:"shared"},write);
+      } else await write();
+    } catch(error) {
+      this.show(job.cancel || error.name==="AbortError"?"Export canceled":("Export · "+error.message).slice(0,76));
+    } finally {
+      this.job=null;
+      this.redraw?.();
+    }
+  }
+
+  async write(job,config,name,preview,small) {
+    const {track}=job;
     let temp, folder;
     const filename=name+(preview?" - preview":"")+".mp4";
     try {
@@ -345,15 +383,15 @@ export class Video {
       }
       this.redraw();
       let file;
-      const small=track.duration*(config.bitrate+audioConfig.bitrate)/8 < 48*1024*1024;
       if(!preview && !small && window.showSaveFilePicker) {
         file=await window.showSaveFilePicker({suggestedName:filename,types:[{description:"MP4 video",accept:{"video/mp4":[".mp4"]}}]});
       } else if(!preview && !small) {
         const {quota,usage}=await navigator.storage.estimate();
         if(quota-usage<track.duration*(config.bitrate+audioConfig.bitrate)*1.25/8) throw Error("Insufficient local storage");
-        folder=await navigator.storage.getDirectory();
-        temp=crypto.randomUUID()+".mp4";
-        file=await folder.getFileHandle(temp,{create:true});
+        folder=await cacheFolder(true);
+        const path=(navigator.locks?"Render ":"")+crypto.randomUUID()+".mp4";
+        file=await folder.getFileHandle(path,{create:true});
+        temp=path;
       }
       if(job.cancel) throw new DOMException("Canceled","AbortError");
       const source=await this.music.prepare(index,track);
@@ -370,12 +408,8 @@ export class Video {
         temp=null;
       }
       this.show(preview?"Preview ready · export uses the same view":"MP4 ready");
-    } catch(error) {
-      this.show(job.cancel || error.name==="AbortError"?"Export canceled":("Export · "+error.message).slice(0,76));
     } finally {
       if(temp) await folder.removeEntry(temp).catch(()=>{});
-      this.job=null;
-      this.redraw?.();
     }
   }
 }

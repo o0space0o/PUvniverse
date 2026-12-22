@@ -168,7 +168,7 @@ namespace star
 
     void Application::Shutdown()
     {
-        ui_.EndGuide(settings_);
+        ui_.EndGuide(settings_,true);
         if(systemsReady_) preferences::Save(settings_);
         systemsReady_ = false;
         renderer_.Shutdown();
@@ -223,7 +223,7 @@ namespace star
             UpdateSimulation(deltaTime);
             RenderOnce();
 
-            if (systemsReady_)
+            if (systemsReady_ && running_)
             {
                 ProcessActions(ui_.ConsumeActions());
             }
@@ -232,15 +232,8 @@ namespace star
 
     void Application::UpdateSimulation(float deltaTime)
     {
-        if (ui_.Guiding() && !guidePose_)
-            guidePose_=FlightSnapshot{camera_,universe_,settings_,universeTime_,{}};
-        if (!ui_.Guiding() && guidePose_) {
-            camera_=guidePose_->camera;
-            universe_=guidePose_->universe;
-            universeTime_=guidePose_->time;
-            guidePose_.reset();
-        }
-        const bool active = !settings_.paused;
+        ui_.UpdateGuide(settings_,deltaTime);
+        const bool active = !settings_.paused && !ui_.GuidePaused();
         if (active)
         {
             universeTime_ += deltaTime * settings_.motionSpeed;
@@ -257,16 +250,31 @@ namespace star
             flightInput_.boost = held(VK_SHIFT);
         }
 
-        camera_.Update(deltaTime, settings_, flightInput_);
+        if (!ui_.GuidePaused()) camera_.Update(deltaTime, settings_, flightInput_, universe_, static_cast<float>(universeTime_));
         universe_.Configure(settings_);
-        universe_.Update(deltaTime, settings_.palette, camera_.position);
+        // Freeze the regional blend while paused, but still apply explicit palette edits.
+        universe_.Update(active ? deltaTime : 0.0f, settings_.palette, camera_.position);
+    }
+
+    void Application::StopRendering(const wchar_t* reason)
+    {
+        // Stop submitting work to a failed device, including during modal resize.
+        running_ = false;
+        systemsReady_ = false;
+        MessageBoxW(window_, reason, kWindowTitle, MB_OK | MB_ICONERROR);
+        if (window_) DestroyWindow(window_);
     }
 
     void Application::RenderOnce()
     {
         if (!systemsReady_ || graphics_.Width() == 0 || graphics_.Height() == 0) return;
 
-        renderer_.RenderFrame(graphics_, settings_, camera_, universe_, static_cast<float>(universeTime_));
+        std::wstring error;
+        if (!renderer_.RenderFrame(graphics_, settings_, camera_, universe_, static_cast<float>(universeTime_), error))
+        {
+            StopRendering(error.c_str());
+            return;
+        }
 
         graphics_.CaptureFrame();
         UiFrame frame;
@@ -280,7 +288,11 @@ namespace star
         ui_.Draw(graphics_, settings_, frame, uiDelta_);
 
         if (openingProgress_ < 1.f) graphics_.DrawExpansion(openingProgress_, !ui_.ParticleMotionEnabled());
-        graphics_.Present(true);
+        if (FAILED(graphics_.Present(true)))
+        {
+            StopRendering(L"Graphics output was interrupted. Restart PUvniverse to resume.");
+            return;
+        }
         if (!musicStarted_ && openingProgress_ >= .05f) {
             musicStarted_=true;
             ui_.StartMusic();
@@ -366,8 +378,8 @@ namespace star
     void Application::PointToSystem(SystemKind kind)
     {
         const bool pair = kind == SystemKind::binaryStar;
-        const Vec3 offset = universe_.FindTarget(camera_, static_cast<float>(universeTime_), kind);
-        camera_.PointAt(offset);
+        const auto target = universe_.FindTarget(camera_, static_cast<float>(universeTime_), kind);
+        camera_.PointAt(target,kind);
         ui_.ShowToast(pair ? L"Pointing at a binary star" : L"Pointing at a black hole", true);
     }
 
@@ -577,8 +589,7 @@ namespace star
         ui_.ReleaseTarget();
         if (!graphics_.Resize(width, height))
         {
-            MessageBoxW(window_, L"Could not resize the rendering surface.", kWindowTitle, MB_OK | MB_ICONERROR);
-            PostMessageW(window_, WM_CLOSE, 0, 0);
+            StopRendering(L"Could not resize the rendering surface.");
             return;
         }
         if (inSizeMove_ && !IsIconic(window_))

@@ -308,9 +308,9 @@ namespace star
         return CreateD2DTarget(error);
     }
 
-    void Graphics::Present(bool vsync)
+    HRESULT Graphics::Present(bool vsync)
     {
-        swapChain_->Present(vsync ? 1 : 0, 0);
+        return swapChain_->Present(vsync ? 1 : 0, 0);
     }
 
     void Graphics::SetMenuLighting(ID3D11ShaderResourceView* light, ID3D11ShaderResourceView* sky, float gain)

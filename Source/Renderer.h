@@ -18,7 +18,7 @@ namespace star
         void Shutdown();
         void ResetClouds();
 
-        void RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime);
+        bool RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, std::wstring& error);
 
         bool MovieTargets(Graphics& graphics, std::wstring& error);
         void MovieFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe,
@@ -43,7 +43,6 @@ namespace star
             float tuning[4];
             int32_t counts[4];
             int32_t counts2[4];
-            float cloudFrames[7][3][4];
             float shutterRotation[4];
             float shutterTravel[4];
             float binaryCenters[kSystemSlots][4];
@@ -85,8 +84,6 @@ namespace star
         {
             uint32_t width = 0;
             uint32_t height = 0;
-            uint32_t volumeWidth = 0;
-            uint32_t volumeHeight = 0;
             Target2D stars;
             Target2D volume;
             Target2D scene;
@@ -97,12 +94,13 @@ namespace star
         };
 
         bool CreateAtlas(Graphics& graphics, std::wstring& error);
-        bool CreateCloudBuffer(Graphics& graphics, std::wstring& error);
-        void PrepareClouds(const Settings& settings, const Camera& camera, float time, FrameConstants& constants);
+        bool EnsureCloudBuffer(Graphics& graphics, Quality quality, std::wstring& error);
+        void PrepareClouds(const Settings& settings, const Camera& camera, FrameConstants& constants);
         bool CreateConstantBuffers(Graphics& graphics, std::wstring& error);
         bool CreateTarget(uint32_t width, uint32_t height, DXGI_FORMAT format, bool shaderResource, Target2D& target);
         bool CreateSceneTargets(Graphics& graphics, uint32_t width, uint32_t height, float volumeScale, SceneTargets& targets, std::wstring& error);
         void ReleaseSceneTargets(SceneTargets& targets);
+        bool EnsureVolumeTarget(SceneTargets& targets, float scale, std::wstring& error);
         bool EnsureWindowTargets(Graphics& graphics, const Settings& settings, std::wstring& error);
 
         void BuildFrameConstants(const Settings& settings, const Camera& camera, const Universe& universe, float universeTime, float pixelScale, uint32_t viewportWidth, uint32_t viewportHeight, FrameConstants& constants) const;
@@ -115,14 +113,15 @@ namespace star
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> atlasSrv_;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> cloudSites_;
         Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> cloudOutput_;
+        Quality cloudCapacity_ = Quality::count;
         Quality cloudQuality_ = Quality::count;
-        WorldPosition cloudAnchor_ = kStartPosition;
+        int cloudBase_[3] = { 0, 0, 0 };
+        bool cloudValid_ = false;
         Microsoft::WRL::ComPtr<ID3D11Buffer> frameBuffer_;
         Microsoft::WRL::ComPtr<ID3D11Buffer> postBuffer_;
         Microsoft::WRL::ComPtr<ID3D11Buffer> bloomBuffer_;
 
         SceneTargets windowTargets_;
-        float windowVolumeScale_ = 0.0f;
         bool windowTargetsValid_ = false;
     };
 }

@@ -1,12 +1,13 @@
 import { GuideClip } from "./Video.js";
-import { frameStage } from "./Layout.js";
+import { bounds, frameStage } from "./Layout.js";
 import tour from "./Shared/Tour.js";
 import controls from "./Shared/Controls.js";
 import hints from "./Shared/Guide.js";
 import {action,group,ink,pageFor} from "./Portals.js";
 import {Chillzone} from "./Shared/Chillzone.js";
 
-const stepSeconds=5.6;
+const stepSeconds=5.6, returnSeconds=.25;
+const deck=page=>Number(!["","Camera","Music","Electron","Video"].includes(page));
 
 function program() {
   const steps=[];
@@ -20,8 +21,8 @@ function program() {
 }
 
 export class Guide {
-  constructor(main,scene,portals,settings,reduced,saveScene,invalidate,show,busy) {
-    Object.assign(this,{main,scene,portals,settings,reduced,saveScene,invalidate,show,busy});
+  constructor(main,scene,portals,settings,reduced,prepareGuide,invalidate,show,busy) {
+    Object.assign(this,{main,scene,portals,settings,reduced,prepareGuide,invalidate,show,busy});
     this.steps=program();
     const card=this.card=document.createElement("section");
     card.id="tour";
@@ -36,12 +37,13 @@ export class Guide {
     card.append(this.heading,this.description,this.track);
     const buttons=group(card,5);
     buttons.style.gridTemplateColumns="repeat(4,minmax(0,1fr)) 80px";
-    this.back=action(buttons,"Back",()=>this.visit(this.index-1));
+    this.back=action(buttons,"Back",()=>this.step(-1));
     this.hold=action(buttons,"Pause",()=>{
       this.paused=!this.paused;
       this.hold.firstChild.textContent=this.paused?"Play":"Pause";
+      this.invalidate();
     });
-    this.forward=action(buttons,"Next",()=>this.visit(this.index+1));
+    this.forward=action(buttons,"Next",()=>this.step(1));
     action(buttons,"Exit",()=>this.stop());
     this.recordButton=action(buttons,"Record 4K",()=>this.record());
     this.recordButton.classList.add("capture");
@@ -53,12 +55,17 @@ export class Guide {
   }
 
   async record() {
+    if(this.returning?.exit) return;
     if (this.clip) return this.endClip(this.clip, "Recording canceled");
     if (this.busy()) return this.show("Finish the current export first");
     // Start the whole explanation, even when Record is pressed halfway through.
     this.paused=true;
     this.hold.firstChild.textContent="Play";
     this.visit(this.index);
+    if(this.returning) {
+      this.returning.capture=true;
+      return;
+    }
     const clip=this.clip=new GuideClip(stepSeconds);
     this.scene.title.inert=true;
     this.card.dataset.capturing="true";
@@ -69,17 +76,8 @@ export class Guide {
       await clip.prepare();
       if(this.clip!==clip) return;
       this.portals.panels.forEach(panel=>panel.settle());
-      const room=this.scene.chillzone;
-      if (!this.scene.zone.hidden) {
-        room.trip=null;
-        room.page=this.steps[this.index].leaf;
-        room.liveOpen=room.page===0;
-        room.leaf=0;
-        room.shift=null;
-        room.spreadPhase=0;
-      }
-      this.resumeScene=this.saveScene();
-      this.startCloudTime=this.settings.cloudTime;
+      const step=this.steps[this.index];
+      if(step.page==="Room") this.scene.chillzone.showLesson(step.leaf,false);
       this.recording=true;
       frameStage(this.main,true);
       this.invalidate();
@@ -103,9 +101,6 @@ export class Guide {
     if (this.recording) {
       frameStage(this.main,false,true);
       this.recording=false;
-      this.settings.cloudTime=this.startCloudTime;
-      this.resumeScene();
-      this.resumeScene=null;
     }
     this.scene.title.inert=false;
     this.clip=null;
@@ -117,12 +112,23 @@ export class Guide {
   }
 
   toggle() {
-    if(this.restore) return this.stop();
+    if(this.restore || this.transfer?.opening) return this.stop();
+    if (!this.reduced.matches && this.settings.portalSpeed>0 && !this.scene.chrome.hidden && !this.scene.transition) {
+      this.transfer={opening:true,sides:2,phase:0};
+      this.invalidate();
+      return;
+    }
+    this.start();
+  }
+
+  start() {
     const {scene,settings,portals}=this;
     const saved=structuredClone(settings), states=portals.panels.map(p=>p.snapshot());
     const room=scene.chillzone, wasRoom=!scene.zone.hidden;
     const position=[document.body.scrollLeft,document.body.scrollTop];
-    const restoreScene=this.saveScene();
+    // Only undo temporary controls. Flight, stars and cloud motion continue from here.
+    delete saved.cloudTime;
+    const restoreInput=this.prepareGuide();
     const startFocus=document.activeElement;
     const demo=new Chillzone(scene.zone,"");
     demo.liveList.id="guide-live-list";
@@ -157,45 +163,95 @@ export class Guide {
       this.card.hidden=true;
       delete settings.touring;
       Object.assign(settings,saved);
-      restoreScene();
+      restoreInput();
       portals.panels.forEach((p,i)=>p.restore(states[i]));
       document.body.scrollTo(...position);
       startFocus?.focus?.({preventScroll:true});
     };
+    delete this.card.dataset.side;
     settings.touring=true;
-    this.visit(0);
+    this.visit(0,true);
+    if (!this.reduced.matches && settings.portalSpeed>0) this.transfer={sides:2,phase:-1};
     this.forward.focus({preventScroll:true});
   }
 
-  stop() {
-    if(!this.restore) return;
+  stop(immediate=false) {
+    if(!this.restore) {
+      this.transfer=null;
+      this.invalidate();
+      return;
+    }
     if(this.clip) this.endClip(this.clip);
-    this.reset?.();
-    this.reset=null;
+    if(!immediate && !this.reduced.matches && this.base!=null && this.wave) {
+      // Use the same easing as Next, even if the visitor pauses midway through a lens demo.
+      this.returning??={elapsed:0,from:this.wave};
+      this.returning.exit=true;
+      this.invalidate();
+      return;
+    }
+    this.clearEffect();
     this.restore();
+    this.transfer=!this.reduced.matches && this.settings.portalSpeed>0 && !this.scene.chrome.hidden ?
+      {sides:this.card.dataset.side==="0"?2:1,phase:-1} : null;
     this.restore=null;
     this.invalidate();
   }
 
-  visit(index) {
-    if(this.clip) return;
+  step(direction) {
+    const next=(this.returning?.index ?? this.transfer?.next ?? this.index)+direction;
+    this.visit(this.returning ? Math.min(next,this.steps.length-1) : next);
+  }
+
+  clearEffect() {
+    this.returning=null;
+    if(this.wave) this.effect(0);
+    // A native range input can only restore the closest tick. Keep the
+    // original setting exactly, including values imported between ticks.
+    if(this.base!=null) this.settings[this.field]=this.initial;
+    this.base=null;
+    this.wave=0;
+  }
+
+  visit(index,immediate=false) {
+    if(this.clip || this.returning?.exit) return;
     if(index>=this.steps.length) return this.stop();
-    this.reset?.();
-    this.reset=null;
-    this.index=Math.max(0,index);
+    index=Math.max(0,index);
+    // Keep the current lesson and its controls mounted until the effect
+    // reaches home. Rapid navigation retargets the same return in progress.
+    if(!immediate && !this.reduced.matches && (this.returning || this.wave)) {
+      this.returning??={elapsed:0,from:this.wave};
+      this.returning.index=index;
+      this.returning.capture=false;
+      this.invalidate();
+      return;
+    }
+    // A cross-deck step needs the old mask until the last grains reach
+    // the Guide button. Swap at the midpoint and assemble the new mask.
+    if (!immediate && this.index!==index && !this.reduced.matches && this.settings.portalSpeed>0) {
+      const current=this.steps[this.index]?.page, next=this.steps[index].page;
+      const sides=deck(current)!==deck(next) ? 3 : (current==="Room")!==(next==="Room") ? 2 : 0;
+      if (sides) {
+        this.transfer={sides,phase:Math.max(0,this.transfer?.phase ?? 0),next:index};
+        this.invalidate();
+        return;
+      }
+    }
+    this.transfer=null;
+    this.clearEffect();
+    this.index=index;
     const {title,help,leaf,page,id}=this.steps[this.index];
     const {scene,settings}=this;
     const room=page==="Room";
     scene.zone.hidden=!room;
     scene.universe.hidden=room;
-    const side=Number(!["","Camera","Music","Electron","Video"].includes(page));
+    const side=deck(page);
     const panel=this.portals.panels[side];
     if(room) {
-      const demo=scene.chillzone;
-      demo.trip=null;
-      demo.room.capacity(leaf===1?8:1);
-      if(demo.page!==leaf) demo.go(leaf);
-    } else panel.visit(page==="Sky"?"":page,leaf);
+      scene.chillzone.showLesson(leaf,!immediate && !this.reduced.matches);
+    } else {
+      panel.visit(page==="Sky"?"":page,leaf);
+      if (immediate && this.card.dataset.side!==undefined) panel.settle();
+    }
     this.card.dataset.side=String(side);
     this.heading.textContent=title+"  ·  "+(this.index+1)+" / "+this.steps.length;
     this.description.textContent=help;
@@ -209,50 +265,95 @@ export class Guide {
   }
 
   update(dt) {
-    if(!this.restore) return;
+    const move=this.transfer;
+    if (move) {
+      const pace=this.reduced.matches || !this.settings.portalSpeed ? 0 : Math.max(1,this.settings.portalSpeed);
+      const change=pace ? dt*pace/.34 : 1;
+      this.invalidate();
+      if (move.opening || move.next!==undefined) {
+        move.phase=Math.min(1,move.phase+change);
+        if (move.phase===1) {
+          if (move.opening) return this.start();
+          this.visit(move.next,true);
+          if (pace) this.transfer={sides:move.sides,phase:-1};
+        }
+        return;
+      }
+      move.phase=Math.min(0,move.phase+change);
+      if (move.phase===0) this.transfer=null;
+    }
+    if (!this.restore) return;
+    const pending=this.returning;
+    if(pending) {
+      pending.elapsed+=dt;
+      const t=this.reduced.matches ? 1 : Math.min(1,pending.elapsed/returnSeconds);
+      // Toggles and presets already animate. Restore once without cycling
+      // through intermediate colors. Sliders and the grip ease all the way.
+      if(this.wave) this.effect(this.base!=null || this.field==="moveMenu" ?
+        pending.from*(1-t*t*(3-2*t)) : 0);
+      if(t<1) return;
+      this.returning=null;
+      if(pending.exit) return this.stop(true);
+      if(pending.capture) return this.record();
+      return this.visit(pending.index);
+    }
+    if(this.paused && !this.recording) return;
     if(this.recording) {
       this.elapsed=this.clip.index*this.clip.dt;
       this.recordButton.firstChild.textContent="Recording 4K · "+Math.round(100*(this.clip.index+1)/this.clip.length)+"% · Cancel";
-    } else if(!this.paused) this.elapsed+=dt;
+    } else this.elapsed+=dt;
     const t=this.elapsed;
     this.progress=this.recording ? (this.clip.index+1)/this.clip.length : Math.min(1,t/stepSeconds);
     if(t>=stepSeconds) return this.visit(this.index+1);
-    const id=this.field;
-    if(!id || t<.82) return;
+    if(!this.field || t<.82) return;
     // Show one stable alternate value without a moving sweep under reduced motion.
-    const wave=this.reduced.matches ? Number(t>=1.6 && t<4.2) : Math.sin(Math.PI*Math.min(1,(t-.82)/4.3))**2;
+    const phase=(t-.82)/4.3;
+    const wave=this.reduced.matches ? Number(t>=1.6 && t<4.2) : phase<1 ? Math.sin(Math.PI*phase)**2 : 0;
+    this.effect(wave);
+  }
+
+  travel(rows) {
+    const move=this.transfer;
+    if (!move?.phase || this.recording) return;
+    const target=bounds(this.scene.title.querySelector(".guide-link"));
+    const dock=Number(this.card.dataset.side);
+    for(let i=0;i<2;++i) {
+      if (!(move.sides & (1<<i))) continue;
+      const panel=i===0 ? this.main.querySelector("#flight") :
+        this.scene.zone.hidden ? this.scene.universe : this.scene.chillzone.controls;
+      const b=bounds(!this.restore || i===dock ? panel : this.card);
+      if (!b.width || !b.height) continue;
+      rows[i]={row:[0,0,0,0],x:b.left-2,y:b.top-2,width:b.width+4,height:b.height+4,
+        xEnd:target.left+target.width/2,yEnd:target.top+target.height/2,
+        progress:move.phase,zone:i?2:-2};
+    }
+  }
+
+  effect(wave) {
+    const id=this.field;
     if(id==="moveMenu") {
-      this.scene.panels.demo=wave;
-      this.reset=()=>{this.scene.panels.demo=0;};
+      this.scene.panels.demo=this.wave=wave;
     } else if(id==="spread") {
-      this.scene.chillzone.setSpread(wave>.24);
-      this.reset=()=>this.scene.chillzone.setSpread(false);
+      this.wave=Number(wave>.24);
+      this.scene.chillzone.setSpread(!!this.wave);
     } else if(id==="palette") {
-      const apply=value=>{
-        this.settings.palette=value;
-        for(const [i,b] of [...this.scene.universe.querySelectorAll(".tools-row:first-child button")].entries())
-          b.setAttribute("aria-pressed",i===value);
-      };
-      apply(wave>.73?5:wave>.25?4:this.initial);
-      this.reset=()=>apply(this.initial);
+      const value=wave>.73?5:wave>.25?4:this.initial;
+      this.settings.palette=value;
+      this.wave=Number(value!==this.initial);
+      for(const [i,b] of [...this.scene.universe.querySelectorAll(".tools-row:first-child button")].entries())
+        b.setAttribute("aria-pressed",i===value);
     } else if(id==="autoFlight") {
       const b=this.main.querySelector('[data-action="autoFlight"]');
-      this.settings.autoFlight=wave>.35 ? !this.initial:this.initial;
-      b?.setAttribute("aria-checked",this.settings.autoFlight);
-      this.reset=()=>{this.settings.autoFlight=this.initial;b?.setAttribute("aria-checked",this.initial);};
+      this.wave=Number(wave>.35);
+      // Demonstrate the switch without giving a stationary camera a lasting velocity.
+      b?.setAttribute("aria-checked",this.wave ? !this.initial : this.initial);
     } else {
       const slider=document.getElementById(id);
       if(!slider) return;
-      if(!this.reset) {
-        this.base=slider.valueAsNumber;
-        this.reset=()=>{
-          slider.value=this.base;
-          slider.dispatchEvent(new Event("input"));
-          this.settings[id]=this.initial;
-        };
-      }
+      this.base??=slider.valueAsNumber;
       const target=Number(slider.max)*(this.base/slider.max>.6?.19:.84);
       const value=Math.round(this.base+(target-this.base)*wave);
+      this.wave=value===this.base ? 0 : wave;
       if(value!==slider.valueAsNumber) {
         slider.value=value;
         slider.dispatchEvent(new Event("input"));

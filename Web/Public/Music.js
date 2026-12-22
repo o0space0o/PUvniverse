@@ -16,7 +16,7 @@ function timeLabel(seconds, precise) {
 export class Music {
   constructor(host) {
     this.host = host;
-    this.songs = songs.map((t,i)=>({...t,key:'song'+i}));
+    this.songs = songs.map(t=>({...t}));
     this.bundled=this.songs.slice();
     if (host) {
       this.orbit = host.querySelector(".music-orbit");
@@ -111,23 +111,55 @@ export class Music {
     return this.context;
   }
 
-  prepare(index,track=this.songs[index]) {
-    const context = this.audioContext();
+  cancelPlaybackLoad() {
+    if (this.reading && !this.reading.exporting) this.reading.controller.abort();
+    this.queued?.reject(new DOMException("Selection changed","AbortError"));
+    this.queued = null;
+  }
+
+  prepare(index, exportTrack) {
+    // A movie owns its source even if the playlist changes during export.
+    const track = exportTrack ?? this.songs[index];
     if (track.audio) return Promise.resolve(track.audio);
-    track.pending ??= (async () => {
-      let source=track.local;
+    if (track.pending && !track.pending.controller.signal.aborted) {
+      if (exportTrack) track.pending.exporting = true;
+      return track.pending.promise;
+    }
+    // Local file reads and Web Audio decodes cannot be interrupted. While
+    // one drains, keep only the latest playback request and no extra PCM.
+    if (!exportTrack && this.reading) {
+      this.cancelPlaybackLoad();
+      return new Promise((resolve,reject) => { this.queued = { resolve, reject }; });
+    }
+    const job = track.pending = { controller: new AbortController(), exporting: !!exportTrack };
+    if (!exportTrack) this.reading = job;
+    const { signal } = job.controller;
+    job.promise = (async () => {
+      const context = this.audioContext();
+      let source = track.local;
       if (!source) {
         if (!track.file) throw Error("Add the missing song first");
-        const url=new URL("./Shared/"+encodeURIComponent(track.file),import.meta.url);
-        source=await fetch(url);
+        const url = new URL("./Shared/"+encodeURIComponent(track.file),import.meta.url);
+        source = await fetch(url, { signal });
         if (!source.ok) throw Error("Could not load music");
       }
-      const audio=await context.decodeAudioData(await source.arrayBuffer());
-      track.duration=audio.duration;
-      if (track===this.songs[this.index]) track.audio=audio;
+      signal.throwIfAborted();
+      const bytes = await source.arrayBuffer();
+      signal.throwIfAborted();
+      const audio = await context.decodeAudioData(bytes);
+      signal.throwIfAborted();
+      track.duration = audio.duration;
+      if (track === this.songs[this.index]) track.audio = audio;
       return audio;
-    })().finally(()=>{delete track.pending;});
-    return track.pending;
+    })().finally(() => {
+      if (track.pending === job) delete track.pending;
+      if (this.reading !== job) return;
+      this.reading = null;
+      const next = this.queued;
+      this.queued = null;
+      if (next) next.resolve(this.prepare(this.index));
+    });
+    return job.promise;
   }
 
   replace(tracks) {
@@ -182,9 +214,9 @@ export class Music {
     this.error = "";
     this.loading = true;
     try {
-      const ready = this.prepare(this.index);
-      const resume = this.context.resume();
-      const [audio] = await Promise.all([ready, resume]);
+      await this.audioContext().resume();
+      if (attempt !== this.attempt) return;
+      const audio = await this.prepare(this.index);
       if (attempt !== this.attempt) return;
       if (this.offset >= audio.duration) this.offset = 0;
       this.startVoice(audio);
@@ -226,6 +258,7 @@ export class Music {
 
   pause() {
     this.startup?.abort();
+    this.cancelPlaybackLoad();
     this.offset = this.position;
     this.attempt++;
     this.playing = this.loading = false;
@@ -243,7 +276,9 @@ export class Music {
     else {
       const index = this.index;
       const attempt = this.attempt;
-      Promise.resolve().then(() => this.prepare(index)).catch(() => {
+      Promise.resolve().then(() => {
+        if (attempt === this.attempt) return this.prepare(this.index);
+      }).catch(() => {
         if (attempt === this.attempt && index === this.index) this.error = "Could not load music";
       });
     }

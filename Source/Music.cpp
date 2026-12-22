@@ -27,11 +27,25 @@ namespace star
         struct Track
         {
             int resource;
+            const wchar_t* key;
             const wchar_t* title;
+            float seconds;
         };
+        // Saved lists identify each recording by a permanent key, independent of order.
         constexpr Track playlist[] = {
-#define PUV_TRACK(resource, title, file) { resource, L ## title },
+#define PUV_TRACK(resource, key, title, file, ms) { resource, L ## key, L ## title, ms / 1000.0f },
+#define PUV_RETIRED(key, hash)
 #include "../Shared/Music tracks.inc"
+#undef PUV_RETIRED
+#undef PUV_TRACK
+        };
+        // Retired recordings can be relinked by adding their original audio.
+        struct Retired { const wchar_t* key; const wchar_t* digest; };
+        constexpr Retired retired[] = {
+#define PUV_TRACK(resource, key, title, file, ms)
+#define PUV_RETIRED(key, hash) { L ## key, L ## hash },
+#include "../Shared/Music tracks.inc"
+#undef PUV_RETIRED
 #undef PUV_TRACK
         };
         constexpr float tau = 2.0f * std::numbers::pi_v<float>;
@@ -40,11 +54,9 @@ namespace star
 
     namespace
     {
-        Music::Entry Builtin(size_t i)
+        Music::Entry Builtin(const Track& track)
         {
-            constexpr float seconds[]={179.592f,128.04f,142.104f,164.4f,179.544f,182.424f};
-            static_assert(std::size(seconds)==std::size(playlist));
-            return {playlist[i].title,L"song"+std::to_wstring(i),L"",playlist[i].resource,seconds[i]};
+            return {track.title, track.key, L"", track.resource, track.seconds};
         }
 
         // Local file identity travels with the playlist. Paths stay in this user profile.
@@ -84,13 +96,13 @@ namespace star
 
     Music::Music()
     {
-        for (size_t i=0;i<std::size(playlist);++i) queue_.push_back(Builtin(i));
+        for (const auto& track : playlist) queue_.push_back(Builtin(track));
     }
 
     void Music::Restore()
     {
         queue_.clear();
-        for (size_t i=0;i<std::size(playlist);++i) queue_.push_back(Builtin(i));
+        for (const auto& track : playlist) queue_.push_back(Builtin(track));
         ChangeTrack(0);
     }
 
@@ -183,9 +195,12 @@ namespace star
             if (a==std::string::npos || b==std::string::npos || b<=a+1 || b-a>10 || b+1>=line.size() ||
                 line.size()>1200 || line.find_first_not_of("0123456789",a+1)!=b || list.size()>=1000) return false;
             std::wstring key(line.begin(),line.begin()+a);
-            if (key.size()==5 && key.starts_with(L"song") && key[4]>=L'0' && key[4]<L'0'+std::size(playlist)) {
-                list.push_back(Builtin(key[4]-L'0'));
+            const auto song = std::find_if(std::begin(playlist), std::end(playlist),
+                [&](const Track& track) { return key == track.key; });
+            if (song != std::end(playlist)) {
+                list.push_back(Builtin(*song));
             } else {
+                for (const auto& old : retired) if (key == old.key) key = old.digest;
                 if (key.size()!=64 || key.find_first_not_of(L"0123456789abcdef")!=std::wstring::npos) return false;
                 wchar_t title[260]{};
                 if (!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,line.c_str()+b+1,-1,title,260) ||

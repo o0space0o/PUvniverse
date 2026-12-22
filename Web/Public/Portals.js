@@ -206,6 +206,7 @@ export class Portals {
         } else {
           for (const [,id,label,min,max] of list.filter((_,i)=>pageFor(name,i)===leaf)) {
             const format = v=>id==="exposure" ? (v>=0?"+":"")+v.toFixed(2)+" EV" :
+              id==="dust" ? (v>0.0005?"+":"")+v.toFixed(2) :
               id==="overlayOpacity" || max===1 ? Math.round(100*v)+"%" : v.toFixed(2)+(id==="bloom"?"":"×");
             makeSlider(body,id,label,min,max,format,["motionSpeed","exposure","bloom"].includes(id));
           }

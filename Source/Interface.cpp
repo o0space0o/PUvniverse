@@ -91,6 +91,10 @@ namespace star
             return sequence;
         }();
         constexpr float kSliderRowStride = 64.0f;
+        float SliderRowHeight(const Option& option)
+        {
+            return kSliderRowStride + (option.member == &Settings::dust ? 12.0f : 0.0f);
+        }
 
         float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
         float Lerp(float a, float b, float t) { return a + (b - a) * t; }
@@ -212,7 +216,10 @@ namespace star
 
     void Interface::ClearTargetCacheIfNeeded(ID2D1RenderTarget* target)
     {
-        if (cachedTarget_ == target) return;
+        // Color picking creates many distinct brushes. Evict only between frames,
+        // before any draw operation can hold a pointer into this cache.
+        constexpr size_t maxCachedBrushes = 4096;
+        if (cachedTarget_ == target && brushes_.size() <= maxCachedBrushes) return;
         cachedTarget_ = target;
         brushes_.clear();
     }
@@ -381,7 +388,7 @@ namespace star
             if (roomActive) {
                 const auto room=D2D1::RectF(gx+12,gy+48,viewWidth_-gx,viewHeight_-gy);
                 const float edge=drawLeft?docks_[0].bounds.right:Guiding()?gx+350:0;
-                lessonReady_=panel.Draw(rt,room,dpiScale_,settings.overlayOpacity,settings.portalSpeed,fullscreen_,edge);
+                lessonReady_=panel.Draw(rt,room,dpiScale_,settings.overlayOpacity,Guiding() && settings.portalSpeed>0 ? std::max(1.f,settings.portalSpeed) : settings.portalSpeed,fullscreen_,edge);
                 if(lessonReady_) {
                     panel.Decorate(menu);
                     chromeRects_.push_back(panel.Bounds());
@@ -408,11 +415,15 @@ namespace star
             orbit_.Advance(deltaTime,music_,particleMotion_,settings);
             electron=DrawMusic(rt,deltaTime);
         }
-        if(Guiding()) DrawGuide(graphics,rt,settings,deltaTime);
+        if (Guiding()) {
+            DrawGuide(graphics,rt,settings,deltaTime);
+            GuideTravel(menu,demoRoom_>=-1);
+        } else if (!viewer && !settings.hideInterface && menuPhase_==0) GuideTravel(menu,showingRoom_);
+        if (!viewer) DrawControlOrbit(rt,deltaTime);
         if (!recordingScene_ && !viewer) {
             DrawToast(rt,deltaTime,settings);
-            DrawTooltip(graphics,rt,settings.overlayOpacity);
-            DrawControlOrbit(rt,deltaTime);
+            if (!Guiding() && !startingGuide_) DrawTooltip(graphics,rt,settings.overlayOpacity);
+
             if(quick_) DrawQuick(rt,settings);
             if(const auto* active=FindWidget(keyFocus_))
                 StrokeRounded(rt,Inset(active->rect,1,1),8,Rgba(kCyan,.85f),1.3f);
@@ -431,10 +442,30 @@ namespace star
         }
     }
 
-    void Interface::EndGuide(Settings& settings)
+    Settings Interface::GuideDefaults(const Settings& live) const
     {
-        if(!Guiding()) return;
-        settings=*beforeTour_;
+        // Preferences belong to the tour. The simulation clock belongs to the flight.
+        auto saved=*beforeTour_;
+        saved.cloudTime=live.cloudTime;
+        return saved;
+    }
+
+    void Interface::EndGuide(Settings& settings,bool immediate)
+    {
+        startingGuide_=false;
+        if (!Guiding()) {transferPhase_=0;return;}
+        if (!immediate && particleMotion_ && guideWave_>0 && tour[tourStep_].member) {
+            // Leave a moving lens or slider on screen until its normal return finishes.
+            if (pendingStep_<0) {
+                returnTime_=0;
+                returnWave_=guideWave_;
+            }
+            pendingStep_=int(tour.size());
+            transferPhase_=0;
+            transferSides_=0;
+            return;
+        }
+        settings=GuideDefaults(settings);
         clip_.Cancel();
         demoMove_=0;
         beforeTour_.reset();
@@ -442,57 +473,179 @@ namespace star
         demoRoom_=-2;
         lesson_.Close();
         hotId_=capturedId_=0;
+        controlOrbit_.age=kControlOrbitDuration;
+        pendingStep_=-1;
+        transferSides_=tour[tourStep_].page<ColorsPage?2:1;
+        transferPhase_=particleMotion_ && settings.portalSpeed>0 ? -1.f : 0.f;
     }
 
-    void Interface::Visit(int index,Settings& s)
+    void Interface::Visit(int index, Settings& s)
     {
-        if(index>=int(tour.size())) { EndGuide(s);return; }
-        if(!Guiding()) {
+        if (pendingStep_==int(tour.size())) return;
+        index=std::max(0,index);
+        if (index>=int(tour.size())) { EndGuide(s); return; }
+        if (!Guiding()) {
             beforeTour_=s;
             std::copy_n(navigation_,2,restoreMenu_);
             navigation_[0].query.clear();
             navigation_[1].query.clear();
             holdTour_=!particleMotion_;
             editing_=-1;
+            quick_=false;
+            menuPhase_=0;
+            EnterStep(index,s);
+            // The guide card arrives on the side opposite the active controls.
+            if (!recordingScene_ && particleMotion_ && s.portalSpeed>0) {
+                transferSides_=tour[index].page<ColorsPage?2:1;
+                transferPhase_=-1;
+            }
+            return;
         }
-        s=*beforeTour_;
+        if (!particleMotion_ || recordingScene_) {
+            pendingStep_=-1;
+            transferPhase_=0;
+            EnterStep(index,s);
+            return;
+        }
+        if (pendingStep_<0) {
+            returnTime_=0;
+            returnWave_=guideWave_;
+            transferPhase_=0;
+        }
+        pendingStep_=index;
+        const auto page=tour[index].page;
+        const auto current=tour[tourStep_].page;
+        const bool changedSide=(page<ColorsPage)!=(current<ColorsPage);
+        const bool changedRoom=(page==RoomPage)!=(current==RoomPage);
+        transferSides_=s.portalSpeed<=0 ? 0 : changedSide ? 3 : changedRoom ? 2 : 0;
+        if (!transferSides_ && !returnWave_) EnterStep(index,s);
+    }
+
+    void Interface::EnterStep(int index, Settings& s)
+    {
+        s=GuideDefaults(s);
         s.hideInterface=false;
-        demoMove_=0;
-        tourTime_=0;
-        tourStep_=std::max(0,index);
-        const auto& step=tour[tourStep_];
+        pendingStep_=-1;
+        demoMove_=guideWave_=tourTime_=0;
+        controlOrbit_.age=kControlOrbitDuration;
+        tourStep_=index;
+        const auto& step=tour[index];
+        const bool wasRoom=demoRoom_>=-1;
         demoRoom_=step.page==RoomPage?step.leaf:-2;
-        if(demoRoom_>=-1) {
+        if (demoRoom_>=-1) {
+            if (!wasRoom) lessonReady_=false;
             lesson_.Open(window_,demoRoom_);
             return;
         }
         lesson_.Close();
         const int page=step.page==SkyPage?Home:step.page;
-        int side=step.page>=ColorsPage;
+        const int side=step.page>=ColorsPage;
         auto& nav=navigation_[side];
+        if (nav.elapsed<1 && nav.target==page && nav.nextLeaf==step.leaf && !recordingScene_) return;
         nav.elapsed=1;
-        if(nav.page!=page || nav.leaf[page]!=step.leaf) Navigate(side,page,step.leaf);
-        else {nav.target=page;nav.nextLeaf=step.leaf;}
+        nav.swapped=true;
+        nav.target=nav.page;
+        nav.nextLeaf=nav.leaf[nav.page];
+        if (nav.page==page && nav.nextLeaf==step.leaf) return;
+        if (recordingScene_ || transferPhase_>0 || !particleMotion_) {
+            nav.page=nav.target=page;
+            nav.leaf[page]=nav.nextLeaf=step.leaf;
+        } else {
+            const bool subpage=page==nav.page;
+            Navigate(side,page,step.leaf);
+            if (subpage) {nav.level=1;nav.link=step.leaf;}
+        }
+    }
+
+    void Interface::ApplyLesson(Settings& s, float wave)
+    {
+        const auto& step=tour[tourStep_];
+        const auto& saved=*beforeTour_;
+        guideWave_=step.member || step.effect!=Lesson::none ? wave : 0.f;
+        if (step.effect==Lesson::moveMenu) demoMove_=wave;
+        if (step.effect==Lesson::spread) lesson_.Spread(wave>.24f);
+        if (step.member) {
+            int id=step.member==&Settings::flightSpeed?kIdSpeed:step.member==&Settings::fieldOfView?kIdFieldOfView:
+                   step.member==&Settings::density?kIdDensity:step.member==&Settings::starRichness?kIdStars:0;
+            for (int i=0;!id && i<int(std::size(options));++i)
+                if (options[i].member==step.member) id=optionId+i;
+            const float base=saved.*step.member;
+            const float start=GetSliderNormalized(id,saved);
+            const float value=Lerp(start,start>.6f?.19f:.84f,wave);
+            if (const auto* widget=FindWidget(id); widget && !quick_) MoveSlider(*widget,value,s);
+            else SetSliderNormalized(id,value,s);
+            if (!wave) s.*step.member=base;
+        } else if (step.effect==Lesson::palette) s.palette=wave>.73f?Palette::glacier:wave>.25f?Palette::deepBlue:saved.palette;
+    }
+
+    void Interface::UpdateGuide(Settings& s, float dt)
+    {
+        if (!Guiding() && !startingGuide_ && !transferPhase_) return;
+        const float pace=particleMotion_ && s.portalSpeed>0 ? std::max(1.f,s.portalSpeed) : 0.f;
+        if (startingGuide_) {
+            transferPhase_=pace ? Clamp01(transferPhase_+dt*pace/.34f) : 1.f;
+            if (transferPhase_>=1) {
+                startingGuide_=false;
+                transferPhase_=0;
+                Visit(0,s);
+            }
+            return;
+        }
+        const bool waiting=demoRoom_>=-1 && !lessonReady_ && !lesson_.Failed();
+        if (transferPhase_<0 && !waiting) transferPhase_=pace?std::min(0.f,transferPhase_+dt*pace/.34f):0.f;
+        if (!Guiding()) return;
+        if (pendingStep_>=0) {
+            returnTime_+=dt;
+            const float t=particleMotion_?Clamp01(returnTime_/.25f):1.f;
+            const auto& lesson=tour[tourStep_];
+            if (returnWave_>0) {
+                const bool smooth=lesson.member || lesson.effect==Lesson::moveMenu;
+                ApplyLesson(s,smooth?returnWave_*(1-t*t*(3-2*t)):0);
+            }
+            if (transferSides_ && pace) transferPhase_=Clamp01(returnTime_*pace/.34f);
+            if ((returnWave_ && t<1) || (transferSides_ && pace && transferPhase_<1)) return;
+            if (pendingStep_==int(tour.size())) {EndGuide(s,true);return;}
+            EnterStep(pendingStep_,s);
+            transferPhase_=transferSides_ && pace ? -1.f : 0.f;
+            return;
+        }
+        if (waiting && !recordingScene_) return;
+        if (!holdTour_) tourTime_+=dt;
+        if (tourTime_>=5.6f) {Visit(tourStep_+1,s);return;}
+        if (!recordingScene_ && holdTour_) return;
+        if (tourTime_<.82f && !recordingScene_) return;
+        const float wave=std::sin(Clamp01((tourTime_-.82f)/4.3f)*std::numbers::pi_v<float>);
+        ApplyLesson(s,particleMotion_?(tourTime_>=5.12f?0.f:wave*wave):float(tourTime_>=1.6f && tourTime_<4.2f));
+    }
+
+    void Interface::GuideTravel(MenuTravel& menu,bool room)
+    {
+        if (transferPhase_==0 || !particleMotion_ || recordingScene_) return;
+        const int side=tour[tourStep_].page>=ColorsPage;
+        const auto* guide=FindWidget(kIdGuide);
+        if (!guide) return;
+        const float x=side?GutterX()+16:viewWidth_-GutterX()-350;
+        const float y=GutterY()+64;
+        for(int i=0;i<2;++i) {
+            if (!(transferSides_ & (1<<i))) continue;
+            auto rect=docks_[i].bounds;
+            if (Guiding() && i!=side) rect=D2D1::RectF(x,y,x+334,y+164);
+            else if (room && i==1) rect=Guiding()?lesson_.Bounds():chillzone_.Bounds();
+            if(rect.right<=rect.left || rect.bottom<=rect.top) continue;
+            auto& field=menu.portals[i];
+            field={};
+            field.bounds=Inset(rect,-2,-2);
+            field.well=(guide->rect.left+guide->rect.right)*.5f;
+            field.wellY=(guide->rect.top+guide->rect.bottom)*.5f;
+            field.phase=transferPhase_;
+            field.direction=i?1.f:-1.f;
+            menu.pages[i]={};
+        }
     }
 
     void Interface::DrawGuide(Graphics& g,ID2D1RenderTarget* rt,Settings& s,float dt)
     {
-        if(!holdTour_) tourTime_+=dt;
-        if(tourTime_>=5.6f) {Visit(tourStep_+1,s);return;}
         const auto& step=tour[tourStep_];
-        const auto& saved=*beforeTour_;
-        {
-            float wave=std::sin(Clamp01((tourTime_-.82f)/4.3f)*std::numbers::pi_v<float>);
-            wave=particleMotion_?wave*wave:float(tourTime_>=1.6f && tourTime_<4.2f);
-            if(step.effect==Lesson::moveMenu) demoMove_=wave;
-            if(step.effect==Lesson::spread) lesson_.Spread(wave>.24f);
-            if(step.member) {
-                float base=saved.*step.member;
-                float target=Lerp(step.low,step.high,base>Lerp(step.low,step.high,.6f)?.19f:.84f);
-                s.*step.member=Lerp(base,target,wave);
-            } else if(step.effect==Lesson::autoFlight) s.autoFlight=wave>.35f?!saved.autoFlight:saved.autoFlight;
-            else if(step.effect==Lesson::palette) s.palette=wave>.73f?Palette::glacier:wave>.25f?Palette::deepBlue:saved.palette;
-        }
         const float x=step.page>=ColorsPage?GutterX()+16:viewWidth_-GutterX()-350;
         const float y=GutterY()+64,alpha=std::min(.99f,s.overlayOpacity+.4f);
         const auto box=D2D1::RectF(x,y,x+334,y+(recordingScene_?120:164));
@@ -509,7 +662,7 @@ namespace star
             DrawText(rt,msg.substr(0,pos).c_str(),smallFormat_.Get(),{x+15,top,x+319,top+17},kInk);
             msg.erase(0,pos+1);
         }
-        float progress=clip_.Active()?clip_.Progress():tourTime_/5.6f;
+        float progress=clip_.Active()?clip_.Progress():Clamp01(tourTime_/5.6f);
         FillRounded(rt,{x+15,y+100,x+319,y+103},1.5f,Rgba(kInkSoft,.3f));
         if(progress>0) FillRounded(rt,{x+15,y+100,x+15+304*progress,y+103},1.5f,Rgba(kCyan));
         if(recordingScene_) return;
@@ -997,7 +1150,13 @@ namespace star
         const float thumbX = Lerp(trackLeft, trackRight, t);
         const uint32_t colorLeft = accentWarm ? 0xFFD18A : kCyan;
         const uint32_t colorRight = accentWarm ? 0xFF8B7A : kViolet;
-        if (thumbX > trackLeft + 0.5f)
+        // Signed controls fill from the centre: negative to the left, positive
+        // to the right, with - 0 + shown evenly on both sides.
+        const bool bipolar = IsDustSlider(id);
+        const float zeroX = 0.5f * (trackLeft + trackRight);
+        const float fillLeft = bipolar ? std::min(zeroX, thumbX) : trackLeft;
+        const float fillRight = bipolar ? std::max(zeroX, thumbX) : thumbX;
+        if (fillRight > fillLeft + 0.5f)
         {
             D2D1_GRADIENT_STOP stops[2] = { { 0.0f, Rgba(colorLeft, 0.96f) }, { 1.0f, Rgba(colorRight, 0.96f) } };
             ComPtr<ID2D1GradientStopCollection> collection;
@@ -1007,9 +1166,20 @@ namespace star
                 ComPtr<ID2D1LinearGradientBrush> brush;
                 if (SUCCEEDED(rt->CreateLinearGradientBrush(&props, nullptr, collection.Get(), &brush)))
                 {
-                    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(trackLeft, centerY - 2.0f, thumbX, centerY + 2.0f), 2.0f, 2.0f), brush.Get());
+                    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(fillLeft, centerY - 2.0f, fillRight, centerY + 2.0f), 2.0f, 2.0f), brush.Get());
                 }
             }
+        }
+        if (bipolar)
+        {
+            ID2D1SolidColorBrush* axis = ColorBrush(rt, 0xFFFFFF, 0.24f);
+            if (axis) rt->DrawLine(D2D1::Point2F(zeroX, centerY - 5.0f), D2D1::Point2F(zeroX, centerY + 5.0f), axis, 1.0f);
+            const auto mark = [&](const wchar_t* glyph, float cx) {
+                DrawText(rt, glyph, tooltipFormat_.Get(), {cx - 7, centerY + 12, cx + 7, centerY + 25}, kInkSoft, 0.96f);
+            };
+            mark(L"−", trackLeft);
+            mark(L"0", zeroX);
+            mark(L"+", trackRight);
         }
 
         // Thumb with halo.
@@ -1225,7 +1395,7 @@ namespace star
         const float stride=(width-12-curve)/slots;
         const size_t count = widgets_.size();
         nav.elapsed = particleMotion_ && s.portalSpeed>0 ?
-            std::min(1.f,nav.elapsed+dt*s.portalSpeed/(nav.level>=2?.42f:.70f)):1;
+            std::min(1.f,nav.elapsed+dt*(Guiding()?std::max(1.f,s.portalSpeed):s.portalSpeed)/(nav.level>=2?.42f:.70f)):1;
         if(nav.elapsed>=.5f && !nav.swapped) {
             nav.swapped=true;
             if(nav.level==3) {
@@ -1237,12 +1407,16 @@ namespace star
             }
         }
         const int page=nav.page,leaf=nav.leaf[page],perPage=PageSize(page);
-        const int total=int(std::count_if(std::begin(options),std::end(options),
-            [&](auto& item){return item.page==page;}));
+        int total=0;
+        float rowsHeight=0;
+        for(const auto& item:options) if(item.page==page) {
+            if(total/perPage==leaf) rowsHeight+=SliderRowHeight(item);
+            ++total;
+        }
         nav.count=page==MusicPage?3:std::max(1,(total+perPage-1)/perPage);
         const float start=nav.count>1?191.f:138.f;
         float height=side?kUniversePanelHeight:kFlightPanelHeight;
-        if(page) height=start+55+64.f*std::clamp(total-leaf*perPage,0,perPage);
+        if(page) height=start+55+rowsHeight;
         if(page==CameraPage && leaf) height+=188;
         if(page==MusicPage) height=leaf==0?524.f:leaf==1?472.f:487.f;
         if(page==ColorsPage) {
@@ -1391,9 +1565,11 @@ namespace star
             const auto& spec = options[i];
             if (spec.page != page || position++/PageSize(page) != leaf) continue;
             float value = s.*spec.member;
-            const auto text = i==2 ? FormatNumber(L"%+.2f EV",value) : i==3 ? FormatNumber(L"%.2f",value) : (i==1 || spec.high == 1) ? FormatNumber(L"%.0f%%",value*100) : FormatNumber(L"%.2f×",value);
+            const auto text = spec.member == &Settings::dust
+                ? (value > 0.0005f ? FormatNumber(L"%+.2f", value) : FormatNumber(L"%.2f", value))
+                : i==2 ? FormatNumber(L"%+.2f EV",value) : i==3 ? FormatNumber(L"%.2f",value) : (i==1 || spec.high == 1) ? FormatNumber(L"%.0f%%",value*100) : FormatNumber(L"%.2f×",value);
             DrawSlider(g,rt,s,optionId+i,x,y,width,spec.name,text,GetSliderNormalized(optionId+i,s),i==0 || i==2 || i==3);
-            y += 64;
+            y += SliderRowHeight(spec);
         }
         if (page == CameraPage && leaf) { DrawFlightGuide(rt,x,y+14,width,frame,opacity); y+=188; }
         if (page == MusicPage) DrawLibrary(g,rt,opacity,x,y,width,leaf);
@@ -1463,6 +1639,7 @@ namespace star
     bool Interface::HandleText(UINT message,WPARAM key,Settings& s)
     {
         if(message==WM_KILLFOCUS) {quick_=false;keyFocus_=0;}
+        if(startingGuide_ && message==WM_KEYDOWN && key==VK_ESCAPE) {EndGuide(s);return true;}
         if(message==WM_KEYDOWN && showingRoom_ && editing_<0 && !chillzone_.Typing() &&
            (key=='M' || (!Guiding() && key==VK_ESCAPE)) && GetKeyState(VK_CONTROL)>=0 &&
            GetKeyState(VK_MENU)>=0 && chillzone_.Key(key)) return true;
@@ -1475,8 +1652,8 @@ namespace star
             if(key==VK_HOME){ Visit(0,s);return true;}
             if(key==VK_END){ Visit(int(tour.size())-1,s);return true;}
             if(key==VK_ESCAPE) EndGuide(s);
-            else if(key==VK_RIGHT || key==VK_RETURN) Visit(tourStep_+1,s);
-            else if(key==VK_LEFT) Visit(tourStep_-1,s);
+            else if(key==VK_RIGHT || key==VK_RETURN) Visit(RequestedStep()+1,s);
+            else if(key==VK_LEFT) Visit(RequestedStep()-1,s);
             else if(key==VK_SPACE) holdTour_=!holdTour_;
             return true;
         }
@@ -1573,15 +1750,15 @@ namespace star
 
     void Interface::BeginGuideClip(Settings& s,const Camera& camera,const Universe& universe,double time,bool cpu)
     {
-        if(!Guiding() || clip_.Active()) return;
+        if(!Guiding() || clip_.Active() || pendingStep_>=0) return;
         if(movie_.worker.valid()) {ShowToast(L"Finish the current export first",false);return;}
         std::wstring name=L"PUvniverse - Guide "+std::to_wstring(tourStep_+1)+L" - "+tour[tourStep_].name;
         auto path=ChooseFile(window_,L"MPEG-4 video\0*.mp4\0",L"mp4",name.c_str());
         if(path.empty()) return;
         if(_wcsicmp(std::filesystem::path(path).extension().c_str(),L".mp4")) {ShowToast(L"Choose an MP4 file",false);return;}
         holdTour_=true;
-        Visit(tourStep_,s);
-        clip_.Start(*this,FlightSnapshot{camera,universe,*beforeTour_,time,{}},path,cpu);
+        // The offline recording can restart the lesson without resetting the live lens.
+        clip_.Start(*this,FlightSnapshot{camera,universe,GuideDefaults(s),time,{}},path,cpu);
     }
 
     void Interface::BeginMovie(const Settings& settings,const Camera& camera,const Universe& universe,double time,bool preview,bool cpu)
@@ -1649,7 +1826,7 @@ namespace star
             button(420,(listName_+(editing_==3?L"|":L"")).c_str(),0,1,y+28);
             button(410,L"Add track",0,2,y+71); button(411,L"Shuffle",1,2,y+71);
             button(412,L"Save",0,3,y+112); button(413,L"Import",1,3,y+112); button(414,L"Export",2,3,y+112);
-            button(415,L"Restore six songs",0,1,y+153);
+            button(415,L"Restore songs",0,1,y+153);
             button(421,L"Duplicate",0,2,y+195);
             if(!savedName_.empty()) button(422,L"Rename",1,2,y+195);
             else button(423,L"Saved lists",1,2,y+195);
@@ -1946,7 +2123,9 @@ namespace star
         const float top=content.top-19,innerX=content.left,innerWidth=content.right-innerX;
 
         // Motion toggles.
-        DrawToggle(graphics, rt, kIdAutoFlight, innerX, top + 19.0f, innerWidth, L"Auto flight", settings.autoFlight, deltaTime, settings.overlayOpacity);
+        // Show the switch action without imparting thrust to a visitor in manual flight.
+        const bool demo=Guiding() && tour[tourStep_].effect==Lesson::autoFlight && guideWave_>.35f;
+        DrawToggle(graphics, rt, kIdAutoFlight, innerX, top + 19.0f, innerWidth, L"Auto flight", settings.autoFlight!=demo, deltaTime, settings.overlayOpacity);
         DrawToggle(graphics, rt, kIdPause, innerX, top + 59.0f, innerWidth, L"Pause motion", settings.paused, deltaTime, settings.overlayOpacity);
 
         // Flight sliders.
@@ -2048,6 +2227,18 @@ namespace star
     // -----------------------------------------------------------------------
     // Slider bindings
     // -----------------------------------------------------------------------
+    bool Interface::IsDustSlider(int id)
+    {
+        const int index = id - optionId;
+        return index >= 0 && index < int(std::size(options)) && options[index].member == &Settings::dust;
+    }
+
+    float Interface::DustValue(float normalized)
+    {
+        // Count integer ticks from the centre for exact zero and signed hundredths.
+        return (std::round(Clamp01(normalized) * kDustSteps) - kDustSteps * 0.5f) / 100.0f;
+    }
+
     float Interface::GetSliderNormalized(int id, const Settings& settings) const
     {
         if (id >= optionId && id < optionId + int(std::size(options))) {
@@ -2071,7 +2262,9 @@ namespace star
         t = Clamp01(t);
         if (id >= optionId && id < optionId + int(std::size(options))) {
             const auto& spec = options[id-optionId];
-            settings.*spec.member = Lerp(spec.low,spec.high,t);
+            settings.*spec.member = spec.member == &Settings::dust
+                ? DustValue(t)
+                : Lerp(spec.low,spec.high,t);
             return;
         }
         switch (id)
@@ -2089,7 +2282,7 @@ namespace star
         const float left = widget.rect.left + 9.0f;
         const float right = widget.rect.right - 9.0f;
         const float start = GetSliderNormalized(widget.id, settings);
-        const float finish = Clamp01(value);
+        float finish = Clamp01(value);
         if (widget.id == kIdMusicSeek)
         {
             if (capturedId_ == kIdMusicSeek) musicScrub_ = finish;
@@ -2102,6 +2295,7 @@ namespace star
             return;
         }
         SetSliderNormalized(widget.id, finish, settings);
+        if (IsDustSlider(widget.id)) finish = GetSliderNormalized(widget.id, settings);
         if (std::abs(start - finish) < 0.0001f) return;
         const float y = (widget.rect.top + widget.rect.bottom) * 0.5f;
         const bool warm = widget.id == optionId || widget.id == optionId+2 || widget.id == optionId+3;
@@ -2136,13 +2330,17 @@ namespace star
             return;
         }
         if (id==kIdGuide || id==653) {
-            if(Guiding()) EndGuide(settings);
-            else Visit(0,settings);
+            if(Guiding() || startingGuide_) EndGuide(settings);
+            else if (particleMotion_ && settings.portalSpeed>0 && !settings.hideInterface && menuPhase_==0) {
+                startingGuide_=true;
+                transferSides_=2;
+                transferPhase_=0;
+            } else Visit(0,settings);
             return;
         }
         if(Guiding() && id>=650 && id<=652) {
             if(id==651) holdTour_=!holdTour_;
-            else Visit(tourStep_+id-651,settings);
+            else Visit(RequestedStep()+id-651,settings);
             return;
         }
         if (id > portalId && id <= portalId+9) {
@@ -2317,6 +2515,7 @@ namespace star
         pointY_ = y;
         if (!capturedId_) hotId_ = HitTestWidget(x, y);
         const Widget* widget = FindWidget(capturedId_ ? capturedId_ : hotId_);
+        if(!widget || !IsDustSlider(widget->id)) dustWheelDelta_ = 0;
         if(quick_) {quick_=false;return true;}
         if (navigation_[0].page==MusicPage && navigation_[0].leaf[MusicPage]!=1 && navigation_[0].query.empty()
             && Contains(docks_[0].content,x,y) && FindWidget(gripId)) {
@@ -2324,6 +2523,15 @@ namespace star
         }
         if (!widget || widget->type != WidgetType::slider) return capturedId_ || IsOverChrome(x, y);
 
+        if (IsDustSlider(widget->id))
+        {
+            // High-resolution wheels can deliver a notch in several messages.
+            dustWheelDelta_ += wheelDelta;
+            const int ticks = dustWheelDelta_ / WHEEL_DELTA;
+            dustWheelDelta_ %= WHEEL_DELTA;
+            if (ticks) MoveSlider(*widget, GetSliderNormalized(widget->id, settings) + float(ticks) / kDustSteps, settings);
+            return true;
+        }
         const float notches = static_cast<float>(wheelDelta) / WHEEL_DELTA;
         if (widget->id == kIdMusicSeek && music_.Duration() > 0.0f)
         {

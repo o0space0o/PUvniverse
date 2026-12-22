@@ -35,7 +35,7 @@ namespace star
         bool Initialize(HWND window, uint32_t width, uint32_t height, bool cpuRendering, std::wstring& error);
         void Shutdown();
         bool Resize(uint32_t width, uint32_t height);
-        void Present(bool vsync);
+        HRESULT Present(bool vsync);
         void DrawParticleInterface(float dpi, float time, const MenuTravel& menu, const D2D1_RECT_F& electron,
             const std::array<float, 16>& electronFrame);
         void CaptureFrame();

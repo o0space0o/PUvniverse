@@ -44,7 +44,8 @@ FullscreenVaryings FullscreenVS(uint vertexId : SV_VertexID)
 
 float3 LinearToSrgb(float3 c)
 {
-    return pow(max(c, 0.0), 1.0 / 2.2);
+    c = max(c, 0.0);
+    return lerp(12.92 * c, 1.055 * pow(c, 1.0 / 2.4) - 0.055, step(0.0031308, c));
 }
 
 float Hash21(float2 p)
@@ -61,7 +62,12 @@ float3 SampleEnvironment(float2 uv)
     const float4 volume = SourceB.SampleLevel(LinearClamp, uv, 0);
     // Cardelli, Clayton & Mathis (1989), R_V = 3.1, at 650, 550 and 440 nm.
     const float3 extinction = float3(0.82747, 0.99885, 1.32452);
-    const float3 tau = max(volume.a, 0.0) * extras.z * extinction;
+    // Fine lanes retain their contrast. Gradually limit overlapping columns
+    // so the densest dust still passes background light and local emission.
+    const float depth = max(volume.a, 0.0) * extras.z;
+    const float excess = max(depth - 0.65, 0.0);
+    const float column = min(depth, 0.65) + excess / (1.0 + excess);
+    const float3 tau = column * extinction;
     const float3 transmittance = exp(-tau);
     // Integrate exp(-t) over the column. Use its series near zero to avoid 0/0.
     const float3 mixed = tau < 0.001 ? 1.0 - 0.5 * tau : (1.0 - transmittance) / max(tau, 0.001);
@@ -69,16 +75,12 @@ float3 SampleEnvironment(float2 uv)
     const float3 emission = volume.rgb * extras.y * lerp(mixed, transmittance, 0.34);
     const float flux = dot(stars.rgb, float3(0.2126, 0.7152, 0.0722));
     const float foreground = saturate(stars.a / max(flux, 0.00001));
-    // Retain full extinction contrast in thinner clouds. Smooth the transition
-    // to partial coverage only when overlapping sprites make a column opaque.
-    const float3 shoulder = saturate(1.0 - abs(transmittance - 0.16) / 0.08);
-    const float3 throughCloud = max(transmittance, 0.16) + 0.02 * shoulder * shoulder;
-    return stars.rgb * lerp(throughCloud, 1.0, foreground) + emission;
+    return stars.rgb * lerp(transmittance, 1.0, foreground) + emission;
 }
 
-float2 ReadBeam(float2 uv)
+float4 ReadBeam(float2 uv)
 {
-    return HoleBlur.SampleLevel(LinearClamp, uv, 0).rg;
+    return HoleBlur.SampleLevel(LinearClamp, uv, 0);
 }
 
 #include "../Shared/Black hole.hlsl"
@@ -90,7 +92,7 @@ float4 CompositePS(FullscreenVaryings i) : SV_Target
 
 float4 BlackHoleEmissionPS(FullscreenVaryings i) : SV_Target
 {
-    return float4(BlackHoleEmission(i.uv), 0.0, 1.0);
+    return BlackHoleEmission(i.uv);
 }
 
 float4 BlackHoleBlurPS(FullscreenVaryings i) : SV_Target
@@ -200,7 +202,7 @@ float4 FinalPS(FullscreenVaryings i) : SV_Target
 
     // Keep the edge tint subpixel at any viewport size, including a 4K still.
     const float2 fringePixels = centered * target.xy;
-    const float2 fringe = fringePixels * (0.35 * smoothstep(0.04, 0.85, radius2) / max(length(fringePixels), 1.0)) * target.zw;
+    const float2 fringe = fringePixels * (0.16 * smoothstep(0.04, 0.85, radius2) / max(length(fringePixels), 1.0)) * target.zw;
     const float3 center = SourceA.SampleLevel(LinearClamp, uv, 0).rgb;
     float3 hdr = float3(
         SourceA.SampleLevel(LinearClamp, uv - fringe, 0).r,
@@ -215,7 +217,10 @@ float4 FinalPS(FullscreenVaryings i) : SV_Target
                                 + SourceA.SampleLevel(LinearClamp, uv - float2(t.x, 0.0), 0).rgb
                                 + SourceA.SampleLevel(LinearClamp, uv + float2(0.0, t.y), 0).rgb
                                 + SourceA.SampleLevel(LinearClamp, uv - float2(0.0, t.y), 0).rgb;
-        hdr = max(hdr + (center - neighbours * 0.25) * sharpen, 0.0);
+        // Limit the negative lobe at bright stars. Fine cloud filaments
+        // get more local contrast without drawing dark rings around points.
+        const float3 detail = (center - neighbours * 0.25) * sharpen;
+        hdr += clamp(detail, -0.16 * hdr, 0.42 * hdr);
     }
 
     // Halation stays centered on the light that produced it.

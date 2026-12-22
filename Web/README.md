@@ -2,21 +2,24 @@
 
 [Open the observatory](https://o0space0o.app/) · [User guide](../Guide.md) · [Windows downloads](../README.md#get-puvniverse) · [Email support](mailto:o0webspace0o@gmail.com)
 
-The observatory runs in a desktop browser with WebGL 2 and floating-point render targets. Every refresh creates a new sky. **Universe → Save environment** keeps a sky on this device so you can return to it later. **R** takes you back to the starting point in the current sky.
+The observatory runs in a desktop browser with WebGL 2 and floating-point render targets. Every refresh creates a new environment. **Universe → Save environment** keeps an environment on this device so you can return to it later. **R** takes you back to the starting point in the current environment.
+
+> **Hardware and stability**
+> We tested PUvniverse on a Microsoft Windows Dev Kit 2023 with **32 GB of RAM**. We haven’t tested PCs with less memory and can’t guarantee they’ll run it reliably. The app may crash. If the PC stops responding, it may restart unexpectedly. Save your work before testing higher particle quality or 4K exports.
 
 ## First flight
 
-The sky appears before the first song starts downloading. After the 14-second opening, drag to look around. Auto flight starts enabled. If your browser requests reduced motion, press **P** to start moving. If it blocks autoplay, choose **Play** below the electron.
+The environment appears before the first song starts downloading. After the 14-second opening, drag to look around. Auto flight starts enabled. If your browser requests reduced motion, press **P** to start moving. If it blocks autoplay, choose **Play** below the electron.
 
-Use **W A S D** or the arrow keys to travel, **E** and **Q** to rise and descend, and **Shift** to boost. **F** toggles auto flight and **P** pauses or resumes motion. **Tab** hides or reveals the panels while the sky has focus. Right-click the sky for quick actions.
+Use **W A S D** or the arrow keys to travel, **E** and **Q** to rise and descend, and **Shift** to boost. **F** toggles auto flight and **P** pauses or resumes motion. **Tab** hides or reveals the panels while the environment has focus. Right-click the environment for quick actions.
 
-The field of view starts at its minimum of **0%** (80°) and reaches **100%** (120°). **Binary star** and **Black hole** turn the camera without changing your flight or pause settings. If no target is in range, the app places one outside your view and remembers it until you refresh.
+The field of view starts at its minimum of **0%** (80°) and reaches **100%** (120°). **Binary star** and **Black hole** turn smoothly toward a system once while preserving your flight and pause settings. Drag to take over mid-turn. If no target is in range, the app places one outside your view and remembers it until you refresh.
 
 Hold a menu’s grip until arrows appear, then drag to reposition it. Minimize hides the panels, maximize toggles browser full screen, and close suspends flight until you resume. The workspace scrolls below 960 × 640. Above 1536 × 960, the controls stay centered and space fills the screen.
 
 ## Saving and sharing
 
-- Press **F12** or choose **Generate 4K image** to download a 3840 × 2160 PNG of the sky.
+- Press **F12** or choose **Generate 4K image** to download a 3840 × 2160 PNG of the environment.
 - Choose **Guide** in the title bar to explore the menus. On any step, **Record 4K** saves a [silent 5.6-second demonstration](../Guide.md#recording-one-step).
 - Choose **Music** to [manage local tracks and playlists](../Guide.md#music-and-the-electron). In **Video**, [preview or export a 4K music video](../Guide.md#recording-a-music-video). Browser encoding requires WebCodecs. A full export also requires access to a local file picker or private browser storage.
 - Open **Universe** to [transfer space, camera and electron settings](../Guide.md#transferring-settings) between compatible Windows and browser versions.

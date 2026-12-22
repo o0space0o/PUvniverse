@@ -462,7 +462,8 @@ export class Room {
   sync() {
     const watched = this.watched;
     this.selected=watched.map(s=>s.key);
-    for(const key of this.listening) if(!this.live.some(s=>s.key===key)) this.listening.delete(key);
+    for(const key of this.listening) if(!this.live.some(s=>s.key===key && s.source==="mic")) this.listening.delete(key);
+    for(const key of this.failedVoice) if(!this.listening.has(key)) this.failedVoice.delete(key);
     if (!this.listening.size) this.sound=true;
     for(const id of this.levels.keys()) if(!this.live.some(s=>s.id===id)) this.levels.delete(id);
     // Each new microphone stream starts silent, even when its camera is

@@ -30,9 +30,10 @@ namespace star
         int gasSide;
         int starCount[3];
         float volumeScale;
+        float gasSize; // cloud sprite size scale, matched to the previous density
     };
 
-    inline constexpr int kGasCellsPerAxis = 3;
+    inline constexpr int kGasCellsPerAxis = 5;
     inline constexpr int kGasCellCount = kGasCellsPerAxis * kGasCellsPerAxis * kGasCellsPerAxis;
     inline constexpr float kCellSize = 700.0f;
     inline constexpr float kSectorSize = 4096.0f;
@@ -57,9 +58,9 @@ namespace star
     inline const QualityProfile& GetQualityProfile(Quality quality)
     {
         static constexpr QualityProfile profiles[static_cast<int>(Quality::count)] = {
-            { L"High", 1728, 12, { 66000, 29000, 7500 }, 0.60f },
-            { L"Ultra", 4096, 16, { 148000, 64000, 16000 }, 0.75f },
-            { L"Astronomical", 8000, 20, { 330000, 140000, 34000 }, 1.00f },
+            { L"High", 1000, 10, { 66000, 29000, 7500 }, 0.60f, 16.0f / 12.0f },
+            { L"Ultra", 1728, 12, { 148000, 64000, 16000 }, 0.75f, 1.0f },
+            { L"Astronomical", 2744, 14, { 330000, 140000, 34000 }, 1.00f, 0.8f },
         };
         return profiles[static_cast<int>(quality)];
     }

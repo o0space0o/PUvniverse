@@ -26,6 +26,7 @@ namespace star
         void Loop();
         void UpdateSimulation(float deltaTime);
         void RenderOnce();
+        void StopRendering(const wchar_t* reason);
         void ProcessActions(uint32_t actions);
         void RequestStill();
 
@@ -77,7 +78,6 @@ namespace star
         Camera camera_;
         Universe universe_;
         Settings settings_;
-        std::optional<FlightSnapshot> guidePose_;
         FlightInput flightInput_;
 
         double universeTime_ = 0.0;

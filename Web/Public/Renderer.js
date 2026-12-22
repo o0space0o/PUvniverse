@@ -1,16 +1,16 @@
 import * as shader from "./Scene%20shaders.js";
 import { travelVertex, travelFragment } from "./Menu%20travel.js";
-import { initialPosition, profiles, projectHoles, systemSlots } from "./Universe.js";
+import { profiles, projectHoles, systemSlots } from "./Universe.js";
 import expansion from "./Shared/Expansion.js";
 
 const periods = [8200, 4600, 2800];
 const meteorSlots = 144;
-const slopes = [[-0.48, 0.29], [0.51, 0.18], [0.30, -0.42], [-0.27, -0.25], [0.14, 0.32], [-0.04, 0.04], [0.02, -0.08]];
 const zero = new Float32Array(4);
 const holeTile = 64;
-// Stereographic sensor radius is tan(theta / 2) for a ray theta off axis.
+const cloudCells = 125; // 5x5x5 streaming window, see Source/Settings.h
+// Stereographic projection: a vertical angle theta maps to tan(theta / 2),
+// preserving the local shape of stars and cloud billboards near the edges.
 const projectionScale = fov => 1 / Math.tan(fov * Math.PI / 720);
-const remainder = (value, period) => value - period * Math.round(value / period);
 
 function compile(gl, kind, source) {
   const stage = gl.createShader(kind);
@@ -50,47 +50,37 @@ function finishProgram(gl, { object, name, vs, fs }) {
   return { object, uniform };
 }
 
-function target(gl, width, height, hdr = true) {
-  const texture = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texStorage2D(gl.TEXTURE_2D, 1, hdr ? gl.RGBA16F : gl.RGBA8, width, height);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  const buffer = gl.createFramebuffer();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw Error("The browser could not allocate a scene layer.");
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  return { texture, buffer, width, height };
+const volumeSize = (length, scale) => Math.max(64, Math.round(length * scale));
+
+function releaseLayer(gl, layer) {
+  gl.deleteFramebuffer(layer.buffer);
+  gl.deleteTexture(layer.texture);
 }
 
-function cloudFrames(offset, time) {
-  const frames = new Float32Array(84);
-  const [dx, dy, dz] = offset;
-  const distance = dx * dx + dy * dy + dz * dz;
-  for (let layer = 0; layer < 7; layer++) {
-    const radius = layer === 6 ? 1180 : 270 + 140 * layer;
-    const limit = 0.26 * radius;
-    const fraction = limit / Math.sqrt(distance + limit * limit);
-    const roll = 0.70 * (1 - fraction) / radius;
-    const wind = (0.50 + 0.045 * layer) * time / Math.sqrt(radius);
-    const phase = layer * 1.73;
-    const [sx, sy] = slopes[layer];
-    const pitch = (dy + sy * dz) * roll + 0.13 * Math.sin(wind + phase);
-    const yaw = -(dx + sx * dz) * roll + 0.16 * Math.sin(0.91 * wind - phase);
-    const bank = (dx * sy - dy * sx) * roll * 0.25 + 0.08 * Math.sin(0.68 * wind + 1.7 * phase);
-    const p = Math.sin(pitch), q = Math.cos(pitch);
-    const y = Math.sin(yaw), z = Math.cos(yaw);
-    const s = Math.sin(bank), c = Math.cos(bank);
-    frames.set([
-      z * c + y * p * s, -z * s + y * p * c, y * q, -dx * fraction,
-      q * s, q * c, -p, -dy * fraction,
-      -y * c + z * p * s, y * s + z * p * c, z * q, -dz * fraction,
-    ], layer * 12);
+function target(gl, width, height, hdr = true) {
+  const texture = gl.createTexture();
+  const buffer = gl.createFramebuffer();
+  try {
+    if (!texture || !buffer) throw Error("Graphics memory unavailable.");
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, hdr ? gl.RGBA16F : gl.RGBA8, width, height);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+      throw Error("The browser could not allocate a scene layer.");
+    return { texture, buffer, width, height };
+  } catch (error) {
+    gl.deleteFramebuffer(buffer);
+    gl.deleteTexture(texture);
+    throw error;
+  } finally {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
   }
-  return frames;
 }
 
 export class Renderer {
@@ -130,8 +120,7 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.feedback = gl.createTransformFeedback();
-    this.cloudBuffers = [this.cloudBuffer(), this.cloudBuffer()];
-    this.current = 0;
+    this.cloud = this.cloudBuffer();
     this.resetClouds();
     this.pass(this.programs.atlas, this.atlas);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -142,51 +131,58 @@ export class Renderer {
     const gl = this.gl;
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, 27 * 20 ** 3 * 48, gl.DYNAMIC_COPY);
-    const arrays = [0, 1].map((divisor) => {
-      const array = gl.createVertexArray();
-      gl.bindVertexArray(array);
-      for (let i = 0; i < 3; i++) {
-        gl.enableVertexAttribArray(i);
-        gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 48, i * 16);
-        gl.vertexAttribDivisor(i, divisor);
-      }
-      return array;
-    });
+    const draw = gl.createVertexArray();
+    gl.bindVertexArray(draw);
+    for (let i = 0; i < 3; i++) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 48, i * 16);
+      gl.vertexAttribDivisor(i, 1);
+    }
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    return { buffer, seed: arrays[0], draw: arrays[1] };
+    return { buffer, draw, side: 0 };
   }
 
   resetClouds() {
     this.side = 0;
-    this.anchor = [0, 0, 0];
+    this.anchor = null;
+    this.cloudCenter = [0, 0, 0];
   }
 
   sceneTargets(width, height, scale) {
     const gl = this.gl;
-    const stars = target(gl, width, height);
-    const gas = target(gl, Math.max(64, Math.round(width * scale)), Math.max(64, Math.round(height * scale)));
-    const scene = target(gl, width, height);
-    const holeA = target(gl, systemSlots * holeTile, holeTile);
-    const holeB = target(gl, systemSlots * holeTile, holeTile);
-    const down = [];
-    const up = [];
-    for (let i = 0; i < 5; i++) {
-      const w = Math.max(8, width >> (i + 1));
-      const h = Math.max(8, height >> (i + 1));
-      down.push(target(gl, w, h));
-      if (i < 4) up.push(target(gl, w, h));
+    // A failed resize or 4K capture must also release earlier layers of this attempt.
+    const layers = [];
+    const allocate = (w, h) => {
+      const layer = target(gl, w, h);
+      layers.push(layer);
+      return layer;
+    };
+    try {
+      const stars = allocate(width, height);
+      const gas = allocate(volumeSize(width, scale), volumeSize(height, scale));
+      const scene = allocate(width, height);
+      const holeA = allocate(systemSlots * holeTile, holeTile);
+      const holeB = allocate(systemSlots * holeTile, holeTile);
+      const down = [];
+      const up = [];
+      for (let i = 0; i < 5; i++) {
+        const w = Math.max(8, width >> (i + 1));
+        const h = Math.max(8, height >> (i + 1));
+        down.push(allocate(w, h));
+        if (i < 4) up.push(allocate(w, h));
+      }
+      return { width, height, scale, stars, gas, scene, holeA, holeB, down, up, layers };
+    } catch (error) {
+      this.releaseTargets({ layers });
+      throw error;
     }
-    return { width, height, scale, stars, gas, scene, holeA, holeB, down, up };
   }
 
   releaseTargets(targets) {
     if (!targets) return;
-    for (const layer of [targets.stars, targets.gas, targets.scene, targets.holeA, targets.holeB, ...targets.down, ...targets.up]) {
-      this.gl.deleteTexture(layer.texture);
-      this.gl.deleteFramebuffer(layer.buffer);
-    }
+    for (const layer of targets.layers) releaseLayer(this.gl, layer);
+    targets.layers.length = 0;
   }
 
   resize(scale, clip) {
@@ -195,11 +191,20 @@ export class Renderer {
     const width = clip?.width ?? Math.max(8, Math.round(clientWidth * ratio));
     const height = clip?.height ?? Math.max(8, Math.round(clientHeight * ratio));
     const previous = this.targets;
-    if (previous?.width === width && previous.height === height && previous.scale === scale) return;
-    this.canvas.width = width;
-    this.canvas.height = height;
+    if (previous?.width === width && previous.height === height) {
+      if (previous.scale === scale) return;
+      // Only gas depends on particle quality. Keep every other target alive.
+      const gas = target(this.gl, volumeSize(width, scale), volumeSize(height, scale));
+      previous.layers[previous.layers.indexOf(previous.gas)] = gas;
+      releaseLayer(this.gl, previous.gas);
+      previous.gas = gas;
+      previous.scale = scale;
+      return;
+    }
     this.releaseTargets(previous);
     this.targets = null;
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
     this.targets = this.sceneTargets(width, height, scale);
   }
 
@@ -219,27 +224,30 @@ export class Renderer {
     gl.uniform1i(pass.uniform.SpriteAtlas ?? null, 0);
   }
 
-  frame(pass, camera, universe, time, settings, profile, width, height, offset, rows, initialize) {
+  frame(pass, camera, universe, time, settings, profile, width, height, offset, center = this.cloudCenter) {
     const gl = this.gl;
     const u = pass.uniform;
-    const scale = 16 / profile.side;
+    const scale = profile.gasSize;
     const projection = projectionScale(settings.fov);
     const send = (name, ...values) => gl.uniform4f(u[name] ?? null, ...values);
-    send("starStyle",settings.colored??.32,settings.chroma??.76,settings.blue??.38,settings.twinkle??1);
+    send("starStyle",settings.colored,settings.chroma??.76,settings.blue??.38,settings.twinkle??0);
     send("lensStyle",settings.flare??1,settings.spikes??1,settings.meteors??1,settings.wake??1);
-    send("gasStyle",settings.scatter??.25,settings.filaments??1,settings.dust??1,settings.cloudTime??time);
-    send("cloudCenter", ...initialPosition.map((n) => n / 700), time);
-    send("cloudOffset", ...offset, Number(initialize));
+    send("gasStyle",settings.scatter??.25,settings.filaments??1,settings.dust??0,settings.cloudTime??time);
+    send("cloudCenter", ...center, time);
+    send("cloudOffset", ...offset, 0);
     send("camForward", ...camera.forward, 1);
     send("camRight", ...camera.right, width / height);
     send("camUp", ...camera.up, projection);
     if (u.shutterRotation) send("shutterRotation", ...camera.shutterRotation, 0);
     if (u.shutterTravel) send("shutterTravel", ...camera.shutterTravel, 0);
     send("viewport", width, height, 1 / width, 1 / height);
-    send("quality", settings.density, settings.stars, Math.max(0.8, height / 1080), 0);
-    send("tuning", 3.70 * scale * scale, scale, 700, 1.65);
-    gl.uniform4iv(u.counts ?? null, [profile.side ** 3, profile.side, 3, universe.particleSeed]);
-    gl.uniform4iv(u.counts2 ?? null, [27, ...profile.stars]);
+    // quality.w holds the galactic band star count, matching the mid layer.
+    send("quality", settings.density, settings.stars, Math.max(0.8, height / 1080), profile.stars[1]);
+    // Keep the light per visible volume and sprite radius close to the old
+    // 27-cell window; 0.62 balances the larger fully covered sphere.
+    send("tuning", 0.62 * 3.70 * 256 * (16 / scale) / profile.gasPerCell, scale, 700, 1.65);
+    gl.uniform4iv(u.counts ?? null, [profile.side ** 3, profile.side, 5, universe.particleSeed]);
+    gl.uniform4iv(u.counts2 ?? null, [cloudCells, ...profile.stars]);
     if (u.binaryCenters) {
       this.binaryCenters.fill(0);
       const pairs = universe.survey(camera.position, time, "binaryStar");
@@ -269,36 +277,48 @@ export class Renderer {
       gl.uniform4fv(u.starOffset, this.starOffsets);
       gl.uniform4fv(u.palette, palette);
     } else if (u.palette) gl.uniform4fv(u.palette, universe.palette);
-    if (u.frameRows) gl.uniform4fv(u.frameRows, rows);
   }
 
   prepareClouds(camera, universe, time, settings, profile, width, height) {
     const gl = this.gl;
-    const position = camera.position.map((n, i) => n - initialPosition[i]);
-    const rows = cloudFrames(position, settings.cloudTime ?? time);
-    const advanced = Math.hypot(...position.map((n, i) => n - this.anchor[i])) >= 1400;
+    // Camera cell coordinates. The integer part picks the 5x5x5 cloud window;
+    // the fraction keeps world-fixed sites in place between rebuilds. Nothing
+    // is wrapped, so crossing a world coordinate never re-seeds the field.
+    const cells = camera.position.map((n) => n / 700);
+    const base = cells.map((n) => Math.floor(n));
+    this.cloudCenter = cells.map((n,i) => n - base[i]);
     const initialize = this.side !== profile.side;
-    if (advanced) this.anchor = position.map((n) => 700 * Math.round(n / 700));
-    const offset = this.anchor.map((n, i) => universe.cloudOrigin[i] + remainder(n / 700, 8192));
+    const advanced = !this.anchor || base.some((n, i) => n !== this.anchor[i]);
+    const offset = universe.cloudOrigin.map((n,i) => n + base[i]);
     if (advanced || initialize) {
       const pass = this.programs.seed;
       gl.useProgram(pass.object);
-      this.frame(pass, camera, universe, time, settings, profile, width, height, offset, rows, initialize);
-      gl.bindVertexArray(this.cloudBuffers[this.current].seed);
+      this.frame(pass, camera, universe, time, settings, profile, width, height, offset, base);
+      // The seed shader uses gl_VertexID and overwrites every site. No previous
+      // vertex data needs to be read or kept while this buffer is being filled.
+      gl.bindVertexArray(this.empty);
+      if (this.cloud.side !== profile.side) {
+        const bytes = cloudCells * profile.side ** 3 * 48;
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.cloud.buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.DYNAMIC_COPY);
+        const allocated = gl.getBufferParameter(gl.ARRAY_BUFFER, gl.BUFFER_SIZE);
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
+        if (allocated !== bytes) throw Error("Cloud storage unavailable.");
+        this.cloud.side = profile.side;
+      }
       gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, this.feedback);
-      gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, this.cloudBuffers[1 - this.current].buffer);
+      gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, this.cloud.buffer);
       gl.enable(gl.RASTERIZER_DISCARD);
       gl.beginTransformFeedback(gl.POINTS);
-      gl.drawArrays(gl.POINTS, 0, 27 * profile.side ** 3);
+      gl.drawArrays(gl.POINTS, 0, cloudCells * profile.side ** 3);
       gl.endTransformFeedback();
       gl.disable(gl.RASTERIZER_DISCARD);
       gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
       gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-      gl.bindVertexArray(this.empty);
-      this.current = 1 - this.current;
       this.side = profile.side;
+      this.anchor = base;
     }
-    return { offset, rows };
+    return offset;
   }
 
   draw(camera, universe, time, settings, still = false, clip = null) {
@@ -309,7 +329,7 @@ export class Renderer {
       throw Error("4K drawing surface unavailable");
     const targets = this.targets;
     const { width, height } = targets;
-    const { offset, rows } = this.prepareClouds(camera, universe, time, settings, profile, width, height);
+    const offset = this.prepareClouds(camera, universe, time, settings, profile, width, height);
     const { stars, gas, holeEmission, holeBlur, composite, down, up } = this.programs;
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
@@ -317,16 +337,17 @@ export class Renderer {
     gl.clearBufferfv(gl.COLOR, 0, zero);
     universe.updateRates(time,settings.meteors);
     gl.uniform1fv(stars.uniform.meteorRates, universe.rates);
-    this.frame(stars, camera, universe, time, settings, profile, width, height, offset, rows, false);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, profile.stars.reduce((sum, count) => sum + count, 0) + meteorSlots);
+    this.frame(stars, camera, universe, time, settings, profile, width, height, offset);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4,
+      profile.stars.reduce((sum, count) => sum + count, 0) + profile.stars[1] + meteorSlots);
     this.pass(gas, targets.gas, [this.atlas]);
     gl.clearBufferfv(gl.COLOR, 0, zero);
-    this.frame(gas, camera, universe, time, settings, profile, width, height, offset, rows, false);
-    gl.bindVertexArray(this.cloudBuffers[this.current].draw);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 27 * profile.side ** 3);
+    this.frame(gas, camera, universe, time, settings, profile, width, height, offset);
+    gl.bindVertexArray(this.cloud.draw);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, cloudCells * profile.side ** 3);
     gl.disable(gl.BLEND);
     const { holeA, holeB } = targets;
-    const count = projectHoles(camera, projectionScale(settings.fov), width / height, time, this.holes, universe);
+    const count = projectHoles(camera, projectionScale(settings.fov), width / height, time, this.holes, universe, 1 / height);
     if (count) {
       // Only occupied tiles are traced and filtered. The beam moves with the
       // source, independently of pixel alignment on the final framebuffer.
@@ -338,11 +359,11 @@ export class Renderer {
       gl.uniform4fv(holeEmission.uniform.disks, this.holes.disks);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-      const step = .36 / 8 / 3;
+      const step = 1 / holeTile;
       for (let i = 0; i < 2; i++) {
         this.pass(holeBlur, i ? holeA : holeB, [i ? holeB : holeA]);
         gl.viewport(0, 0, count * holeTile, holeTile);
-        gl.uniform4f(holeBlur.uniform.holeBlur, i ? 0 : step / systemSlots, i ? step : 0, 2.35, count / systemSlots);
+        gl.uniform4f(holeBlur.uniform.holeBlur, i ? 0 : step / systemSlots, i ? step : 0, 1.25, count / systemSlots);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
     }
@@ -428,7 +449,7 @@ export class Renderer {
     const { width, height, scene, up } = this.targets;
     this.pass(final, destination, [scene, up[0]]);
     gl.uniform4f(final.uniform.target, width, height, 1 / width, 1 / height);
-    gl.uniform4f(final.uniform.postParams, settings.exposure, settings.bloom, .20*(settings.sharpen??1), .28*(settings.vignette??1));
+    gl.uniform4f(final.uniform.postParams, settings.exposure, settings.bloom, .34*(settings.sharpen??1), .28*(settings.vignette??1));
     gl.uniform4f(final.uniform.grade,settings.grain??1,settings.halation??1,0,0);
     gl.uniform4f(final.uniform.extras, time, 0.10, 1.60, 1);
     // Reuse the 1/16-resolution light field, including when visible bloom is off.

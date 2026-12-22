@@ -60,7 +60,9 @@ namespace star
     public:
         bool Initialize(HWND window, Graphics& graphics, std::wstring& error);
         bool Guiding() const { return beforeTour_.has_value(); }
-        void EndGuide(Settings&);
+        void EndGuide(Settings&,bool immediate=false);
+        void UpdateGuide(Settings&,float dt);
+        bool GuidePaused() const { return Guiding() && holdTour_ && !recordingScene_; }
         bool Typing() const { return Guiding() || editing_>=0 || chillzone_.Typing() || Viewing() || quick_ || drag_.side>=0 || keyFocus_; }
         bool Viewing() const { return !Guiding() && showingRoom_ && chillzone_.Viewing(); }
         void OpenQuick(float x,float y,const Settings&,bool keyboard=false);
@@ -190,8 +192,17 @@ namespace star
         Chillzone lesson_;
         int tourStep_=0, demoRoom_=-2;
         float tourTime_=0;
-        bool holdTour_=false;
+        bool holdTour_=false, startingGuide_=false;
+        int pendingStep_=-1;
+        float returnTime_=0, returnWave_=0, guideWave_=0;
+        float transferPhase_=0;
+        int transferSides_=0;
+        Settings GuideDefaults(const Settings&) const;
         void Visit(int,Settings&);
+        void EnterStep(int,Settings&);
+        void ApplyLesson(Settings&,float wave);
+        void GuideTravel(MenuTravel&,bool room);
+        int RequestedStep() const { return pendingStep_>=0 ? pendingStep_ : tourStep_; }
         void DrawGuide(Graphics&,ID2D1RenderTarget*,Settings&,float);
         std::optional<Settings> lastColors_;
         int editing_=-1, listStart_=0, channel_=0;
@@ -231,6 +242,9 @@ namespace star
         void DrawSegmented(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* const* labels, int count, int selected, float deltaTime, float opacity);
         void DrawToggle(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* label, bool enabled, float deltaTime, float opacity);
         void DrawButton(Graphics& graphics, ID2D1RenderTarget* rt, int id, const D2D1_RECT_F& rect, const wchar_t* label, bool primary, int icon, float opacity);
+        static constexpr float kDustSteps = 20.0f;
+        static bool IsDustSlider(int id);
+        static float DustValue(float normalized);
         void ApplySliderFromX(const Widget& widget, float x, Settings& settings);
         void MoveSlider(const Widget& widget, float value, Settings& settings);
         float GetSliderNormalized(int id, const Settings& settings) const;
@@ -303,6 +317,7 @@ namespace star
         bool maximized_ = false;
         bool titleBarVisible_ = true;
 
+        int dustWheelDelta_ = 0;
         int hotId_ = 0;
         int capturedId_ = 0;
         int hotTitleId_ = 0;

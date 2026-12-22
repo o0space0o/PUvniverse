@@ -43,6 +43,10 @@ function snapshot(settings) {
 
 // Files require the complete schema, whereas the running application has additional state.
 function parseValues(values) {
+  // Some v1 builds wrote the signed control directly. Preserve that range
+  // and limit older multipliers to the nearest available hundredth.
+  if (record(values) && Number.isFinite(values.dust) && values.dust > 0.10 && values.dust <= 2)
+    values.dust = Math.min(10, Math.max(-10, Math.round(values.dust * 100) - 100)) / 100;
   const result = snapshot(values);
   const keys = Object.keys(result);
   if (Object.keys(values).length !== keys.length ||
@@ -52,7 +56,10 @@ function parseValues(values) {
 }
 
 export function formatSettings(settings) {
-  return JSON.stringify({ format, version, settings: snapshot(settings) }, null, 2) + "\n";
+  const values = snapshot(settings);
+  // Keep the v1 multiplier representation readable by earlier editions.
+  values.dust = Math.round((1 + values.dust) * 100) / 100;
+  return JSON.stringify({ format, version, settings: values }, null, 2) + "\n";
 }
 
 export function parseSettings(text) {

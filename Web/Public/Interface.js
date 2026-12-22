@@ -324,12 +324,19 @@ function slider(ctx, control, opacity) {
   const left = x + 7, span = width - 14, cy = y + height / 2;
   const fill = span * input.valueAsNumber / Number(input.max);
   const thumb = left + fill;
+  // Signed controls fill from the centre: negative to the left, positive to
+  // the right, with zero at the middle tick.
+  const bipolar = control.classList.contains("bipolar");
+  const zero = left + span * .5;
+  const start = bipolar ? Math.min(zero, thumb) : left;
+  const end = bipolar ? Math.max(zero, thumb) : thumb;
   rounded(ctx, pill.x, pill.y, pill.width, pill.height, 6.5, hover ? "#ffffff12" : "#ffffff0d", "#ffffff12", opacity);
   rounded(ctx, left, cy - 2, span, 4, 2, hover ? "#ffffff1d" : "#ffffff18");
-  if (fill > .5) {
+  if (end > start + .5) {
     const ramp = gradient(ctx, left, cy, left + span, cy, [[0, first], [1, last]]);
-    rounded(ctx, left, cy - 2, fill, 4, 2, ramp);
+    rounded(ctx, start, cy - 2, end - start, 4, 2, ramp);
   }
+  if (bipolar) line(ctx, "#ffffff4d", 1, [zero, cy - 5], [zero, cy + 5]);
   dot(ctx, thumb, cy, 10.5, first + (hover ? "42" : "1a"));
   dot(ctx, thumb, cy, 9.2, first + (hover ? "c2" : "5c"));
   dot(ctx, thumb, cy, 8.1, "#152033");
@@ -515,7 +522,7 @@ export class ParticleInterface {
       let roomFrame;
       if (visible(this.zone)) {
         roomFrame=this.chillzone.prepare(this.zone.clientWidth,this.zone.clientHeight,time,{
-          speed:touring && speed ? Math.max(1,speed) : speed, pagePortals:true
+          speed:touring && speed ? Math.max(1,speed) : speed, animate:!reduced, pagePortals:true
         });
         this.panels.position(this.zone,roomFrame.h*roomFrame.scale);
       } else if (this.transition) this.panels.position(this.universe);

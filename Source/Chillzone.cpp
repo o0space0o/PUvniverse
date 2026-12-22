@@ -380,7 +380,9 @@ input,button { font:inherit; }
         state.active = state.typing = state.pressed = state.hovered = false;
         if (state.view) state.view->PostWebMessageAsString(L"close");
         if (state.controller) state.controller->put_IsVisible(FALSE);
-        state.mask.clear();
+        // The WebView stays alive for the next visit. Release the full-screen mask now.
+        std::vector<UINT32>{}.swap(state.mask);
+        state.dirty = false;
         state.bitmap.Reset();
         state.buffer.Reset();
     }

@@ -625,13 +625,38 @@ export class Chillzone {
   }
 
 
+  // Lessons run on a separate, offline room. Leave the live call and its grid untouched.
+  showLesson(page,animate=true) {
+    if(this.room.active || this.room.socket || !Number.isInteger(page) || page< -1 || page>=roomPages.length) return;
+    this.room.status="Guide · offline";
+    if(animate && this.trip?.page===page) return;
+    this.trip=this.gridTrip=null;
+    if(animate) {
+      // A quick Back or Next starts from the page actually visible at the swap.
+      if(this.page===page) return;
+      this.go(page);
+      this.trip.lesson=true;
+      return;
+    }
+    // Recording and reduced motion start with a complete page on the first frame.
+    this.page=page;
+    this.liveOpen=page===0;
+    this.leaf=0;
+    this.search.value="";
+    this.room.capacity(page===1?8:1);
+    this.spread=false;
+    this.shift=null;
+    this.spreadPhase=0;
+    this.positions.clear();
+  }
+
   go(page,leaf=0) {
     if(this.trip || this.gridTrip) return;
     if (this.page === 5) this.maskHints();
     const slot=page<0 ? Math.max(this.page,0) : page;
     const active = document.activeElement;
     const focus = this.controls.contains(active) && active.matches(":focus-visible") ? "portal"+slot : null;
-    this.trip={page,slot,leaf,focus,start:performance.now(),reverse:page<0 || (page===this.page && leaf<this.leaf)};
+    this.trip={page,slot,leaf,focus,start:this.demoTime ?? performance.now(),reverse:page<0 || (page===this.page && leaf<this.leaf)};
   }
 
   updateSearch() {
@@ -727,7 +752,7 @@ export class Chillzone {
       const over=this.button(id,name,left+inset,144,stride-2*inset,44,()=>{
         if (selected || this.trip || this.gridTrip) return;
         const focus=document.activeElement?.matches(":focus-visible") ? id : null;
-        this.trip={paging:true,live,leaf:page,focus,start:performance.now(),reverse:long?!i:page<current};
+        this.trip={paging:true,live,leaf:page,focus,start:this.demoTime ?? performance.now(),reverse:long?!i:page<current};
       },this.controls,selected);
       const button=this.buttons.get(id);
       const state=selected?"page":"false";
@@ -1161,11 +1186,12 @@ export class Chillzone {
   prepare(width, height, time, options) {
     this.speed=options.speed??1;
     this.pagePortals=!!options.pagePortals;
-    this.animate=!!time && !!this.speed;
+    this.animate=!!this.speed && (options.animate ?? !!time);
     let progress=1;
     const trip=this.trip;
     if(trip) {
-      progress=time && this.speed ? Math.min(1,(performance.now()-trip.start)*this.speed/700) : 1;
+      const now=this.demoTime ?? performance.now();
+      progress=this.animate ? Math.min(1,Math.max(0,now-trip.start)*this.speed/700) : 1;
       if(progress>=.5 && !trip.swapped) {
         if (trip.paging) {
           if (trip.live) this.setStreamPage(trip.leaf);
@@ -1174,7 +1200,8 @@ export class Chillzone {
           // Keep the search results in the outgoing particle mask until the swap.
           this.search.value="";
           this.page=trip.page;
-          if(this.page===1 && this.room.limit===1) this.room.capacity([8,10,12][this.layout]);
+          if(trip.lesson) this.room.capacity(this.page===1?8:1);
+          else if(this.page===1 && this.room.limit===1) this.room.capacity([8,10,12][this.layout]);
           this.leaf=trip.leaf;
           this.liveOpen=this.page===0;
         }
@@ -1185,7 +1212,7 @@ export class Chillzone {
     }
     const turn=this.gridTrip;
     if(turn) {
-      const now=performance.now(),animate=time && this.speed;
+      const now=performance.now(),animate=this.animate;
       let t=animate?Math.min(1,(now-turn.start)*this.speed/790):1;
       if(t>=.5 && !turn.swapped) {
         this.leaf=0;
@@ -1236,7 +1263,7 @@ export class Chillzone {
     if(!grid) this.slide=null;
     this.gridLeft=left;
     this.gridScale=scale;
-    this.pageText="Views over the sky";
+    this.pageText="Views over the environment";
     this.ctx=ctx;
     this.used=new Set();
     this.tiles=[];

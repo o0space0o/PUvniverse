@@ -412,7 +412,8 @@ namespace star
             return true;
         }
         if(w->type==WidgetType::slider && (dx || dy)){
-            MoveSlider(*w,GetSliderNormalized(id,settings)+.01f*(dx-dy),settings);
+            const float step=IsDustSlider(id)?1.0f/kDustSteps:0.01f;
+            MoveSlider(*w,GetSliderNormalized(id,settings)+step*(dx-dy),settings);
             return true;
         }
         if(key==VK_RETURN || key==VK_SPACE) {

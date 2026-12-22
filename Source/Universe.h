@@ -12,6 +12,7 @@ namespace star
         Vec3 pale;
         Vec3 warm;
         Vec3 accent;
+        float cloudMix = 0;
     };
 
     // GPU capacity for both sets of surrounding sites and player discoveries.
@@ -45,8 +46,8 @@ namespace star
         void Reset(Palette palette, WorldPosition position);
         void Update(float deltaTime, Palette palette, WorldPosition position);
         std::vector<NearbySystem> Survey(WorldPosition position, float time, SystemKind kind) const;
-        Vec3 FindTarget(const Camera& camera, float time, SystemKind kind);
-        int ProjectHoles(const Camera& camera, float projection, float aspect, float time, HoleField& field) const;
+        NearbySystem FindTarget(const Camera& camera, float time, SystemKind kind);
+        int ProjectHoles(const Camera& camera, float projection, float aspect, float time, HoleField& field, float pixelHeight) const;
 
         const PaletteSet& ActivePalette() const { return active_; }
         int ParticleSeed() const { return particleSeed_; }

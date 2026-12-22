@@ -217,8 +217,8 @@ function paint(now) {
   } else {
     const roomW=Math.min(434,(w+12)/2-152);
     const roomH=size.narrow?Math.min(860,Math.max(540,h-72)):Math.min(h-46,860);
-    const options={speed,pagePortals:true,smoke};
-    panel.demoTime=demoTime>=0?demoTime:undefined;
+    const options={speed:demo>=-1 && speed?Math.max(1,speed):speed,
+      animate:!motion.matches,pagePortals:true,smoke};
     const measured=panel.prepare(roomW,roomH,time,options);
     grid=measured.grid && !!(panel.page===1 || panel.room.watched.length || panel.gridTrip);
     const {x,y}=position(w,h,measured,grid);
@@ -259,26 +259,24 @@ function paint(now) {
     ...(panel.gridPortal?.fixed.flat()??[])].join(" "));
 }
 
-function showDemo(page) {
-  panel.room.status="Guide · offline";
-  panel.room.capacity(page===1?8:1);
-  panel.trip=null;
-  panel.page=page;
-  panel.liveOpen=page===0;
-  panel.leaf=0;
+function showDemo(page,animate=true) {
+  demo=page;
+  panel.showLesson(page,animate && !motion.matches);
   button.hidden=true;
+  invalidate();
 }
 
 bridge.addEventListener("sharedbufferreceived",event=>{
+  const resizing=!!pixels;
   if(pixels) bridge.releaseBuffer(pixels.buffer);
   pixels=new Uint8Array(event.getBuffer());
   size=event.additionalData;
   size.viewing=!!size.viewing;
   drawing=false;
   cancelDrag();
-  demo=size.demo;
-  if(demo>=-1) showDemo(demo);
-  else if(!panel.room.active) panel.open();
+  if(size.demo>=-1) {
+    if(!resizing || demo!==size.demo) showDemo(size.demo,resizing);
+  } else if(!panel.room.active) panel.open();
   cancelAnimationFrame(frame);
   if(demoTime<0) frame=requestAnimationFrame(paint);
   else paint(performance.now());
@@ -303,10 +301,10 @@ bridge.addEventListener("message",event=>{
     gridLeft=left;
     viewer.windowFull=!!full;
     if(size) { size.narrow=!!narrow; size.orbit=orbit; }
-  } else if(type==="demo") showDemo(Number(args[0]));
+  } else if(type==="demo" && demo>=-1) showDemo(Number(args[0]));
   else if(type==="spread") panel.setSpread(args[0]==="on");
   else if(type==="time") {
-    demoTime=Number(args[0]);
+    panel.demoTime=demoTime=Number(args[0]);
     cancelAnimationFrame(frame);
     pending=true;
   } else if(type==="ack") {
@@ -317,7 +315,10 @@ bridge.addEventListener("message",event=>{
     panel.close();
     if(pixels) bridge.releaseBuffer(pixels.buffer);
     pixels=null;
+    // startMask restores the backing store when a new shared buffer arrives.
+    canvas.width=canvas.height=0;
     demoTime=-1;
+    panel.demoTime=undefined;
     pending=false;
   } else if(type==="key") handleKey(args[0]);
   else if(type==="reset") resetPosition();

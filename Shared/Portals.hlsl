@@ -7,6 +7,21 @@
 #define frac fract
 #define atan2 atan
 #endif
+// The menu icons keep their warm-to-ice illustration palette. The physical
+// thermal map is reserved for the sky so the controls stay vivid and readable.
+float3 PortalColorMap(float t, float temperature)
+{
+    float3 color = float3(0.10, 0.002, 0.001) * smoothstep(0.0, 0.20, t);
+    color = lerp(color, float3(0.38, 0.019, 0.003), smoothstep(0.14, 0.45, t));
+    color = lerp(color, float3(0.83, 0.115, 0.012), smoothstep(0.35, 0.72, t));
+    color = lerp(color, float3(1.60, 0.47, 0.035), smoothstep(0.62, 1.02, t));
+    color = lerp(color, float3(2.75, 1.80, 0.80), smoothstep(0.92, 1.38, t));
+    float heat = temperature + 0.14 * (t - 0.9);
+    float3 gold = float3(color.r, color.g + 0.29 * color.r, color.b + 0.52 * color.g);
+    float3 blue = float3(0.22 * color.r + 0.94 * color.b, 0.41 * color.r + 0.70 * color.g, color.r);
+    return lerp(lerp(color, gold, smoothstep(0.19, 0.58, heat)), blue, smoothstep(0.55, 0.95, heat));
+}
+
 float3 PortalLight(float3 sky, float2 coord, float4 row, float time, float count)
 {
     // A negative stride distinguishes the six Chillzone portals from the five sky controls.
@@ -33,7 +48,7 @@ float3 PortalLight(float3 sky, float2 coord, float4 row, float time, float count
     float swirl = sin(phase * 3.0 + r * 2.8) * sin(phase * 7.0 - r);
     float fire = (arc * 1.65 + ring * 0.86 + 0.38 * exp(-abs(r - 8.0) * 0.31)) *
         (0.95 - q.x * 0.03 + 0.23 * swirl + 0.38 * noise + 0.21 * sin(phase));
-    float3 disk = BlackHoleColorMap(fire + hot * 0.14, 0.63 + 0.33 * cos(id * 1.8));
+    float3 disk = PortalColorMap(fire + hot * 0.14, 0.63 + 0.33 * cos(id * 1.8));
     float dotMask = 1.0 - smoothstep(0.29, 0.68, length(frac(local * 1.22) - 0.5));
     float edge = 1.0 - smoothstep(15.0, 21.0, r);
     float shadow = smoothstep(5.2, 6.65, r);

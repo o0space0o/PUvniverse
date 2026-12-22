@@ -1,6 +1,5 @@
 #include "Renderer.h"
 
-#include <DirectXMath.h>
 #include <knownfolders.h>
 #include <shlobj.h>
 #include <wincodec.h>
@@ -8,7 +7,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <type_traits>
 
 using Microsoft::WRL::ComPtr;
 
@@ -21,7 +19,7 @@ namespace star
         constexpr int kAtlasSize = 512;
         constexpr float kVolumeExposure = 0.10f;
         constexpr float kDustAbsorption = 1.60f;
-        constexpr float kSharpen = 0.20f;
+        constexpr float kSharpen = 0.34f;
         constexpr float kVignette = 0.28f;
         constexpr uint32_t kMeteorSlots = 144; // Keep in sync with Renderer.js.
 
@@ -73,7 +71,6 @@ namespace star
     {
         graphics_ = &graphics;
         if (!CreateAtlas(graphics, error)) return false;
-        if (!CreateCloudBuffer(graphics, error)) return false;
         if (!CreateConstantBuffers(graphics, error)) return false;
         return true;
     }
@@ -109,93 +106,66 @@ namespace star
         return true;
     }
 
-    bool Renderer::CreateCloudBuffer(Graphics& graphics, std::wstring& error)
+    bool Renderer::EnsureCloudBuffer(Graphics& graphics, Quality quality, std::wstring& error)
     {
+        if (cloudCapacity_ == quality) return true;
+        ResetClouds();
+        cloudCapacity_ = Quality::count;
+        cloudOutput_.Reset();
+        cloudSites_.Reset();
         // Each site holds three float4s: geometry, palette weights and light/dust data.
         D3D11_BUFFER_DESC desc{};
         desc.StructureByteStride = 12 * sizeof(float);
-        desc.ByteWidth = kGasCellCount * GetQualityProfile(Quality::astronomical).gasPerCell * desc.StructureByteStride;
+        desc.ByteWidth = kGasCellCount * GetQualityProfile(quality).gasPerCell * desc.StructureByteStride;
         desc.Usage = D3D11_USAGE_DEFAULT;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
         ComPtr<ID3D11Buffer> sites;
         HRESULT hr = graphics.Device()->CreateBuffer(&desc, nullptr, &sites);
         if (FAILED(hr)) { error = FormatError(L"Cloud storage", hr); return false; }
-        hr = graphics.Device()->CreateShaderResourceView(sites.Get(), nullptr, &cloudSites_);
+        ComPtr<ID3D11ShaderResourceView> view;
+        hr = graphics.Device()->CreateShaderResourceView(sites.Get(), nullptr, &view);
         if (FAILED(hr)) { error = FormatError(L"Cloud particle view", hr); return false; }
         hr = graphics.Device()->CreateUnorderedAccessView(sites.Get(), nullptr, &cloudOutput_);
         if (FAILED(hr)) { error = FormatError(L"Cloud particle output", hr); return false; }
+        cloudSites_.Swap(view);
+        cloudCapacity_ = quality;
         return true;
     }
 
     void Renderer::ResetClouds()
     {
-        cloudAnchor_ = kStartPosition;
         cloudQuality_ = Quality::count;
+        cloudValid_ = false;
     }
 
-    void Renderer::PrepareClouds(const Settings& settings, const Camera& camera, float time, FrameConstants& constants)
+    void Renderer::PrepareClouds(const Settings& settings, const Camera& camera, FrameConstants& constants)
     {
-        const double dx = camera.position.x - kStartPosition.x;
-        const double dy = camera.position.y - kStartPosition.y;
-        const double dz = camera.position.z - kStartPosition.z;
-        const double distance2 = dx * dx + dy * dy + dz * dz;
-
-        // Near the origin the view translates with the camera. At longer ranges
-        // the remaining travel rolls the surrounding strata past the observer.
-        // A bounded translation gives depth while strata drift on different axes.
-        constexpr double slopes[][2] = {
-            { -0.48, 0.29 }, { 0.51, 0.18 }, { 0.30, -0.42 },
-            { -0.27, -0.25 }, { 0.14, 0.32 }, { -0.04, 0.04 }, { 0.02, -0.08 }
-        };
-        static_assert(std::size(slopes) == std::extent_v<decltype(constants.cloudFrames)>);
-        for (size_t layer = 0; layer < std::size(slopes); ++layer)
+        // Keep fractional travel separate before conversion to GPU floats.
+        // On a cell crossing both the seed pass and the draw pass must agree
+        // on the same origin, including just below a negative boundary.
+        const double coordinate[3] = {
+            camera.position.x / kCellSize, camera.position.y / kCellSize, camera.position.z / kCellSize };
+        bool rebuild = !cloudValid_ || cloudQuality_ != settings.quality;
+        for (int axis = 0; axis < 3; ++axis)
         {
-            const double radius = layer == 6 ? 1180.0 : 270.0 + 140.0 * layer;
-            const double limit = 0.26 * radius;
-            const double fraction = limit / std::sqrt(distance2 + limit * limit);
-            const double roll = 0.70 * (1.0 - fraction) / radius;
-            const double wind = (0.50 + 0.045 * layer) * time / std::sqrt(radius);
-            const double phase = layer * 1.73;
-            const double pitch = (dy + slopes[layer][1] * dz) * roll + 0.13 * std::sin(wind + phase);
-            const double yaw = -(dx + slopes[layer][0] * dz) * roll + 0.16 * std::sin(0.91 * wind - phase);
-            const double bank = (dx * slopes[layer][1] - dy * slopes[layer][0]) * roll * 0.25 +
-                0.08 * std::sin(0.68 * wind + 1.7 * phase);
-            DirectX::XMFLOAT3X4 frame;
-            DirectX::XMStoreFloat3x4(&frame, DirectX::XMMatrixRotationRollPitchYaw(
-                static_cast<float>(std::remainder(pitch, DirectX::XM_2PI)),
-                static_cast<float>(std::remainder(yaw, DirectX::XM_2PI)),
-                static_cast<float>(std::remainder(bank, DirectX::XM_2PI))));
-            frame._14 = static_cast<float>(-dx * fraction);
-            frame._24 = static_cast<float>(-dy * fraction);
-            frame._34 = static_cast<float>(-dz * fraction);
-            std::memcpy(constants.cloudFrames[layer], &frame, sizeof(frame));
+            const int cell = static_cast<int>(std::floor(coordinate[axis]));
+            rebuild |= cell != cloudBase_[axis];
+            cloudBase_[axis] = cell;
+            constants.cloudCenter[axis] = static_cast<float>(coordinate[axis] - cell);
+            constants.cloudOffset[axis] += static_cast<float>(cell);
         }
-
-        const double ax = camera.position.x - cloudAnchor_.x;
-        const double ay = camera.position.y - cloudAnchor_.y;
-        const double az = camera.position.z - cloudAnchor_.z;
-        constexpr double travel = 2.0 * kCellSize;
-        const bool advanced = ax * ax + ay * ay + az * az >= travel * travel;
-        const bool initialize = cloudQuality_ != settings.quality;
-        if (advanced)
+        if (!rebuild)
         {
-            cloudAnchor_ = {
-                kStartPosition.x + kCellSize * std::round(dx / kCellSize),
-                kStartPosition.y + kCellSize * std::round(dy / kCellSize),
-                kStartPosition.z + kCellSize * std::round(dz / kCellSize)
-            };
+            UpdateConstantBuffer(frameBuffer_.Get(), &constants, sizeof(constants));
+            return;
         }
-
-        auto fieldOffset = [](double offset) {
-            return static_cast<float>(std::remainder(offset / kCellSize, 8192.0));
-        };
-        constants.cloudOffset[0] += fieldOffset(cloudAnchor_.x - kStartPosition.x);
-        constants.cloudOffset[1] += fieldOffset(cloudAnchor_.y - kStartPosition.y);
-        constants.cloudOffset[2] += fieldOffset(cloudAnchor_.z - kStartPosition.z);
-        constants.cloudOffset[3] = initialize ? 1.0f : 0.0f;
-        UpdateConstantBuffer(frameBuffer_.Get(), &constants, sizeof(constants));
-        if (!initialize && !advanced) return;
+        cloudValid_ = true;
+        cloudQuality_ = settings.quality;
+        auto seed = constants;
+        for (int axis = 0; axis < 3; ++axis)
+            seed.cloudCenter[axis] = static_cast<float>(cloudBase_[axis]);
+        UpdateConstantBuffer(frameBuffer_.Get(), &seed, sizeof(seed));
 
         ID3D11DeviceContext* context = graphics_->Context();
         ID3D11Buffer* buffer = frameBuffer_.Get();
@@ -208,7 +178,7 @@ namespace star
         output = nullptr;
         context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
         context->CSSetShader(nullptr, nullptr, 0);
-        cloudQuality_ = settings.quality;
+        UpdateConstantBuffer(frameBuffer_.Get(), &constants, sizeof(constants));
     }
 
     bool Renderer::CreateConstantBuffers(Graphics& graphics, std::wstring& error)
@@ -262,24 +232,29 @@ namespace star
         targets = {};
     }
 
+    bool Renderer::EnsureVolumeTarget(SceneTargets& targets, float scale, std::wstring& error)
+    {
+        const auto width = std::max(64u, static_cast<uint32_t>(targets.width * scale + 0.5f));
+        const auto height = std::max(64u, static_cast<uint32_t>(targets.height * scale + 0.5f));
+        if (targets.volume.width == width && targets.volume.height == height && targets.volume.srv) return true;
+        if (CreateTarget(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, true, targets.volume)) return true;
+        targets.volume = {};
+        error = L"Volume layer allocation failed.";
+        return false;
+    }
+
     bool Renderer::CreateSceneTargets(Graphics& graphics, uint32_t width, uint32_t height, float volumeScale, SceneTargets& targets, std::wstring& error)
     {
         targets = {};
         targets.width = width;
         targets.height = height;
-        targets.volumeWidth = std::max(64u, static_cast<uint32_t>(width * volumeScale + 0.5f));
-        targets.volumeHeight = std::max(64u, static_cast<uint32_t>(height * volumeScale + 0.5f));
 
         if (!CreateTarget(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, true, targets.stars))
         {
             error = L"Star layer allocation failed.";
             return false;
         }
-        if (!CreateTarget(targets.volumeWidth, targets.volumeHeight, DXGI_FORMAT_R16G16B16A16_FLOAT, true, targets.volume))
-        {
-            error = L"Volume layer allocation failed.";
-            return false;
-        }
+        if (!EnsureVolumeTarget(targets, volumeScale, error)) return false;
         if (!CreateTarget(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, true, targets.scene))
         {
             error = L"Scene layer allocation failed.";
@@ -317,17 +292,19 @@ namespace star
     bool Renderer::EnsureWindowTargets(Graphics& graphics, const Settings& settings, std::wstring& error)
     {
         const float volumeScale = GetQualityProfile(settings.quality).volumeScale;
-        if (windowTargetsValid_ && windowTargets_.width == graphics.Width() && windowTargets_.height == graphics.Height() &&
-            std::abs(windowVolumeScale_ - volumeScale) < 0.001f)
-        {
-            return true;
-        }
+        // Quality changes only resize the gas layer. Reuse the full-resolution
+        // star, composite and lens targets and the entire bloom pyramid.
+        if (windowTargetsValid_ && windowTargets_.width == graphics.Width() && windowTargets_.height == graphics.Height())
+            return EnsureVolumeTarget(windowTargets_, volumeScale, error);
 
         graphics.SetMenuLighting(nullptr, nullptr, 0);
         ReleaseSceneTargets(windowTargets_);
         windowTargetsValid_ = false;
-        if (!CreateSceneTargets(graphics, graphics.Width(), graphics.Height(), volumeScale, windowTargets_, error)) return false;
-        windowVolumeScale_ = volumeScale;
+        if (!CreateSceneTargets(graphics, graphics.Width(), graphics.Height(), volumeScale, windowTargets_, error))
+        {
+            ReleaseSceneTargets(windowTargets_);
+            return false;
+        }
         windowTargetsValid_ = true;
         return true;
     }
@@ -340,13 +317,12 @@ namespace star
         const PaletteSet& palette = universe.ActivePalette();
         const float aspect = static_cast<float>(viewportWidth) / static_cast<float>(std::max(viewportHeight, 1u));
         const float fovRadians = settings.fieldOfView * 0.01745329252f;
-        // The sensor radius is tan(theta / 2) for a ray theta off axis.
+        // Stereographic projection: a vertical angle theta maps to
+        // tan(theta / 2) / tan(vertical field of view / 4), preserving the
+        // local shape of stars and cloud billboards near the edges.
         const float projScaleY = 1.0f / std::tan(fovRadians * 0.25f);
 
-        // Keep the material's rest coordinates independent of the viewpoint.
-        constants.cloudCenter[0] = static_cast<float>(kStartPosition.x / kCellSize);
-        constants.cloudCenter[1] = static_cast<float>(kStartPosition.y / kCellSize);
-        constants.cloudCenter[2] = static_cast<float>(kStartPosition.z / kCellSize);
+        // cloudCenter.xyz is filled by PrepareClouds; w is simulation time.
         constants.cloudCenter[3] = universeTime;
         const auto origin = universe.CloudOrigin();
         constants.cloudOffset[0] = origin.x;
@@ -418,6 +394,8 @@ namespace star
         constants.quality[0] = settings.density;
         constants.quality[1] = settings.starRichness;
         constants.quality[2] = pixelScale;
+        // Galactic band stars use the mid-layer budget as their count.
+        constants.quality[3] = static_cast<float>(profile.starCount[1]);
 
         auto setColor = [&](int index, Vec3 color)
         {
@@ -429,12 +407,12 @@ namespace star
         setColor(1, palette.pale);
         setColor(2, palette.warm);
         setColor(3, palette.accent);
+        constants.palette[3][3] = palette.cloudMix;
 
-        // Particle count scales with side^3, radius with 1/side. After the
-        // shader's inverse-radius weighting, the remaining energy scales as side^2.
-        const float sizeScale = 16.0f / profile.gasSide;
-        constants.tuning[0] = 3.70f * sizeScale * sizeScale;
-        constants.tuning[1] = sizeScale;
+        // Keep the light per visible volume and sprite radius close to the old
+        // 27-cell window; 0.62 balances the larger fully covered sphere.
+        constants.tuning[0] = 0.62f * 3.70f * 256.0f * (16.0f / profile.gasSize) / static_cast<float>(profile.gasPerCell);
+        constants.tuning[1] = profile.gasSize;
         constants.tuning[2] = kCellSize;
         constants.tuning[3] = kStarMax;
 
@@ -484,7 +462,7 @@ namespace star
         lastRate_=tick;
         BuildFrameConstants(settings, camera, universe, universeTime, pixelScale, outputWidth, outputHeight, frame);
         std::copy_n(meteorRates_,24,frame.meteorRates);
-        PrepareClouds(settings, camera, float(settings.cloudTime), frame);
+        PrepareClouds(settings, camera, frame);
         ID3D11Buffer* frameCb = frameBuffer_.Get();
         context->VSSetConstantBuffers(0, 1, &frameCb);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
@@ -499,13 +477,13 @@ namespace star
             context->OMSetBlendState(graphics.AdditiveBlend(), nullptr, 0xFFFFFFFFu);
             context->VSSetShader(graphics.StarVS(), nullptr, 0);
             context->PSSetShader(graphics.StarPS(), nullptr, 0);
-            const int32_t starTotal = profile.starCount[0] + profile.starCount[1] + profile.starCount[2] + static_cast<int32_t>(kMeteorSlots);
+            const int32_t starTotal = profile.starCount[0] + profile.starCount[1] + profile.starCount[2] + profile.starCount[1] + static_cast<int32_t>(kMeteorSlots);
             context->DrawInstanced(4, static_cast<UINT>(starTotal), 0, 0);
         }
 
         // 2. Volumetric gas and dust: lower resolution HDR additive target (rgb emission, a dust depth).
         {
-            D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(targets.volumeWidth), static_cast<float>(targets.volumeHeight), 0.0f, 1.0f };
+            D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(targets.volume.width), static_cast<float>(targets.volume.height), 0.0f, 1.0f };
             context->RSSetViewports(1, &vp);
             ID3D11RenderTargetView* rtv = targets.volume.rtv.Get();
             context->OMSetRenderTargets(1, &rtv, nullptr);
@@ -533,10 +511,10 @@ namespace star
         post.target[1] = static_cast<float>(outputHeight);
         post.target[2] = 1.0f / static_cast<float>(outputWidth);
         post.target[3] = 1.0f / static_cast<float>(outputHeight);
-        post.volumeTarget[0] = static_cast<float>(targets.volumeWidth);
-        post.volumeTarget[1] = static_cast<float>(targets.volumeHeight);
-        post.volumeTarget[2] = 1.0f / static_cast<float>(targets.volumeWidth);
-        post.volumeTarget[3] = 1.0f / static_cast<float>(targets.volumeHeight);
+        post.volumeTarget[0] = static_cast<float>(targets.volume.width);
+        post.volumeTarget[1] = static_cast<float>(targets.volume.height);
+        post.volumeTarget[2] = 1.0f / static_cast<float>(targets.volume.width);
+        post.volumeTarget[3] = 1.0f / static_cast<float>(targets.volume.height);
         post.postParams[0] = settings.exposure;
         post.postParams[1] = settings.bloom;
         post.postParams[2] = kSharpen * settings.sharpen;
@@ -545,7 +523,7 @@ namespace star
         post.extras[1] = kVolumeExposure;
         post.extras[2] = kDustAbsorption * settings.absorption;
         post.grade[0] = settings.grain; post.grade[1] = settings.halation;
-        const int count = universe.ProjectHoles(camera, frame.camUp[3], frame.camRight[3], universeTime, post.holes);
+        const int count = universe.ProjectHoles(camera, frame.camUp[3], frame.camRight[3], universeTime, post.holes, post.target[3]);
         post.extras[3] = static_cast<float>(count);
 
         // Only trace and filter the visible tiles. Their local sample grid stays
@@ -567,8 +545,8 @@ namespace star
             context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context->Draw(3, 0);
 
-            constexpr float step = 0.36f / 8.0f / 3.0f;
-            post.holeBlur[2] = 2.35f;
+            const float step = 1.0f / size;
+            post.holeBlur[2] = 1.25f;
             post.holeBlur[3] = float(count) / kSystemSlots;
             context->PSSetShader(graphics.HoleBlurPS(), nullptr, 0);
             for (int blurPass = 0; blurPass < 2; ++blurPass)
@@ -692,13 +670,14 @@ namespace star
         context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
     }
 
-    void Renderer::RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime)
+    bool Renderer::RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe,
+        float universeTime, std::wstring& error)
     {
-        std::wstring error;
-        if (!EnsureWindowTargets(graphics, settings, error)) return;
+        if (!EnsureCloudBuffer(graphics, settings.quality, error) || !EnsureWindowTargets(graphics, settings, error)) return false;
         RenderScene(graphics, settings, camera, universe, universeTime, windowTargets_,
             graphics.Width(), graphics.Height(), graphics.BackBufferRtv());
         graphics.Context()->Flush();
+        return true;
     }
 
     bool Renderer::MovieTargets(Graphics& g, std::wstring& error)
@@ -709,6 +688,8 @@ namespace star
     void Renderer::MovieFrame(Graphics& g,const Settings& s,const Camera& camera,const Universe& universe,
         float time,const std::array<float,16>* electron)
     {
+        std::wstring error;
+        if (!EnsureCloudBuffer(g, s.quality, error)) throw error;
         movieElectron_=electron;
         RenderScene(g,s,camera,universe,time,windowTargets_,g.Width(),g.Height(),g.BackBufferRtv());
         movieElectron_=nullptr;
@@ -717,6 +698,7 @@ namespace star
     bool Renderer::RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, const Universe& universe, float universeTime,
         uint32_t width, uint32_t height, std::wstring& savedPath, std::wstring& error)
     {
+        if (!EnsureCloudBuffer(graphics, settings.quality, error)) return false;
         SceneTargets stillTargets;
         if (!CreateSceneTargets(graphics, width, height, 1.0f, stillTargets, error)) return false;
 
@@ -728,6 +710,7 @@ namespace star
         }
 
         RenderScene(graphics, settings, camera, universe, universeTime, stillTargets, width, height, finalTarget.rtv.Get());
+        ReleaseSceneTargets(stillTargets);
 
         D3D11_TEXTURE2D_DESC stagingDesc{};
         stagingDesc.Width = width;
@@ -787,6 +770,7 @@ namespace star
         cloudOutput_.Reset();
         cloudSites_.Reset();
         ResetClouds();
+        cloudCapacity_ = Quality::count;
         atlasSrv_.Reset();
         atlasTexture_.Reset();
         graphics_ = nullptr;

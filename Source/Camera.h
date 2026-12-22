@@ -46,15 +46,19 @@ namespace star
         bool boost = false;
     };
 
+    class Universe;
+    enum class SystemKind;
+    struct NearbySystem;
+
     class Camera
     {
     public:
         Camera();
 
         void Reset();
-        void PointAt(Vec3 offset);
+        void PointAt(const NearbySystem& target, SystemKind kind);
         void Look(float deltaX, float deltaY);
-        void Update(float deltaTime, const Settings& settings, const FlightInput& input);
+        void Update(float deltaTime, const Settings& settings, const FlightInput& input, const Universe& universe, float time);
 
         WorldPosition position{};
         Vec3 forward{};
@@ -67,6 +71,13 @@ namespace star
         float pitch = 0.0f;
 
     private:
+        struct Turn {
+            uint32_t key;
+            SystemKind kind;
+            float yaw, pitch, duration, elapsed;
+        } turn_{};
+        void Steer(float dt, const Universe& universe, float time);
+        Vec3 Move(float deltaTime, float exposure, const Settings& settings, const FlightInput& input);
         void UpdateBasis();
         double flightTime_ = 0.0;
         float previousYaw_ = 0.0f;

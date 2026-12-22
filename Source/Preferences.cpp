@@ -60,7 +60,10 @@ namespace star::preferences
             for (const auto& field : fields) {
                 const double value = Portable(settings.*field.member, field);
                 if (!(value >= field.low && value <= field.high)) return L"Invalid setting";
-                values.SetNamedValue(field.name, JsonValue::CreateNumberValue(value));
+                // Version 1 stores a multiplier. The slider uses hundredths relative to 1.
+                const double stored = field.member == &Settings::dust
+                    ? std::round((1.0 + value) * 100.0) / 100.0 : value;
+                values.SetNamedValue(field.name, JsonValue::CreateNumberValue(stored));
             }
             values.SetNamedValue(L"quality", JsonValue::CreateNumberValue(int(settings.quality)));
             values.SetNamedValue(L"palette", JsonValue::CreateNumberValue(int(settings.palette)));
@@ -99,7 +102,11 @@ namespace star::preferences
             if (values.Size() != std::size(fields) + 6) return L"Unknown or missing setting";
             Settings next = settings;
             for (const auto& field : fields) {
-                const double value = values.GetNamedNumber(field.name);
+                double value = values.GetNamedNumber(field.name);
+                // Some v1 builds wrote the signed control directly. Preserve that
+                // range and limit older multipliers to the nearest available step.
+                if (field.member == &Settings::dust && value > field.high && value <= 2.0)
+                    value = std::clamp((std::round(value * 100.0) - 100.0) / 100.0, field.low, field.high);
                 if (!(value >= field.low && value <= field.high))
                     return std::wstring(L"Invalid setting · ") + field.name;
                 next.*field.member = static_cast<float>(value);

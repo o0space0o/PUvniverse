@@ -33,7 +33,7 @@ export class ControlOrbits {
     const to = pointAt(input, finish, 7);
     // Let rapid input keep the orbits turning while the group follows the thumb.
     const previous = this.pulse;
-    const continued = previous?.element === input && now - previous.started < duration;
+    const continued = previous?.element === input && now >= previous.started && now - previous.started < duration;
     if (continued) {
       const progress = 1 - (1 - (now - previous.started) / duration) ** 3;
       from.x = previous.from.x + (previous.to.x - previous.from.x) * progress;
@@ -47,7 +47,7 @@ export class ControlOrbits {
 
   draw(now, enabled) {
     const pulse = this.pulse;
-    const active = enabled && pulse?.element.isConnected && !pulse.element.closest(".panel[inert],[hidden]") && now - pulse.started < duration;
+    const active = enabled && pulse?.element.isConnected && !pulse.element.closest(".panel[inert],[hidden]") && now >= pulse.started && now - pulse.started < duration;
     if (!active && !this.wasVisible) return;
     const context = this.context;
     context.globalAlpha = 1;

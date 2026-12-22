@@ -66,9 +66,9 @@ namespace star
             Encoder(const std::wstring& file,int mbps,bool cpu,bool withAudio)
             {
                 ComPtr<IMFAttributes> attrs;
-                Require(MFCreateAttributes(&attrs,2));
+                // Let WriteSample wait for the encoder when 4K frames arrive faster than it can consume them.
+                Require(MFCreateAttributes(&attrs,1));
                 Require(attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,!cpu));
-                Require(attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING,TRUE));
                 Require(MFCreateSinkWriterFromURL(file.c_str(),nullptr,attrs.Get(),&writer));
                 auto output=Picture(MFVideoFormat_H264);
                 Require(output->SetUINT32(MF_MT_AVG_BITRATE,mbps*1000000));
@@ -191,8 +191,8 @@ namespace star
                 const double delta=settings.paused?0:t*settings.motionSpeed;
                 settings.cloudTime=clouds+delta*settings.currents;
                 if(i) {
-                    scene.camera.Update(1.f/fps,settings,{});
-                    scene.universe.Update(1.f/fps,settings.palette,scene.camera.position);
+                    scene.camera.Update(1.f/fps,settings,{},scene.universe,float(scene.time+delta));
+                    if(!settings.paused) scene.universe.Update(1.f/fps,settings.palette,scene.camera.position);
                 }
                 if(electron) {
                     meter.AnalyzeAt(song,float(t));
@@ -278,7 +278,7 @@ namespace star
             ui.movie_.electron=owner.movie_.electron;
             ui.Visit(owner.tourStep_,scene.settings);
             ui.holdTour_=true;
-            for (auto& nav : ui.navigation_) nav.elapsed=1;
+
             Require(MFStartup(MF_VERSION));
             mediaReady=true;
             sink=std::make_unique<Encoder>(temporary,Video::rates[1],cpu,false);
@@ -291,13 +291,14 @@ namespace star
             ui.tourTime_=index*dt;
             const bool room=ui.demoRoom_>=-1;
             if (!waiting) {
+                ui.UpdateGuide(s,dt);
                 if (!s.paused) {
                     scene.time+=dt*s.motionSpeed;
                     s.cloudTime+=dt*s.motionSpeed*s.currents;
                 }
-                scene.camera.Update(dt,s,{});
+                scene.camera.Update(dt,s,{},scene.universe,float(scene.time));
                 scene.universe.Configure(s);
-                scene.universe.Update(dt,s.palette,scene.camera.position);
+                scene.universe.Update(s.paused?0.0f:dt,s.palette,scene.camera.position);
                 if (ui.music_.Playing() && !owner.music_.current_.samples.empty() &&
                     owner.music_.At(owner.music_.Index()).key==ui.music_.At(ui.music_.Index()).key) {
                     ui.music_.AnalyzeAt(owner.music_.current_,ui.music_.position_+dt);

@@ -76,7 +76,8 @@ for (const [id, controls] of sliderGroups) {
 
 function makeSlider(parent,key,name,min,max,format,warm) {
     const slider = document.createElement("div");
-    slider.className = warm ? "slider warm" : "slider";
+    const bipolar = key === "dust";
+    slider.className = (warm ? "slider warm" : "slider") + (bipolar ? " bipolar" : "");
     const label = document.createElement("label");
     label.htmlFor = key;
     label.append(dotLabel(name));
@@ -87,7 +88,8 @@ function makeSlider(parent,key,name,min,max,format,warm) {
     const input = document.createElement("input");
     input.id = key;
     input.type = "range";
-    const steps = key === "fov" ? 100 : 1000;
+    // Signed fine-tune controls run -0.10 .. 0 .. +0.10 in 0.01 steps.
+    const steps = key === "fov" ? 100 : bipolar ? 20 : 1000;
     input.min = "0";
     input.max = String(steps);
     let previous;
@@ -104,7 +106,8 @@ function makeSlider(parent,key,name,min,max,format,warm) {
         controlOrbits.slider(input, previous, ratio, warm);
       }
       previous = ratio;
-      settings[key] = key === "speed" ? min * (max / min) ** ratio : min + (max - min) * ratio;
+      const next = key === "speed" ? min * (max / min) ** ratio : min + (max - min) * ratio;
+      settings[key] = bipolar ? (input.valueAsNumber - steps / 2) / 100 : next;
       saveControls();
       setLabel(value, format(settings[key]));
       input.setAttribute("aria-valuetext", format(settings[key]));
@@ -117,6 +120,13 @@ function makeSlider(parent,key,name,min,max,format,warm) {
       input.dispatchEvent(new Event("input"));
     }, { passive: false });
     slider.append(label, output, input);
+    if (bipolar) {
+      const scale = document.createElement("div");
+      scale.className = "slider-scale";
+      scale.setAttribute("aria-hidden", "true");
+      scale.append(dotLabel("−"), dotLabel("0"), dotLabel("+"));
+      slider.append(scale);
+    }
     parent.append(slider);
     return sync;
 }
@@ -308,9 +318,9 @@ function reset() {
 }
 
 function pointToSystem(kind) {
-  const offset = universe.findTarget(camera, time, kind);
+  const target = universe.findTarget(camera, time, kind);
   const name = kind === "binaryStar" ? "binary star" : "black hole";
-  camera.pointAt(offset);
+  camera.pointAt(target, kind);
   particleInterface.aim={kind,until:performance.now()+820};
   invalidate();
   show(`Pointing at a ${name}`);
@@ -325,14 +335,10 @@ function selectMenu(name) {
 }
 
 const guide=new Guide(main,particleInterface,portals,settings,motion,()=>{
-  const pose=structuredClone(camera),start=time,sky=structuredClone(universe);
+  controlOrbits.clear();
   keys.clear();
   releaseDrag();
   return ()=>{
-    Object.assign(camera,pose);
-    Object.assign(universe,sky,{options:settings});
-    time=start;
-    renderer?.resetClouds();
     controlOrbits.clear();
     syncVisibility();
   };
@@ -363,7 +369,7 @@ window.addEventListener("pointerdown", (event) => {
     event.stopPropagation();
     return;
   }
-  if(guide.restore && !event.target.closest("#tour,.guide-link,.view-scroll")) {
+  if((guide.restore || guide.transfer?.opening) && !event.target.closest("#tour,.guide-link,.view-scroll")) {
     guide.stop();
     event.preventDefault();
     event.stopPropagation();
@@ -374,14 +380,28 @@ window.addEventListener("pointerdown", (event) => {
 function draw(now) {
   frame = undefined;
   const clip = guide.recording ? guide.clip : null;
-  if (!clip) return render(now, null);
   try {
+    if (!clip) return render(now, null);
     if (clip.error) throw clip.error;
     if (clip.waiting) return invalidate();
     render(now, clip);
     guide.finishFrame();
   } catch (error) {
-    guide.endClip(clip, error.message || "4K recording failed");
+    if (clip) {
+      guide.endClip(clip, error.message || "4K recording failed");
+      return;
+    }
+    // A lost context has its own recovery event. Do not retry a failed
+    // allocation every animation frame when the device is still connected.
+    if (!renderer || renderer.gl.isContextLost()) return;
+    console.error(error);
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
+    renderer.releaseTargets(renderer.targets);
+    renderer = null;
+    main.inert = true;
+    byId("error").textContent = "Rendering stopped. Close other graphics apps and reload PUvniverse.";
+    byId("error").hidden = false;
   }
 }
 
@@ -410,12 +430,15 @@ function render(now, clip) {
   const boost = keys.has("shift");
   guide.update(dt);
   if (!closed && !renderingStill) {
-    if (!settings.paused) { time += dt * settings.motionSpeed; settings.cloudTime += dt * settings.motionSpeed * settings.currents; }
+    const held=guide.restore && guide.paused && !guide.recording;
+    const live=!settings.paused && !held;
+    if (live) { time += dt * settings.motionSpeed; settings.cloudTime += dt * settings.motionSpeed * settings.currents; }
     const wasMoving = camera.velocity.some((speed) => Math.abs(speed) > 0.0001);
     const hadShutterMotion = camera.shutterRotation.some((angle) => angle !== 0);
-    camera.update(dt, settings, forward, strafe, lift, boost);
-    const blending = universe.update(camera.position, settings.palette, dt);
-    if (clip || dirty || blending || hadShutterMotion || (!settings.paused && (settings.motionSpeed > 0 || settings.autoFlight || keys.size || wasMoving))) {
+    const turning = !!camera.turn;
+    if (!held) camera.update(dt, settings, forward, strafe, lift, boost, universe, time);
+    const blending = (live || dirty) && universe.update(camera.position,settings.palette,live ? dt : 0);
+    if (clip || dirty || blending || (!held && (turning || hadShutterMotion)) || (live && (settings.motionSpeed > 0 || settings.autoFlight || keys.size || wasMoving))) {
       renderer.draw(camera, universe, time, settings, false, clip);
     }
     // The electron clock advances on every rendered frame, independently of the
@@ -455,6 +478,7 @@ function render(now, clip) {
       if (!i && room.pagePortal) item.pages={row:logical(room.pagePortal.row),count:room.pagePortal.count};
       for(const field of ["x","y","width","height","xEnd","yEnd"]) item[field]/=scale;
     });
+    if (guide.transfer && !viewing) guide.travel(rows);
     renderer.present(time, settings, opening ? renderer.targets.stars : null,
       canvas.width / main.clientWidth, inkTime, particleInterface.travel, particleInterface.chillzone.videoPreview,
       particleInterface.electronBounds, particleInterface.electronFrame, rows,roomActive?room.tiles:[],clip ? guide : null);
@@ -522,6 +546,11 @@ window.addEventListener("keydown", (event) => {
     if (key==="escape") panels.end(true);
     return;
   }
+  if (guide.transfer?.opening && key==="escape") {
+    guide.stop();
+    event.preventDefault();
+    return;
+  }
   if(guide.restore) {
     if (guide.clip) {
       if (key==="escape") guide.endClip(guide.clip,"Recording canceled");
@@ -531,8 +560,8 @@ window.addEventListener("keydown", (event) => {
     if(key==="escape") guide.stop();
     else if (key==="home") guide.visit(0);
     else if (key==="end") guide.visit(guide.steps.length-1);
-    else if(key==="arrowright") guide.visit(guide.index+1);
-    else if(key==="arrowleft") guide.visit(guide.index-1);
+    else if(key==="arrowright") guide.step(1);
+    else if(key==="arrowleft") guide.step(-1);
     if(!["tab","enter"," "].includes(key)) event.preventDefault();
     return;
   }
@@ -574,7 +603,7 @@ window.addEventListener("keydown", (event) => {
 });
 window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
 window.addEventListener("blur", () => { particleInterface.chillzone.maskHints(); keys.clear(); pointerY = -100; releaseDrag(); });
-window.addEventListener("pagehide", () => {guide.stop();particleInterface.select("universe", true);});
+window.addEventListener("pagehide", () => {guide.stop(true);particleInterface.select("universe", true);});
 chrome.addEventListener("focusin", () => keys.clear());
 document.addEventListener("fullscreenchange", () => {
   const button = document.querySelector('[data-action="fullscreen"]');

@@ -2,17 +2,20 @@
 
 [Get PUvniverse](README.md#get-puvniverse) · [Flight and menus](#finding-a-control) · [Settings](#transferring-settings) · [Music](#music-and-the-electron) · [Video](#recording-a-music-video) · [Chillzone](#chillzone)
 
-The Windows app and [browser observatory](https://o0space0o.app/) open with a 14-second flight through the Big Bang. The controls become available when the particles settle. With reduced motion enabled, the sky appears gradually and starts paused. Press **P** to begin flying.
+The Windows app and [browser observatory](https://o0space0o.app/) open with a 14-second flight through the Big Bang. The controls become available when the particles settle. With reduced motion enabled, the environment appears gradually and starts paused. Press **P** to begin flying.
+
+> **Hardware and stability**
+> We tested PUvniverse on a Microsoft Windows Dev Kit 2023 with **32 GB of RAM**. We haven’t tested PCs with less memory and can’t guarantee they’ll run it reliably. The app may crash. If the PC stops responding, it may restart unexpectedly. Save your work before testing higher particle quality or 4K exports.
 
 ## Taking the tour
 
-Choose **Guide** in the title bar. The tour advances every 5.6 seconds. Choose **Pause** to study a step and **Play** to resume. Use **Back** and **Next** or the left and right arrow keys to move between steps. **Home** and **End** jump to the first and last steps. **Finish**, **Exit** and **Esc** restore your flight, settings and menus. Reduced motion starts the tour paused.
+Choose **Guide** in the title bar. The tour advances every 5.6 seconds. Choose **Pause** to study a step and **Play** to resume. Use **Back** and **Next** or the left and right arrow keys to move between steps. **Home** and **End** jump to the first and last steps. **Finish**, **Exit** and **Esc** restore your settings and menus. Flight continues from your current position and heading. Reduced motion starts the tour paused.
 
-The tour moves sliders and shows where to find actions. It leaves local files, saved skies, broadcasts, messages and exports alone. The Chillzone example runs offline. If you already have an active call, the tour keeps it connected.
+The tour keeps the same environment in motion across steps. If you skip ahead during a slider demonstration, the slider eases back to its starting value. When a lesson changes sides, the menus travel through the Guide button. It leaves local files, saved environments, broadcasts, messages and exports alone. The Chillzone example runs offline. If you already have an active call, the tour keeps it connected.
 
 ### Recording one step
 
-Choose **Record 4K** at any point in a step to capture the entire 5.6-second demonstration. The silent MP4 includes the sky, particle controls and explanation at 3840 × 2160 and 30 frames per second. The guide stays paused on that step. Choose **Play** to resume.
+Choose **Record 4K** at any point in a step to capture the entire 5.6-second demonstration. The silent MP4 includes the environment, particle controls and explanation at 3840 × 2160 and 30 frames per second. The guide stays paused on that step. Choose **Play** to resume.
 
 On Windows, choose where to save the MP4. In a browser, keep the tab visible until the download starts. Browser recording requires WebCodecs with 4K H.264 encoding. Rendering can take longer than the clip’s playback time. Choose **Cancel** or press **Esc** to stop.
 
@@ -22,7 +25,7 @@ The clip includes only the observatory. Live conversations, cameras, hint text a
 
 Choose a black hole by its label to open a menu. The active portal becomes **Return**. Smaller portals below **Search** jump directly to a section. Search works separately in each menu. Try *blue* on the right or *volume* in Chillzone.
 
-In playlists and search results, **Previous** and **Next** loop around the list. The number between them shows your page and the total. From the sky, press **Shift + Tab** to move focus to the controls. Use **Tab** or **Shift + Tab** to reach a portal. The left and right arrow keys change pages, and **Home** and **End** jump to the first and last pages.
+In playlists and search results, **Previous** and **Next** loop around the list. The number between them shows your page and the total. From the environment, press **Shift + Tab** to move focus to the controls. Use **Tab** or **Shift + Tab** to reach a portal. The left and right arrow keys change pages, and **Home** and **End** jump to the first and last pages.
 
 ### Arranging the menus
 
@@ -30,41 +33,43 @@ In playlists and search results, **Previous** and **Next** loop around the list.
 
 Press **Hold to drag** until four arrows appear, then drag the menu and release. Flight stays on the left. Universe and Chillzone each have their own position on the right. Menus slow down as they approach a boundary. To move a menu with the keyboard, focus its grip and use the arrow keys. Hold Shift for larger steps. Home returns that menu to its starting position.
 
-Right-click the sky or press **Shift + F10** for flight, camera and interface shortcuts. **Reset menu positions** returns all three menus to their starting positions. Restarting the app or refreshing the page also resets their positions.
+Right-click the environment or press **Shift + F10** for flight, camera and interface shortcuts. **Reset menu positions** returns all three menus to their starting positions. Restarting the app or refreshing the page also resets their positions.
 
-The minimum workspace is 960 × 640. Windows limits how small you can resize the app. A smaller browser window adds scrollbars as needed. On large displays the menus stay within a centered 1536 × 960 area while the sky fills the window.
+The minimum workspace is 960 × 640. Windows limits how small you can resize the app. A smaller browser window adds scrollbars as needed. On large displays the menus stay within a centered 1536 × 960 area while the environment fills the window.
 
 ## Flying and changing the scene
 
 | Where | What to try |
 | --- | --- |
-| Left menu | Start or stop **Auto flight** with **F**. Pause motion with **P**. Change speed or widen the field of view from 0% (80°) to 100% (120°). Reset with **R**. The animated binary star and black hole buttons aim once. A brief reticle confirms the turn. Flight continues in the same mode. |
+| Left menu | Start or stop **Auto flight** with **F**. Pause motion with **P**. Change speed or widen the field of view from 0% (80°) to 100% (120°). Reset with **R**. Choose **Binary star** or **Black hole** to turn smoothly toward the selected system. The camera centers it once and continues in the same flight mode. Drag to take over mid-turn. |
 | Camera | Set motion speed, overlay opacity (20–80%), drag sensitivity, boost and portal motion. Zero portal motion makes page changes instant. Choose **Shortcuts** for the flight keys. |
-| In space | Drag to look. Use **W A S D** or the arrow keys to travel, **E** and **Q** to climb and descend, and **Shift** to boost. With the sky in focus, **Tab** hides or reveals the interface and **F11** toggles full screen. |
+| In space | Drag to look. Use **W A S D** or the arrow keys to travel, **E** and **Q** to climb and descend, and **Shift** to boost. During manual flight, release the keys to coast. Thrust the other way to slow down. Hold **S** during auto flight to brake. With the environment in focus, **Tab** hides or reveals the interface and **F11** toggles full screen. |
 | Right menu | Particle quality starts at **High**. Adjust it along with cloud density and star richness. **F12** or **Generate 4K image** saves a 3840 × 2160 PNG without the controls. Windows saves it in `Pictures\PUvniverse`. Your browser downloads it. |
-| Colors | Try Adaptive, Nursery, Verdant, Ember, Deep blue, Glacier or Violet. Edit the cool, pale, warm and accent colors using the wheel, brightness and six-digit hex. Region tint varies the custom colors during flight. Save keeps your choice locally. Cancel restores the starting colors. Reset returns to Adaptive. |
-| Stars | Use **Colored stars** to set the share of stars that receive extra tint. Color intensity and blue balance shape their hues. Adjust twinkle, shooting-star frequency and trail length independently. |
-| Clouds | Try blue scattering with a little dark dust. Change cloud motion, fine filament contrast and how much light the dust absorbs. |
-| Optics | Set exposure and bloom, flare strength, diffraction length, warm halation, grain, sharpening and vignette. |
-| Universe | Region variation adjusts color changes during travel. Set black hole and binary star abundance, then choose **New environment** to generate a sky with those rates. **Save environment** stores the current seeds and object rates on this device. **Load environment** brings that sky back. |
+| Colors | Adaptive mixes soft colors across nearby wisps, even at rest. Each region keeps a dominant tint that changes as you fly. Other presets include Nursery, Verdant, Ember, Deep blue, Glacier and Violet. Edit the cool, pale, warm and accent colors using the wheel, brightness and six-digit hex. Region tint varies the custom colors during flight. Save keeps your choice locally. Cancel restores the starting colors. Reset returns to Adaptive. |
+| Stars | **Colored stars** starts at **10%**. It sets the share of stars that cycle through the full hue range, including the galactic band and binary pairs. **Color intensity** controls saturation. **Blue balance** favors blue while keeping every hue available. Set **Colored stars** to zero for natural star colors. Adjust twinkle, shooting-star frequency and trail length independently. |
+| Clouds | Dark dust starts at 0.00 for a light veil. Try blue scattering to bring out the wisps. Change cloud motion, fine filament contrast and how much light the dust absorbs. **Dark dust** is a signed offset from `-0.10` to `+0.10` in `0.01` steps around the standard amount (`0.00`). |
+| Optics | **Exposure** starts at **+0.65 EV**. Lower it to dim the scene. You can also adjust bloom, flare strength, diffraction length, warm halation, grain, sharpening and vignette. |
+| Universe | Region variation adjusts color changes during travel. Set black hole and binary star abundance, then choose **New environment** to generate an environment with those rates. **Save environment** stores the current seeds and object rates on this device. **Load environment** brings that environment back. |
 
-Use **Restore defaults** within a slider menu to reset that group.
+The app keeps your saved slider values across updates. To try the new defaults, open **Stars** or **Optics** and choose **Restore defaults**. This resets every slider in that group.
 
 ## Transferring settings
 
 Open **Universe** on the right and choose **Export settings**. On the other device or edition, choose **Universe → Import settings** and select the `.puvsettings` file. Use compatible versions of PUvniverse. The app checks the whole file before applying it.
 
-The file carries your space, camera and electron controls, including the palette, flight speed and field of view. It excludes guest identity, hints, online activity, songs, playlists, playback and video options. **Save environment** separately keeps a particular sky on this device.
+The file carries your space, camera and electron controls, including the palette, flight speed and field of view. It excludes guest identity, hints, online activity, songs, playlists, playback and video options. **Save environment** separately keeps a particular environment on this device.
 
-Import updates the current session. Advanced sliders save automatically. To keep a palette, choose **Save** in **Colors**. Black hole and binary rates apply to new skies.
+Older settings files can use two scales for **Dark dust**. Values from `−0.10` through `+0.10` stay as signed offsets, including zero. Larger values use the original multiplier scale, where `1.00` means the standard amount. The app selects the closest available step. If an older environment used very little dust, check this slider after importing.
+
+Import updates the current session. Advanced sliders save automatically. To keep a palette, choose **Save** in **Colors**. Black hole and binary rates apply to new environments.
 
 ## Music and the electron
 
 The transport below the electron controls playback, track selection, repeat, mute, volume and seeking. If browser autoplay is blocked, click Play. Open **Electron** and choose **Sound** for sensitivity, bass and treble, **Motion** for beat response, tumble and orbital speed, or **Energy** for luminosity, stereo response and color shift.
 
 1. Open **Music** and browse **Queue**. Use **Previous**, **Next** or the mouse wheel to loop through tracks five at a time. Choose the current track heading to return to its page. Select a track to play it. **+1** moves a track directly after the current song. Move the current song up or down, or remove it from this list.
-2. Under **Manage**, name a playlist, add local MP3 or WAV recordings, shuffle or restore the six included songs. Save the list before closing. Duplicate makes an editable copy. Enter a new name before choosing Rename.
-3. Choose **Saved** to reopen a saved list. Under **Manage**, **Export** creates a `.puvlist` file with song names, durations, order and identifiers. **Import** opens the list. Select the matching original recording to relink missing tracks.
+2. Under **Manage**, name a playlist, add local MP3 or WAV recordings, shuffle or restore the eight included songs. Save the list before closing. Duplicate makes an editable copy. Enter a new name before choosing Rename.
+3. Choose **Saved** to reopen a saved list. Under **Manage**, **Export** creates a `.puvlist` file with song names, durations, order and identifiers. **Import** opens the list. If an older playlist includes a recording that no longer ships with the app, use **Add tracks** to relink the original file. Its position in the playlist stays the same.
 
 On Windows, keep your original recordings in place. The app remembers where to find them. A browser can keep copies in site storage. Clearing that storage removes the saved copies and lists. Removing a song from a playlist leaves its original file intact. Playlist exports exclude audio data and local file paths.
 
@@ -112,7 +117,7 @@ Use the expand arrows on a preview or grid tile to open the viewer. Adjust **Siz
 
 ### Arranging the grid
 
-- The grid starts centered in the available sky. **Spread** gives each tile a random offset within its own area. Switch it off to return to the center.
+- The grid starts centered in the available space. **Spread** gives each tile a random offset within its own area. Switch it off to return to the center.
 - The frame follows the video, including portrait cameras. **Crop** fills the available tile by trimming edges. **Captions** toggles the labels.
 - Drag one feed onto another to swap positions. Click a tile or use **Pin** to keep it in that position. Click it again to unpin. If you switch to a smaller layout, pins outside it move to available positions. Unpin extra feeds before switching to a layout with fewer slots than pins.
 - **Previous** and **Next** appear below the grid only when there’s another page of streams. The unpinned views travel through the black holes. Old video connections close as the page changes. The smaller portals near Search show up to five page numbers. Longer lists use **Previous** and **Next** with a page count.

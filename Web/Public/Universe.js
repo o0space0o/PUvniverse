@@ -1,16 +1,23 @@
 export const initialPosition = [40, 26, -210];
+// side^3 is the gas site count per 700-unit cell; gasSize keeps the sprite
+// radius matched to the 16-cell sampling of earlier builds. Keep in sync with
+// QualityProfile in Source/Settings.h.
 export const profiles = [
-  { name: "High", side: 12, stars: [66000, 29000, 7500], scale: 0.60 },
-  { name: "Ultra", side: 16, stars: [148000, 64000, 16000], scale: 0.75 },
-  { name: "Astronomical", side: 20, stars: [330000, 140000, 34000], scale: 1.00 },
+  { name: "High", side: 10, gasPerCell: 1000, gasSize: 16 / 12, stars: [66000, 29000, 7500], scale: 0.60 },
+  { name: "Ultra", side: 12, gasPerCell: 1728, gasSize: 1.0, stars: [148000, 64000, 16000], scale: 0.75 },
+  { name: "Astronomical", side: 14, gasPerCell: 2744, gasSize: 0.8, stars: [330000, 140000, 34000], scale: 1.00 },
 ];
+// Each preset is built from real nebular colour families: H-alpha and [S II]
+// crimson gas (cool body, warm filaments), [O III] / H-beta teal-blue cavities
+// and rims (pale), and blue dust reflection (accent). Keep in sync with
+// kPalettes in Source/Universe.cpp.
 const colors = [
-  [0.055, 0.235, 1, 0.50, 0.78, 1, 1, 0.37, 0.09, 1, 0.17, 0.38],
-  [0.030, 0.400, 0.340, 0.56, 1, 0.78, 1, 0.70, 0.24, 0.28, 0.95, 0.54],
-  [0.240, 0.110, 0.860, 1, 0.60, 0.54, 1, 0.29, 0.06, 1, 0.12, 0.29],
-  [.016,.085,.73, .30,.71,1, .19,.43,1, .54,.22,.92],
-  [.027,.44,.83, .83,1,1, .39,.66,.96, .06,.96,.94],
-  [.13,.06,.75, .79,.66,1, .86,.25,.54, .60,.18,1],
+  [0.460, 0.055, 0.075, 0.055, 0.520, 0.500, 1.000, 0.200, 0.210, 0.170, 0.360, 0.950],
+  [0.025, 0.270, 0.200, 0.360, 0.950, 0.760, 0.860, 0.280, 0.170, 0.100, 0.440, 0.860],
+  [0.420, 0.055, 0.045, 1.000, 0.480, 0.260, 1.000, 0.170, 0.090, 0.680, 0.110, 0.300],
+  [0.018, 0.070, 0.500, 0.240, 0.550, 1.000, 0.120, 0.310, 0.880, 0.380, 0.420, 0.950],
+  [0.022, 0.220, 0.480, 0.660, 0.900, 1.000, 0.210, 0.460, 0.820, 0.050, 0.550, 0.660],
+  [0.280, 0.050, 0.360, 0.720, 0.550, 1.000, 0.930, 0.160, 0.420, 0.360, 0.260, 0.950],
 ];
 
 function randomInt(index, salt) {
@@ -35,15 +42,15 @@ function biome([x, y, z], selected, regionSeed) {
 function sectorPalette(position, selected, regionSeed, options) {
   const custom=selected===7;
   const base=custom ? options.colors.flatMap(c=>[c>>16,(c>>8)&255,c&255].map(n=>n/255)) : null;
-  if (custom && !options.vary) return base;
+  if (custom && !options.vary) return [...base, 0];
   const [x, y, z] = sectorAt(position);
   const sectorKey = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ regionSeed) >>> 0;
   const index = biome([x, y, z], selected, regionSeed);
-  const adaptive = selected === 3 || custom;
+  const regional = selected === 3 || custom;
   const sample = salt => (randomInt(sectorKey, salt) & 65535) / 65535;
   let result = base ?? colors[index].slice();
   let range = 0.14;
-  if (adaptive) {
+  if (regional) {
     const partner = (index + 1 + randomInt(sectorKey, 59) % 5) % 6;
     const mix = (options.variation??1)*(0.12 + 0.30 * sample(60));
     result = result.map((value, i) => value + (colors[partner][i] - value) * mix);
@@ -52,11 +59,13 @@ function sectorPalette(position, selected, regionSeed, options) {
   range *= options.variation ?? 1;
   const bias = [0, 1, 2, 3].map(k => 1 - range + 2 * range * sample(61 + k));
   const normalize = 4 / bias.reduce((sum, value) => sum + value, 0);
-  const energy = adaptive ? 0.92 + 0.16 * sample(65) : 0.95 + 0.10 * sample(65);
+  const energy = regional ? 0.92 + 0.16 * sample(65) : 0.95 + 0.10 * sample(65);
   for (let channel = 0; channel < 4; channel++) {
     const scale = bias[channel] * normalize * energy;
     for (let i = 0; i < 3; i++) result[channel * 3 + i] *= scale;
   }
+  // The last component eases with the regional colors. Custom tints stay literal.
+  result.push(selected === 3 ? 0.50 + 0.08 * (options.variation ?? 1) : 0);
   return result;
 }
 
@@ -91,7 +100,7 @@ function locate(center, reach, key, time, hole) {
   return { key, offset: direction, distance };
 }
 
-export function projectHoles(camera, projection, aspect, time, field, universe) {
+export function projectHoles(camera, projection, aspect, time, field, universe, pixelHeight) {
   const { position, forward, right, up } = camera;
   let count = 0;
   for (const { key, offset, distance } of universe.survey(position, time, "blackHole")) {
@@ -101,12 +110,17 @@ export function projectHoles(camera, projection, aspect, time, field, universe) 
     const pick = salt => (randomInt(key, salt) & 65535) / 65535;
     const phase = tau * pick(18);
     const size = 27 + 58 * pick(14);
+    // Apparent shadow radius as a fraction of the viewport height. A soft
+    // limit at 2.2% keeps close holes from warping most of the view.
     const apparent = .25 * projection * size / distance;
-    const limit = .0083 * Math.min(aspect, 1);
+    const limit = .022 * Math.min(aspect, 1);
     const radius = limit * apparent / Math.hypot(apparent, limit);
     const focal = .5 * projection / divisor;
     const sx = dot(offset, right) * focal / aspect, sy = dot(offset, up) * focal;
-    if (Math.abs(sx) > .5 + 5.2 * radius / aspect || Math.abs(sy) > .5 + 5.2 * radius) continue;
+
+    // Include the complete lens footprint as it crosses the frame edge.
+    const margin = Math.max(10 * radius, 5 * pixelHeight);
+    if ((Math.abs(sx) - .5) * aspect >= margin || Math.abs(sy) - .5 >= margin) continue;
 
     // Parallel transport keeps a stable material longitude when viewed pole-on.
     const precession = time * (.038 + .059 * pick(17)) + phase;
@@ -190,7 +204,7 @@ export class Universe {
     const { position, forward, right, up } = camera;
     const hole = kind === "blackHole";
     const [nearest] = this.survey(position, time, kind);
-    if (nearest && nearest.distance <= (hole ? 11500 : 9200)) return nearest.offset;
+    if (nearest && nearest.distance <= (hole ? 11500 : 9200)) return nearest;
 
     // Create a persistent world anchor behind the current camera. The entire
     // orbit fits into this rear cone, even before the camera turns.
@@ -204,11 +218,19 @@ export class Universe {
       return (lateral * Math.sqrt(1 - rear * rear) - n * rear) * distance;
     });
     this.discoveries.push({ center: center.map((x, i) => x + position[i]), key, kind });
-    return locate(center, reach(hole), key, time, hole).offset;
+    return locate(center, reach(hole), key, time, hole);
   }
 
   update(position, selected, dt) {
     const target = sectorPalette(position, selected, this.regionSeed, this.options);
+    if (dt === 0) {
+      // Preserve the exact frame of a paused regional blend until a color
+      // or variation edit changes that blend's destination.
+      if (target.every((value, i) => value === this.paletteTarget[i])) return false;
+      this.applyPalette(target);
+      return true;
+    }
+    this.paletteTarget = target;
     const blend = 1 - Math.exp(-1.6 * dt);
     let difference = 0;
     for (let i = 0; i < 12; i++) {
@@ -216,21 +238,36 @@ export class Universe {
       this.palette[index] += (target[i] - this.palette[index]) * blend;
       difference = Math.max(difference, Math.abs(target[i] - this.palette[index]));
     }
-    return difference > 0.002;
+    // The first three spare channels hold star tile keys on the star pass.
+    this.palette[15] += (target[12] - this.palette[15]) * blend;
+    return Math.max(difference, Math.abs(target[12] - this.palette[15])) > 0.002;
   }
 
   reset(position, selected) {
-    const target = sectorPalette(position, selected, this.regionSeed, this.options);
+    this.applyPalette(sectorPalette(position, selected, this.regionSeed, this.options));
+  }
+
+  applyPalette(target) {
+    this.paletteTarget = target;
     for (let i = 0; i < 12; i++) this.palette[i + (i / 3 | 0)] = target[i];
+    this.palette[15] = target[12];
   }
 }
 
-const clampPitch = (pitch) => Math.max(-1.515, Math.min(1.515, pitch));
+const clampPitch = (pitch) => Math.max(-1.57079, Math.min(1.57079, pitch));
+const remaining = x => (1-x)*(1-x)*(1+2*x);
+
+function bearing([x, , z], previous) {
+  if (Math.hypot(x, z) < 1e-6) return previous;
+  const delta = Math.atan2(x, z) - previous;
+  return previous + Math.atan2(Math.sin(delta), Math.cos(delta));
+}
 
 export class Camera {
   constructor() { this.reset(); }
 
   reset() {
+    this.turn = null;
     this.position = [...initialPosition];
     this.flightTime = 0;
     this.velocity = [0, 0, 0];
@@ -243,17 +280,39 @@ export class Camera {
     this.updateBasis();
   }
 
-  pointAt([x, y, z]) {
-    const local = [this.right, this.up, this.forward].map(axis => dot(this.velocity, axis));
-    this.previousYaw = this.yaw = Math.atan2(x, z);
-    this.previousPitch = this.pitch = Math.atan2(y, Math.hypot(x, z));
-    this.shutterRotation.fill(0);
-    this.shutterTravel.fill(0);
-    this.updateBasis();
-    this.velocity = this.forward.map((n, i) => this.right[i] * local[0] + this.up[i] * local[1] + n * local[2]);
+  pointAt({key, offset}, kind) {
+    const [x, y, z] = offset;
+    const yaw = bearing(offset, this.yaw), pitch = Math.atan2(y, Math.hypot(x, z));
+    const angle = Math.hypot(yaw - this.yaw, pitch - this.pitch);
+    this.turn = {key, kind, yaw, pitch, duration: 0.60 + 0.52 * angle, elapsed: 0};
+  }
+
+  steer(dt, universe, time) {
+    // Match Camera::Steer. Follow the selected orbit only during the turn.
+    // The target may cross the yaw seam or cease to be the nearest system.
+    const t = this.turn;
+    if (t.elapsed < t.duration) {
+      const target = universe.survey(this.position, time, t.kind).find(s => s.key === t.key);
+      if (target) {
+        const [x, y, z] = target.offset;
+        t.yaw = bearing(target.offset, t.yaw);
+        t.pitch = Math.atan2(y, Math.hypot(x, z));
+      }
+    }
+    const prior = t.elapsed / t.duration;
+    t.elapsed = Math.min(t.duration, t.elapsed + dt);
+    const weight = t.elapsed >= t.duration ? 1 :
+      1 - remaining(t.elapsed / t.duration) / Math.max(remaining(prior), 1e-12);
+    const dx = t.yaw - this.yaw, dy = t.pitch - this.pitch;
+    const limit = 3 * dt / Math.max(Math.hypot(dx, dy), 1e-6);
+    const step = Math.min(Math.max(0, weight), limit);
+    this.yaw += dx * step;
+    this.pitch += dy * step;
+    if (step >= 1) this.turn = null;
   }
 
   look(x, y) {
+    if (x || y) this.turn = null;
     this.yaw += x * 0.0021;
     this.pitch = clampPitch(this.pitch - y * 0.0021);
     this.updateBasis();
@@ -267,40 +326,57 @@ export class Camera {
     this.up = [-sy * sp, cp, -cy * sp];
   }
 
-  update(dt, settings, forward, strafe, lift, boost) {
+  update(dt, settings, forward, strafe, lift, boost, universe, time) {
     if (settings.autoFlight && !settings.paused) {
       const t = this.flightTime + .5 * dt;
       this.flightTime += dt;
-      this.yaw += (0.037 * Math.sin(t * 0.11) + 0.018 * Math.sin(t * 0.37 + 1.4)) * dt;
-      this.pitch = clampPitch(this.pitch + 0.021 * Math.sin(t * 0.083 + 0.6) * dt);
-      this.updateBasis();
+      if (!this.turn) {
+        this.yaw += (0.037 * Math.sin(t * 0.11) + 0.018 * Math.sin(t * 0.37 + 1.4)) * dt;
+        this.pitch = clampPitch(this.pitch + 0.021 * Math.sin(t * 0.083 + 0.6) * dt);
+        this.updateBasis();
+      }
       forward += 1;
       strafe *= 0.5;
       lift *= 0.5;
     }
     const exposure = Math.min(dt, 1 / 120);
+    const travel = settings.paused ? [0, 0, 0] : this.move(dt, exposure, settings, forward, strafe, lift, boost);
+    if (this.turn) {
+      this.steer(dt, universe, time);
+      this.updateBasis();
+    }
     const fraction = exposure / Math.max(dt, 0.0001);
     const turn = (this.yaw - this.previousYaw) * fraction;
     this.shutterRotation = [(this.previousPitch - this.pitch) * fraction, this.up[1] * turn, this.forward[1] * turn];
     this.previousYaw = this.yaw;
     this.previousPitch = this.pitch;
-    this.shutterTravel = [0, 0, 0];
-    if (settings.paused) return;
+    this.shutterTravel = [dot(this.right, travel), dot(this.up, travel), dot(this.forward, travel)];
+  }
 
-    const inputLength = Math.max(1, Math.hypot(forward, strafe, lift));
+  move(dt, exposure, settings, forward, strafe, lift, boost) {
+    const rawLength = Math.hypot(forward, strafe, lift);
+    // Reverse cancels auto thrust, requesting a stop. Only manual flight can coast.
+    const thrusting = settings.autoFlight || rawLength > 1e-4;
+    const inputLength = Math.max(1, rawLength);
     const speed = settings.speed * (settings.autoFlight ? 1.3 : 1) * (boost ? settings.boostGain : 1) / inputLength;
-    const response = -Math.expm1(-dt * 7.5);
-    const shutter = Math.expm1(exposure * 7.5) / 7.5;
+    // Inertial flight: thrust accelerates toward the requested velocity, while
+    // releasing the controls conserves momentum. Opposite thrust brakes.
+    const rate = 4.5;
+    const response = -Math.expm1(-dt * rate);
+    const shutter = Math.expm1(exposure * rate) / rate;
     const travel = [0, 0, 0];
     for (let axis = 0; axis < 3; axis++) {
+      if (!thrusting) {
+        this.position[axis] += this.velocity[axis] * dt;
+        travel[axis] = this.velocity[axis] * exposure;
+        continue;
+      }
       const desired = (this.forward[axis] * forward + this.right[axis] * strafe + (axis === 1 ? lift : 0)) * speed;
       const change = (desired - this.velocity[axis]) * response;
-      this.position[axis] += desired * dt - change / 7.5;
+      this.position[axis] += desired * dt - change / rate;
       this.velocity[axis] += change;
       travel[axis] = desired * exposure + (this.velocity[axis] - desired) * shutter;
     }
-    for (const [index, axis] of [this.right, this.up, this.forward].entries()) {
-      this.shutterTravel[index] = dot(axis, travel);
-    }
+    return travel;
   }
 }
