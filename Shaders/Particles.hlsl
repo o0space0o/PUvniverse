@@ -316,6 +316,7 @@ struct StarVaryings
     nointerpolation float kind : TEXCOORD7; // star, meteor, close encounter
     nointerpolation float foreground : TEXCOORD8;
     nointerpolation float2 optics : TEXCOORD9; // x = vane sway, y = fringe slide
+    nointerpolation float exitPhase : TEXCOORD10; // meteor exit front along the wake
 };
 
 #include "../Shared/Encounters.hlsl"
@@ -381,6 +382,7 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     o.kind = 0.0;
     o.foreground = 0.0;
     o.optics = float2(0.0, 0.0);
+    o.exitPhase = 0.0;
 
     if (encounterInfo.y > 0.5)
     {
@@ -710,9 +712,9 @@ float4 StarPS(StarVaryings i) : SV_Target
 {
     [branch]
     if (i.kind > 1.5) return float4(TransitLight(i.local, i.color, i.shape, i.spikes, i.incidence,
-        i.motion, i.halfSize, i.foreground, i.optics), 0.0);
+        i.motion, i.halfSize, i.foreground, i.optics, i.exitPhase), 0.0);
     [branch]
-    if (i.kind > 0.5) return float4(MeteorSample(i.local, i.color, i.shape, i.spikes, i.incidence), 0.0);
+    if (i.kind > 0.5) return float4(MeteorSample(i.local, i.color, i.shape, i.spikes, i.incidence, i.exitPhase), 0.0);
 
     const float3 current = StarSensorSample(i.local, i);
     [branch]

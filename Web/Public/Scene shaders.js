@@ -145,6 +145,7 @@ struct StarVaryings
     float kind;
     float foreground;
     vec2 optics; // x = vane sway, y = fringe slide
+    float exitPhase; // meteor exit front along the wake
 };
 out vec2 starLocal;
 flat out vec3 starColor;
@@ -155,6 +156,7 @@ flat out float starSize;
 flat out float starKind;
 flat out float starForeground;
 flat out vec2 starOptics;
+flat out float starExit;
 
 ${encounters}
 
@@ -203,6 +205,7 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
     o.kind = 0.0;
     o.foreground = 0.0;
     o.optics = vec2(0.0);
+    o.exitPhase = 0.0;
 
     if (encounterInfo.y > 0.5) {
         uint slots = uint(encounterInfo.z);
@@ -428,6 +431,7 @@ void main() {
     starKind = star.kind;
     starForeground = star.foreground;
     starOptics = star.optics;
+    starExit = star.exitPhase;
 }
 `;
 
@@ -446,6 +450,7 @@ flat in float starSize;
 flat in float starKind;
 flat in float starForeground;
 flat in vec2 starOptics;
+flat in float starExit;
 vec2 PupilSinc(vec2 x)
 {
     vec2 a = max(abs(x), 0.0001);
@@ -556,11 +561,11 @@ out vec4 outputColor;
 void main() {
     if (starKind > 1.5) {
         outputColor = vec4(TransitLight(starLocal, starColor, starShape, starSpikes, starIncidence,
-            starMotion, starSize, starForeground, starOptics), 0.0);
+            starMotion, starSize, starForeground, starOptics, starExit), 0.0);
         return;
     }
     if (starKind > 0.5) {
-        outputColor = vec4(MeteorSample(starLocal, starColor, starShape, starSpikes, starIncidence), 0.0);
+        outputColor = vec4(MeteorSample(starLocal, starColor, starShape, starSpikes, starIncidence, starExit), 0.0);
         return;
     }
     vec3 current = StarSensorSample(starLocal, starColor, starShape, starSpikes, starSize, starIncidence, starOptics);

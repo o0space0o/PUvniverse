@@ -63,7 +63,7 @@ Each launch uses the camera position, forward direction, aspect ratio and lens r
 
 Ordinary meteors emit for 0.22–0.51 simulated seconds. Their wakes retain 46–107 milliseconds of light at the default trail length. Full **Flyby boost** compensates for the change in lens magnification, then increases initial apparent speed, projected trail limit and brightness in proportion to FOV / 80°. The launch rate stays independent of the boost. Close encounters keep their own timing, with one opportunity per resolved lens every 22–42 simulated seconds at the default rate and 80°.
 
-The meteor shader samples a narrow head and a tapered, cooling trail. It limits the brightest flashes before the camera adds bloom. This keeps the head distinct without adding a second halo along the trail.
+The meteor shader samples a narrow head and a tapered, cooling trail. It limits the brightest flashes before the camera adds bloom. This keeps the head distinct without adding a second halo along the trail. At the end of an event, a moving clip withdraws the wake from its front to its tail, so the streak shortens through the sky instead of fading as a whole.
 
 [Encounters.hlsl](Shared/Encounters.hlsl) gives each resolved black hole an independent schedule tied to its seed and the shooting-star rate. A close approach follows a parabolic capture or a hyperbolic flyby in a world-space orbital plane. Three time samples bend the cooling wake. The renderer compares depth with the lens and clips the rear parts against the projected shadow. Ordinary stars behind the hole pass through the existing lens shader. Nearby foreground transits and close approaches are added after lensing and before bloom. These paths are visual approximations.
 
