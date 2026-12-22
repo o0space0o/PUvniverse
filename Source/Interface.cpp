@@ -427,16 +427,16 @@ namespace star
             if(drawLeft) DrawPage(graphics, rt, settings, frame, deltaTime, 0, menu);
             bool waiting=false;
             if (roomActive) {
-                const auto room=D2D1::RectF(gx+12,gy+48,viewWidth_-gx,viewHeight_-gy);
+                const auto room=D2D1::RectF(gx+12,gy+48,viewWidth_,viewHeight_-gy);
                 const float edge=drawLeft?docks_[0].bounds.right:Guiding()?gx+350:0;
-                lessonReady_=panel.Draw(rt,room,dpiScale_,settings.overlayOpacity,Guiding() && settings.portalSpeed>0 ? std::max(1.f,settings.portalSpeed) : settings.portalSpeed,fullscreen_,edge);
+                lessonReady_=panel.Draw(rt,room,dpiScale_,settings.overlayOpacity,Guiding() && settings.portalSpeed>0 ? std::max(1.f,settings.portalSpeed) : settings.portalSpeed,fullscreen_,edge,gx);
                 if(lessonReady_) {
                     panel.Decorate(menu);
                     chromeRects_.push_back(panel.Bounds());
                 } else {
                     waiting=!panel.Failed();
                     DrawText(rt,waiting?L"Opening Chillzone…":L"Chillzone requires WebView2",
-                        panelTitleFormat_.Get(),{room.right-290,gy+80,room.right,gy+120},kCyan);
+                        panelTitleFormat_.Get(),{room.right-gx-290,gy+80,room.right-gx,gy+120},kCyan);
                 }
             } else if (!Guiding() || tour[tourStep_].page>=ColorsPage) {
                 const size_t count=widgets_.size();
@@ -2050,7 +2050,7 @@ namespace star
         AddWidget(329,WidgetType::button,D2D1::RectF(l,y+222,r,y+248));
         DrawButton(g,rt,334,D2D1::RectF(x,y+258,x+width*.5f-3,y+290),s.vary?L"• Region tint":L"Region tint",false,0,s.overlayOpacity);
         DrawButton(g,rt,335,D2D1::RectF(x+width*.5f+3,y+258,x+width,y+290),L"Cancel",false,0,s.overlayOpacity);
-        const wchar_t* actions[]={L"Save",L"Import",L"Export",L"Reset"};
+        const wchar_t* actions[]={L"Keep",L"Import",L"Export",L"Reset"};
         for(int i=0;i<4;i++) DrawButton(g,rt,330+i,D2D1::RectF(x+i*step,y+298,x+(i+1)*step-6,y+330),actions[i],false,0,s.overlayOpacity);
     }
 
@@ -2186,9 +2186,8 @@ namespace star
         if (id>=320 && id<324) {channel_=id-320;s.palette=Palette::custom;}
         if (id==325) {editing_=2;hex_.clear();}
         if (id==330) {
-            bool ok=preferences::Write(L"Palette",preferences::Colors(s));
-            if(ok) lastColors_=s;
-            ShowToast(ok?L"Colors saved on this device":L"Could not save colors",ok);
+            lastColors_=s;
+            ShowToast(L"Colors kept for this session",true);
         }
         if (id==334) {s.vary=!s.vary; s.palette=Palette::custom;}
         if (id==335 && lastColors_) preferences::Colors(*lastColors_).Apply(s);

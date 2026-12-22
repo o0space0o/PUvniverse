@@ -92,9 +92,9 @@ button.onkeydown=e=>{
   invalidate();
 };
 
-function advance(value,delta,max) {
-  value=Math.max(0,Math.min(value,max));
-  if(!moved || !delta) return Math.max(0,Math.min(value+delta,max));
+function advance(value,delta,max,min=0,resist=moved) {
+  value=Math.max(min,Math.min(value,max));
+  if(!resist || !delta) return Math.max(min,Math.min(value+delta,max));
   const distance=delta>0?max-value:value;
   const zone=Math.min(48,max*.35);
   if(!distance || !zone) return value;
@@ -106,25 +106,33 @@ function advance(value,delta,max) {
 
 function position(width,height,frame,grid) {
   if(panel.controls.inert) end(true);
-  const half=(width+12)/2, roomWidth=Math.min(434,half-152);
-  const top=30, bottom=top+frame.h*frame.scale+10;
+  const dockWidth=width-size.rightInset;
+  const half=(dockWidth+12)/2, roomWidth=Math.min(434,half-152);
+  const top=30, panelHeight=frame.h*frame.scale, bottom=top+panelHeight+10;
   let maxX=Math.max(0,half-roomWidth-10), maxY=Math.max(0,height-bottom-2);
-  if (grid) maxX=Math.min(maxX,Math.max(0,width-roomWidth-gridLeft-420));
+  const touring=demo>=-1;
+  // The host starts below the 48-pixel title bar and inside the vertical gutters.
+  const homeX=touring?0:-size.rightInset;
+  const homeY=touring?0:Math.max(0,Math.min(maxY,(height-48-panelHeight)/2-top));
+  const xStart=homeX+(touring?0:dockX);
+  const yStart=Math.max(0,Math.min(maxY,homeY+(touring?0:dockY)));
+  if (grid) maxX=Math.min(maxX,Math.max(0,dockWidth-roomWidth-gridLeft-420));
   const restrict=(span,y,x,dy)=>{
     const stop=Math.max(0,half-roomWidth-span/2-9);
     if(x>stop && bottom<=y) maxY=Math.min(maxY,y-bottom);
     if(bottom+dy>y) maxX=Math.min(maxX,stop);
   };
-  restrict(size.orbit,height-59-size.orbit,dockX,dockY);
-  restrict(292,height-59,dockX,dockY);
-  const dy=advance(dockY,deltaY,maxY);
-  restrict(size.orbit,height-59-size.orbit,dockX,dy);
-  restrict(292,height-59,dockX,dy);
-  const dx=advance(dockX,deltaX,maxX);
-  if (deltaX || deltaY) { dockX=dx; dockY=dy; }
+  restrict(size.orbit,height-59-size.orbit,xStart,yStart);
+  restrict(292,height-59,xStart,yStart);
+  const dy=advance(yStart,deltaY,maxY);
+  restrict(size.orbit,height-59-size.orbit,xStart,dy);
+  restrict(292,height-59,xStart,dy);
+  const dx=advance(xStart,deltaX,maxX,-size.rightInset,moved && deltaX>0 && maxX>0);
+  if (!touring && (deltaX || deltaY)) { dockX=dx-homeX; dockY=dy-homeY; }
   deltaX=deltaY=0;
   moved=false;
-  return {x:Math.round(width-roomWidth-dx),y:top+Math.round(dy)};
+  const x = dx === -size.rightInset ? width-roomWidth : Math.round(dockWidth-roomWidth-dx);
+  return {x,y:top+Math.round(dy)};
 }
 
 function grip(opacity,time) {
@@ -222,7 +230,7 @@ function paint(now) {
     viewer.draw(ctx,time,opacity);
     if(!viewer.active) return;
   } else {
-    const roomW=Math.min(434,(w+12)/2-152);
+    const roomW=Math.min(434,(w-size.rightInset+12)/2-152);
     const roomH=size.narrow?Math.min(860,Math.max(540,h-72)):Math.min(h-46,860);
     const options={speed:demo>=-1 && speed?Math.max(1,speed):speed,
       animate:!motion.matches,pagePortals:true,smoke};

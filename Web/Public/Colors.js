@@ -52,12 +52,9 @@ export function colors(s,body,refresh,show,invalidate,state) {
   const variation=action(form,"Region tint",()=>{s.vary=!s.vary;s.palette=7;paint();});
   action(form,"Reset",()=>{Object.assign(s,{colors:reset.slice(),palette:3,vary:false});refresh();});
   const tools=group(body,2);
-  action(tools,"Save",()=>{
-    try {
-      localStorage.setItem("PUvniverse palette",JSON.stringify(snapshot()));
-      state.before=snapshot();
-      show("Colors saved on this device");
-    } catch {show("Cannot save colors here");}
+  action(tools,"Keep",()=>{
+    state.before=snapshot();
+    show("Colors kept for this session");
   });
   action(tools,"Cancel",()=>{Object.assign(s,structuredClone(state.before));refresh();});
 
@@ -113,13 +110,4 @@ export function colors(s,body,refresh,show,invalidate,state) {
     paint();
   };
   paint();
-}
-
-export function restoreColors(s) {
-  try {
-    const saved=JSON.parse(localStorage.getItem("PUvniverse palette"));
-    if (saved && presets[saved.palette] && Number.isInteger(saved.palette) && Array.isArray(saved.colors) &&
-      saved.colors.length===4 && saved.colors.every(x=>Number.isInteger(x)&&x>=0&&x<=0xffffff))
-      Object.assign(s,{palette:saved.palette,colors:saved.colors,vary:!!saved.vary});
-  } catch { /* Storage can be disabled. */ }
 }

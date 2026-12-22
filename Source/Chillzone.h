@@ -20,7 +20,7 @@ namespace star
         void Shutdown();
         void ReleaseTarget();
         bool Draw(ID2D1RenderTarget* target, D2D1_RECT_F bounds, float scale, float opacity, float pace,
-                  bool fullscreen=false, float flightRight=0);
+                  bool fullscreen=false, float flightRight=0, float rightInset=0);
         bool Grid() const;
         bool Viewing() const;
         D2D1_RECT_F Bounds() const;

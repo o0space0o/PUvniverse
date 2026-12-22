@@ -1,4 +1,3 @@
-#include "Preferences.h"
 #include "Application.h"
 
 #include "Resources.h"
@@ -149,7 +148,6 @@ namespace star
 
         ApplyDpi(LayoutScale(static_cast<float>(GetDpiForWindow(window_)) / 96.0f, width, height));
 
-        preferences::Load(settings_);
         if (cpuRendering) settings_.quality = Quality::high;
         if (!graphics_.Initialize(window_, width, height, cpuRendering, error)) return false;
         if (!renderer_.Initialize(graphics_, error)) return false;
@@ -169,7 +167,6 @@ namespace star
     void Application::Shutdown()
     {
         ui_.EndGuide(settings_,true);
-        if(systemsReady_) preferences::Save(settings_);
         systemsReady_ = false;
         renderer_.Shutdown();
         ui_.Shutdown();

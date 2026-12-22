@@ -45,8 +45,8 @@ namespace star
             }
             return pixels;
         }
-        float Resist(float start,float delta,float limit) {
-            start=std::clamp(start,0.f,limit);
+        float Resist(float start,float delta,float limit,float minimum=0.f) {
+            start=std::clamp(start,minimum,limit);
             float zone=std::min(48.f,limit*.35f), distance=delta>0?limit-start:start;
             if(zone<=0 || distance<=0 || delta==0) return start;
             float free=std::max(0.f,distance-zone);
@@ -135,14 +135,18 @@ namespace star
     void Interface::MoveDock(int side,float w,float h,float dx,float dy,bool resist)
     {
         auto& dock=docks_[side];
+        const bool touring=Guiding();
         const float inset=GutterX()+16,top=GutterY()+64,half=viewWidth_/2-inset-w;
         float maxX=std::max(0.f,half-10),maxY=std::max(0.f,viewHeight_-GutterY()-top-h-12);
+        const float homeX=touring?0.f:-inset;
+        const float homeY=touring?0.f:std::clamp((viewHeight_-h)*.5f-top,0.f,maxY);
         if(!side && gridShown_) {
             float gap=viewWidth_-GutterX()-inset-w-std::min(434.f,viewWidth_*.5f-GutterX()-152);
             maxX=std::min(maxX,std::max(0.f,(gap-425)*.5f));
         }
         const float orbit=MusicOrbitSize(viewHeight_),music=viewHeight_-GutterY()-59-orbit;
-        float x=Guiding()?0:dock.dx,y=Guiding()?0:dock.dy;
+        float x=homeX+(touring?0.f:dock.dx);
+        float y=std::clamp(homeY+(touring?0.f:dock.dy),0.f,maxY);
         auto constrain=[&](float width,float start) {
             float stop=std::max(0.f,half-width/2-9),clearance=start-top-h-10;
             if(x>stop && clearance>=0) maxY=std::min(maxY,clearance);
@@ -150,13 +154,15 @@ namespace star
         };
         constrain(orbit,music);
         constrain(292,music+orbit);
-        if(Guiding() && !side){dx=74*demoMove_;dy=32*demoMove_;}
+        if(touring && !side){dx=74*demoMove_;dy=32*demoMove_;}
         y=resist?Resist(y,dy,maxY):std::clamp(y+dy,0.f,maxY);
         constrain(orbit,music);
         constrain(292,music+orbit);
-        x=resist?Resist(x,dx,maxX):std::clamp(x+dx,0.f,maxX);
-        if(!Guiding() && (dx || dy)){dock.dx=x;dock.dy=y;}
-        x=side?viewWidth_-inset-w-std::round(x):inset+std::round(x);
+        x=std::clamp(x,-inset,maxX);
+        x=resist && dx>0 && maxX>0 ? Resist(x,dx,maxX,-inset) : std::clamp(x+dx,-inset,maxX);
+        if(!touring && (dx || dy)){dock.dx=x-homeX;dock.dy=y-homeY;}
+        const float offset=x==-inset ? x : std::max(-inset,std::round(x));
+        x=side?viewWidth_-inset-w-offset:inset+offset;
         y=top+std::round(y);
         dock.bounds={x,y,x+w,y+h};
     }

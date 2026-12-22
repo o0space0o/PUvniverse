@@ -514,7 +514,7 @@ export class ParticleInterface {
       const clip = box(this.chrome);
       ctx.save();
       ctx.beginPath();
-      ctx.rect(clip.x, clip.y, clip.width, clip.height);
+      ctx.rect(0, clip.y, this.main.clientWidth, clip.height);
       ctx.clip();
       const flightPanel=this.main.querySelector("#flight");
       const touring=this.guide && !this.guide.hidden;

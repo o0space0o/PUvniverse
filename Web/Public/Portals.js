@@ -5,31 +5,6 @@ export function defaults() {
   return Object.fromEntries(controls.map(([,id,,, ,v]) => [id, v]));
 }
 
-// Device preferences never contain a sky seed, a playlist or local files.
-export function preferences(settings) {
-  const key="PUvniverse controls 1";
-  try {
-    const saved=JSON.parse(localStorage.getItem(key));
-    const oldDefaults = saved?.meteors === 3 && saved.flybyMatch === 1;
-    if(saved) for(const [,id,,min,max,initial] of controls) {
-      let n=saved[id];
-      if (id === "meteors" && n > max && n <= 3 && Number.isFinite(n)) n = oldDefaults ? initial : max;
-      if (id === "flybyMatch" && oldDefaults) n = initial;
-      if((id==="telescope" || id==="spectrum") && !Number.isInteger(n)) continue;
-      if(Number.isFinite(n) && n>=min && n<=max) settings[id]=n;
-    }
-  } catch { /* Device storage may be disabled. */ }
-  let timer;
-  const save=()=>{
-    if(settings.touring) return;
-    try {
-      localStorage.setItem(key,JSON.stringify(Object.fromEntries(controls.map(([,id])=>[id,settings[id]]))));
-    } catch { /* Live controls still work in private sessions. */ }
-  };
-  window.addEventListener("pagehide",save);
-  return ()=>{clearTimeout(timer);timer=setTimeout(save,400);};
-}
-
 export function ink(text) {
   const node = document.createElement("span");
   node.dataset.particles = "";
@@ -79,7 +54,7 @@ export function pageFor(name,index) {
   return Math.floor(index / (name==="Electron" ? 3 : 4));
 }
 
-function scopeControls(body,[toggle,wavelength,mix],settings,slider,save,invalidate) {
+function scopeControls(body,[toggle,wavelength,mix],settings,slider,invalidate) {
   const power=action(body,toggle[2],()=>select(1-settings.telescope,settings.spectrum));
   power.className="toggle";
   power.id=toggle[1];
@@ -123,7 +98,6 @@ function scopeControls(body,[toggle,wavelength,mix],settings,slider,save,invalid
     settings.telescope=enabled;
     settings.spectrum=index;
     sync();
-    save();
     invalidate();
   }
   sync();
@@ -178,7 +152,7 @@ function pageRow(links,travel) {
 }
 
 export class Portals {
-  constructor(settings, makeSlider, open, invalidate, save) {
+  constructor(settings, makeSlider, open, invalidate) {
     this.settings = settings;
     this.panels = pages.map((names, side) => {
       const host = document.getElementById(side ? "generator" : "flight");
@@ -273,7 +247,7 @@ export class Portals {
             return makeSlider(body,id,label,min,max,format,["motionSpeed","exposure","bloom"].includes(id),flyby ? initial : undefined);
           };
           const section=list.filter((_,i)=>pageFor(name,i)===leaf);
-          if (name==="Optics" && leaf===2) state.syncScope=scopeControls(body,section,settings,slider,save,invalidate);
+          if (name==="Optics" && leaf===2) state.syncScope=scopeControls(body,section,settings,slider,invalidate);
           else for(const spec of section) {
             const sync=slider(spec);
             if(spec[1]==="milkyWay") state.syncMilkyWay=sync;
@@ -292,7 +266,6 @@ export class Portals {
           };
           if (list.length) action(body,"Restore defaults",() => {
             for (const [,id,,,,value] of list) settings[id] = value;
-            save();
             refresh();
           });
           const listPages=(title,pages,at,apply)=>{

@@ -3,8 +3,8 @@ import { choose, download } from "./Files.js";
 import {Guide} from "./Guide.js";
 import {Video} from "./Video.js";
 import {Library} from "./Library.js";
-import {colors, restoreColors} from "./Colors.js";
-import { Portals, defaults, preferences, ink, action, group } from "./Portals.js";
+import {colors} from "./Colors.js";
+import { Portals, defaults, ink, action, group } from "./Portals.js";
 import { Renderer } from "./Renderer.js";
 import { Camera, Universe, profiles } from "./Universe.js";
 import { ParticleInterface } from "./Interface.js";
@@ -26,8 +26,6 @@ const openingDuration = 14000;
 const defaultFov = 80;
 const settings = { ...defaults(), cloudTime:0,colors:[0x2149ff,0xaedfff,0xff963a,0xff4180], quality: 0, palette: 3, speed: 10, fov: defaultFov,
   density: 1, stars: 1,  autoFlight: true, paused: motion.matches, hidden: false };
-const saveControls=preferences(settings);
-restoreColors(settings);
 const colorState={};
 const sliderGroups = [
   ["flight-sliders", [
@@ -140,7 +138,6 @@ function makeSlider(parent,key,name,min,max,format,warm,center) {
       else if (signedDust) settings[key] = (input.valueAsNumber - steps / 2) / 100;
       else if (flyby) settings[key] = flybyValue(input.valueAsNumber, center, max);
       else settings[key] = min + (max - min) * ratio;
-      saveControls();
       updateLabel();
       invalidate();
     });
@@ -202,12 +199,11 @@ function importSettings(body,refresh) {
     const left=portals.panels[0];
     if (["Camera","Electron"].includes(left.selected) && (left.elapsed===1 || left.swapped)) left.swap();
     refresh();
-    saveControls();
     show("Settings imported");
   },show);
 }
 
-const portals = new Portals(settings,makeSlider,openPage,invalidate,saveControls);
+const portals = new Portals(settings,makeSlider,openPage,invalidate);
 const panels = particleInterface.panels = new Panels(particleInterface,invalidate,()=>controlOrbits.clear());
 const viewer = particleInterface.viewer = particleInterface.chillzone.viewer = new Viewer(particleInterface,()=>{
   keys.clear();
@@ -691,6 +687,9 @@ window.addEventListener("keydown", (event) => {
 window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
 window.addEventListener("blur", () => { particleInterface.chillzone.maskHints(); keys.clear(); pointerY = -100; releaseDrag(); });
 window.addEventListener("pagehide", () => {releaseDrag();guide.stop(true);particleInterface.select("universe", true);});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) location.reload();
+});
 chrome.addEventListener("focusin", () => keys.clear());
 document.addEventListener("fullscreenchange", () => {
   const button = document.querySelector('[data-action="fullscreen"]');

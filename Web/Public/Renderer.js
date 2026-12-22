@@ -6,6 +6,7 @@ import controls from "./Shared/Controls.js";
 
 const periods = [8200, 4600, 2800];
 const meteorSlots = 2 * 13; // Two launch kinds per bin, through the longest slowed wake.
+const twinkleDefault = controls.find(([, id]) => id === "twinkle")[5];
 const meteorDefault = controls.find(([, id]) => id === "meteors")[5];
 const flybyDefault = controls.find(([, id]) => id === "flybyMatch")[5];
 const zero = new Float32Array(4);
@@ -282,7 +283,7 @@ export class Renderer {
     const projection = projectionScale(settings.fov);
     const send = (name, ...values) => gl.uniform4f(u[name] ?? null, ...values);
     if (u.spectrumWeights) gl.uniform4fv(u.spectrumWeights, this.bands);
-    send("starStyle",settings.colored,settings.chroma??.76,settings.blue??.38,settings.twinkle??0);
+    send("starStyle",settings.colored,settings.chroma??.76,settings.blue??.38,settings.twinkle??twinkleDefault);
     send("lensStyle",settings.flare??1,settings.spikes??1,settings.meteors??meteorDefault,settings.wake??1);
     send("gasStyle",settings.scatter??.25,settings.filaments??1,settings.dust??0,settings.cloudTime??time);
     send("cloudCenter", ...center, time);

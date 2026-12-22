@@ -45,7 +45,7 @@ The minimum workspace is 960 × 640. Windows limits how small you can resize the
 | Camera | Set motion speed, overlay opacity (20–80%), drag sensitivity, boost and portal motion. Zero portal motion makes page changes instant. Choose **Shortcuts** for the flight keys. |
 | In space | Drag to look. Use **W A S D** or the arrow keys to travel, **E** and **Q** to move toward the top and bottom of your view, and **Shift** to boost. During manual flight, release the keys to coast. Thrust the other way to slow down. Hold **S** during auto flight to brake. With the environment in focus, **Tab** hides or reveals the interface and **F11** toggles full screen. |
 | Right menu | Particle quality starts at **High**. Adjust it along with cloud density and star richness. **F12** or **Generate 4K image** saves a 3840 × 2160 PNG without the controls. Windows saves it in `Pictures\PUvniverse`. Your browser downloads it. |
-| Colors | Adaptive mixes soft colors across nearby wisps, even at rest. Each region keeps a dominant tint that changes as you fly. Other presets include Nursery, Verdant, Ember, Deep blue, Glacier and Violet. Edit the cool, pale, warm and accent colors using the wheel, brightness and six-digit hex. Region tint varies the custom colors during flight. Save keeps your choice locally. Cancel restores the starting colors. Reset returns to Adaptive. |
+| Colors | Adaptive mixes soft colors across nearby wisps, even at rest. Each region keeps a dominant tint that changes as you fly. Other presets include Nursery, Verdant, Ember, Deep blue, Glacier and Violet. Edit the cool, pale, warm and accent colors using the wheel, brightness and six-digit hex. Region tint varies the custom colors during flight. Keep saves a checkpoint for this session. Cancel restores that checkpoint or the starting colors. Reset returns to Adaptive. |
 | Stars | **Starlight** has **Twinkle** and the color controls. **Colored stars** starts at **10%**. It sets the share of stars that cycle through the full hue range, including binary pairs. **Color intensity** controls saturation. **Blue balance** favors blue while keeping every hue available. Set **Colored stars** to zero for natural star colors. Open **Motion** for **Shooting stars**, **Trail length** and **Flyby boost**. |
 | Clouds | Dark dust starts at 0.00 for a light veil. Try blue scattering to bring out the wisps. Change cloud motion, fine filament contrast and how much light the dust absorbs. **Dark dust** is a signed offset from `-0.10` to `+0.10` in `0.01` steps around the standard amount (`0.00`). |
 | Optics | **Exposure** starts at **+0.65 EV**. Lower it to dim the scene. You can also adjust bloom, flare strength, diffraction length, warm halation, grain, sharpening and vignette. Open **Scope** to change the observing band. |
@@ -94,7 +94,7 @@ Open **Optics → Scope**. Pick a wavelength to switch on **Telescope**. Use **S
 
 These are artistic false-color simulations. The bands draw on the temperature and material of the existing particles. The view stays in the same environment.
 
-The app keeps your saved slider values across updates. To try the new defaults, open **Stars** or **Optics** and choose **Restore defaults**. This resets every slider in that group.
+**Stars → Starlight → Twinkle** starts at **0.60×**. **Restore defaults** in **Stars** or **Optics** resets the sliders in that group during the current session.
 
 ## Transferring settings
 
@@ -106,7 +106,7 @@ The file carries your space, camera and electron controls, including the palette
 
 Older settings files can use two scales for **Dark dust**. Values from `−0.10` through `+0.10` stay as signed offsets, including zero. Larger values use the original multiplier scale, where `1.00` means the standard amount. The app selects the closest available step. If an older environment used very little dust, check this slider after importing.
 
-Import updates the current session. Advanced sliders save automatically. To keep a palette, choose **Save** in **Colors**. Black hole and binary rates apply to new environments.
+PUvniverse starts with its defaults on launch or refresh. Import applies a settings file to the current session. Export settings before leaving to reuse your changes and palette later. Black hole and binary rates apply to new environments.
 
 ## Music and the electron
 

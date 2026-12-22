@@ -1,8 +1,8 @@
 import { bounds } from "./Layout.js";
 
-// Distances are measured inward from each panel's own dock, in stage pixels.
+// Drag offsets are relative to the center of each panel's side of the stage.
 const hold = 350;
-const clamp = (x, max) => Math.max(0, Math.min(x, max));
+const clamp = (x, max, min = 0) => Math.max(min, Math.min(x, max));
 
 // Travel one-to-one until the last few pixels. Only resist motion toward
 // the boundary, so pulling back works even after a large pointer overshoot.
@@ -122,14 +122,22 @@ export class Panels {
   // chosen dock offsets across page swaps, hiding, resizing and recording.
   position(host, height = host.offsetHeight) {
     const item = this.items.get(host);
-    const {chrome, music, zone, chillzone} = this.scene;
+    const {main, chrome, music, zone, chillzone} = this.scene;
     const touring = chrome.inert;
     if (this.drag?.item === item && (touring || host.inert || item.button.closest("[inert],[hidden]"))) this.end(true);
     const half = chrome.clientWidth / 2;
-    const edge = host === this.flight ? host.offsetLeft + host.offsetWidth : chrome.clientWidth - host.offsetLeft;
+    const left = host === this.flight;
+    const edge = left ? host.offsetLeft + host.offsetWidth : chrome.clientWidth - host.offsetLeft;
+    const gutter = (main.clientWidth - chrome.clientWidth) / 2;
+    const minX = -Math.max(0, gutter + edge - host.offsetWidth);
     const top = host.offsetTop;
     let maxX = Math.max(0, half - edge - 10);
     let maxY = Math.max(0, chrome.clientHeight - top - height - 12);
+    // Keep the full menu below the title bar in a short window.
+    const homeX = touring ? 0 : minX;
+    const homeY = touring ? 0 : clamp((main.clientHeight - height) / 2 - chrome.offsetTop - top,maxY);
+    let dx = homeX + (touring ? 0 : item.x);
+    let dy = clamp(homeY + (touring ? 0 : item.y),maxY);
     const grid = !zone.hidden && chillzone.room.limit>1 &&
       (chillzone.page===1 || chillzone.room.watched.length || chillzone.gridTrip);
     if (grid) {
@@ -142,23 +150,26 @@ export class Panels {
     const orbit = music.orbit;
     const restrict = (width,y) => {
       const xStop = Math.max(0, half - edge - width/2 - 9);
-      if (item.x>xStop && bottom<=y) maxY=Math.min(maxY,y-bottom);
-      if (bottom+item.y>y) maxX=Math.min(maxX,xStop);
+      if (dx>xStop && bottom<=y) maxY=Math.min(maxY,y-bottom);
+      if (bottom+dy>y) maxX=Math.min(maxX,xStop);
     };
     const y = music.host.offsetTop;
     restrict(orbit.offsetWidth,y);
     restrict(music.scrubber.offsetWidth,y+orbit.offsetHeight);
-    let dx = clamp(item.x,maxX), dy = clamp(item.y,maxY);
+    dx = clamp(dx,maxX,minX);
+    dy = clamp(dy,maxY);
     if (item.dx || item.dy) {
       // Resolve the vertical axis first, then recompute the available width
       // at that height, even for a diagonal jump across an entire frame.
       const active = item.fromDrag;
       dy = active ? move(dy,item.dy,maxY) : clamp(dy+item.dy,maxY);
-      item.y = dy;
       restrict(orbit.offsetWidth,y);
       restrict(music.scrubber.offsetWidth,y+orbit.offsetHeight);
-      dx = clamp(dx,maxX);
-      item.x = dx = active ? move(dx,item.dx,maxX) : clamp(dx+item.dx,maxX);
+      dx = clamp(dx,maxX,minX);
+      // Slow down toward the center. The side edge is a firm stop.
+      dx = active && item.dx > 0 && maxX > 0 ? move(dx,item.dx,maxX) : clamp(dx+item.dx,maxX,minX);
+      item.x = dx - homeX;
+      item.y = dy - homeY;
       item.dx = item.dy = 0;
     }
     item.fromDrag = false;
@@ -167,7 +178,8 @@ export class Panels {
       dx = Math.min(maxX,74)*amount;
       dy = Math.min(maxY,32)*amount;
     }
-    const offset = Math.round(dx*item.sign)+"px "+Math.round(dy)+"px";
+    const x = dx === minX ? dx : Math.max(minX,Math.round(dx));
+    const offset = x*item.sign+"px "+Math.round(dy)+"px";
     if (item.offset!==offset) {
       item.offset=offset;
       host.style.translate=offset;

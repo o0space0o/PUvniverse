@@ -376,7 +376,7 @@ input,button { font:inherit; }
             view->PostWebMessageAsString((L"ack "+std::to_wstring(version)).c_str());
         }
 
-        HRESULT Resize(RECT bounds, float dpi, float orbit, bool narrow)
+        HRESULT Resize(RECT bounds, float dpi, float orbit, bool narrow, float rightInset)
         {
             rect = bounds;
             scale = dpi;
@@ -393,7 +393,8 @@ input,button { font:inherit; }
             device->Commit();
             wchar_t json[256];
             swprintf_s(json, L"{\"width\":%u,\"height\":%u,\"scale\":%.6f,\"version\":%u,\"demo\":%d,"
-                L"\"viewing\":%d,\"orbit\":%.3f,\"narrow\":%d}", width, height, dpi, ++version, demo, viewing, orbit, narrow);
+                L"\"viewing\":%d,\"orbit\":%.3f,\"narrow\":%d,\"rightInset\":%.3f}",
+                width, height, dpi, ++version, demo, viewing, orbit, narrow, rightInset);
             return view->PostSharedBufferToScript(buffer.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_WRITE, json);
         }
 
@@ -508,14 +509,14 @@ input,button { font:inherit; }
     }
 
     bool Chillzone::Draw(ID2D1RenderTarget* rt, D2D1_RECT_F bounds, float scale, float opacity, float pace,
-                         bool fullscreen, float flightRight)
+                         bool fullscreen, float flightRight, float rightInset)
     {
         if (!state_ || !state_->active || !state_->ready || state_->failed) return false;
         auto& state = *state_;
         const int percent = static_cast<int>(std::lround(100.0f * opacity));
         const int speed=static_cast<int>(std::lround(100.0f*pace));
         const float orbit=std::clamp(.24f*(bounds.bottom+bounds.top-48),166.f,220.f);
-        const bool narrow=bounds.right+bounds.left-12<=1410;
+        const bool narrow=bounds.right-rightInset+bounds.left-12<=1410;
         const float gridLeft=std::max(0.f,flightRight+5.f-bounds.left);
         state.fullscreen=fullscreen;
         wchar_t config[120];
@@ -529,7 +530,7 @@ input,button { font:inherit; }
         const RECT rect{ px(bounds.left), px(bounds.top), px(bounds.right), px(bounds.bottom) };
         if (!state.buffer || !EqualRect(&rect, &state.rect) || state.scale != scale)
         {
-            state.failed = FAILED(state.Resize(rect, scale, orbit, narrow));
+            state.failed = FAILED(state.Resize(rect, scale, orbit, narrow, rightInset));
             return false;
         }
         if (state.mask.empty() || state.drawTime!=state.requestTime) return false;

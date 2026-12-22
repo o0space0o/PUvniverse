@@ -1,5 +1,16 @@
 /*
-  Cache-Control: no-cache, must-revalidate
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' wss://o0space0o.app; media-src 'self' blob:; frame-ancestors 'none'
+
+/
+  Cache-Control: no-store
+
+/*.html
+  Cache-Control: no-store
+
+/*.js
+  Cache-Control: no-store
+
+/*.css
+  Cache-Control: no-store
