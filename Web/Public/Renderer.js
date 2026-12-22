@@ -12,25 +12,35 @@ const holeTile = 64;
 const projectionScale = fov => 1 / Math.tan(fov * Math.PI / 720);
 const remainder = (value, period) => value - period * Math.round(value / period);
 
-function compile(gl, kind, source, name) {
+function compile(gl, kind, source) {
   const stage = gl.createShader(kind);
   gl.shaderSource(stage, source);
   gl.compileShader(stage);
-  if (!gl.getShaderParameter(stage, gl.COMPILE_STATUS)) throw Error(`${name}\n${gl.getShaderInfoLog(stage)}`);
   return stage;
 }
 
+// Submit all links in a batch before querying status so the driver can
+// compile independent particle, cloud and lighting passes in parallel.
 function program(gl, name, vertex, fragment, feedback) {
   const object = gl.createProgram();
-  const vs = compile(gl, gl.VERTEX_SHADER, vertex, `${name} vertex`);
-  const fs = compile(gl, gl.FRAGMENT_SHADER, fragment, `${name} fragment`);
+  const vs = compile(gl, gl.VERTEX_SHADER, vertex);
+  const fs = compile(gl, gl.FRAGMENT_SHADER, fragment);
   gl.attachShader(object, vs);
   gl.attachShader(object, fs);
   if (feedback) gl.transformFeedbackVaryings(object, feedback, gl.INTERLEAVED_ATTRIBS);
   gl.linkProgram(object);
+  return { object, name, vs, fs };
+}
+
+function finishProgram(gl, { object, name, vs, fs }) {
+  const linked = gl.getProgramParameter(object, gl.LINK_STATUS);
+  const log = linked ? null : [name, gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs), gl.getProgramInfoLog(object)];
   gl.deleteShader(vs);
   gl.deleteShader(fs);
-  if (!gl.getProgramParameter(object, gl.LINK_STATUS)) throw Error(`${name}\n${gl.getProgramInfoLog(object)}`);
+  if (!linked) {
+    gl.deleteProgram(object);
+    throw Error(log.filter(Boolean).join("\n"));
+  }
   const uniform = {};
   const count = gl.getProgramParameter(object, gl.ACTIVE_UNIFORMS);
   for (let i = 0; i < count; i++) {
@@ -89,7 +99,7 @@ export class Renderer {
     this.gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false });
     const gl = this.gl;
     if (!gl?.getExtension("EXT_color_buffer_float")) throw Error("PUvniverse needs WebGL 2 with floating-point render targets.");
-    this.programs = {
+    const programs = {
       stars: program(gl, "Stars", shader.starVertex, shader.starFragment),
       gas: program(gl, "Gas", shader.gasVertex, shader.gasFragment),
       seed: program(gl, "Cloud seed", shader.seedVertex,
@@ -103,6 +113,7 @@ export class Renderer {
       up: program(gl, "Bloom upsample", shader.fullscreenVertex, shader.upFragment),
       final: program(gl, "Scene grading", shader.fullscreenVertex, shader.finalFragment),
     };
+    this.programs = Object.fromEntries(Object.entries(programs).map(([key, p]) => [key, finishProgram(gl, p)]));
     this.starPalette = new Float32Array(16);
     this.starOffsets = new Float32Array(12);
     this.binaryCenters = new Float32Array(systemSlots * 4);
@@ -376,21 +387,24 @@ export class Renderer {
 
   prepareOpening() {
     const gl = this.gl;
-    this.burst = program(gl, "Big Bang", "#version 300 es\n#define EXPANSION_FIELD\n" + expansion,
+    const field = program(gl, "Big Bang", "#version 300 es\n#define EXPANSION_FIELD\n" + expansion,
       "#version 300 es\n" + expansion);
-    this.grains = program(gl, "Expansion particles", "#version 300 es\n#define EXPANSION_TRAILS\n" + expansion,
+    const grains = program(gl, "Expansion particles", "#version 300 es\n#define EXPANSION_TRAILS\n" + expansion,
       "#version 300 es\n#define EXPANSION_INK\n" + expansion);
+    this.burst = finishProgram(gl, field);
+    this.grains = finishProgram(gl, grains);
   }
 
-  drawOpening(progress) {
+  drawOpening(progress, quiet = false) {
     const gl = this.gl;
     const { width, height, stars } = this.targets;
     const spacing = Math.max(2, Math.ceil(Math.sqrt(width * height / 380000)));
     this.pass(this.burst, null, [stars]);
     gl.uniform4f(this.burst.uniform.opening, width, height, progress, spacing);
+    gl.uniform1i(this.burst.uniform.quietOpening, quiet);
     gl.disable(gl.BLEND);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    if (progress > 0.097 && progress < 0.78125) {
+    if (!quiet && progress > 0.097 && progress < 0.78125) {
       this.pass(this.grains, null, [stars]);
       gl.uniform4f(this.grains.uniform.opening, width, height, progress, spacing);
       gl.enable(gl.BLEND);
@@ -484,7 +498,7 @@ export class Renderer {
 
   drawTravel(menu, scale) {
     const gl = this.gl;
-    this.travel ??= program(gl, "Menu travel", travelVertex, travelFragment);
+    this.travel ??= finishProgram(gl, program(gl, "Menu travel", travelVertex, travelFragment));
     const { object, uniform } = this.travel;
     gl.useProgram(object);
     gl.uniform1i(uniform.mask, 2);

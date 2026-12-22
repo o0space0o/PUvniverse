@@ -135,9 +135,11 @@ let frame;
 let last;
 let inkingAt = 0;
 let toastTimer;
-let opening = !motion.matches;
+let opening = true;
+let quietOpening = motion.matches;
 let openingTime = 0;
 let openingFrame;
+let musicQueued = false;
 
 const flightSwitches = new Map([...document.querySelectorAll(".toggle")].map(b=>[b.dataset.action,b]));
 const movie=new Video(particleInterface.music,()=>({camera,universe,time}),show);
@@ -339,14 +341,6 @@ const actions = {
 };
 for (const button of document.querySelectorAll("[data-action]")) button.addEventListener("click", actions[button.dataset.action]);
 
-function finishOpening() {
-  if (!opening) return;
-  opening = false;
-  main.inert = !renderer;
-  if (renderer?.burst) renderer.finishOpening();
-  invalidate();
-}
-
 window.addEventListener("pointerdown", (event) => {
   if (guide.clip && !guide.recordButton.contains(event.target)) {
     event.preventDefault();
@@ -359,12 +353,7 @@ window.addEventListener("pointerdown", (event) => {
     event.stopPropagation();
     return;
   }
-  if (!opening) return;
-  event.preventDefault();
-  event.stopPropagation();
-  finishOpening();
 }, true);
-window.addEventListener("wheel", finishOpening, { capture: true, passive: true });
 
 function draw(now) {
   frame = undefined;
@@ -383,7 +372,12 @@ function draw(now) {
 function render(now, clip) {
   if (opening && openingFrame !== undefined) {
     openingTime += Math.max(0, now - openingFrame);
-    if (openingTime >= openingDuration) finishOpening();
+    if (openingTime >= openingDuration) {
+      renderer.finishOpening();
+      opening = false;
+      main.inert = false;
+      dirty = true;
+    }
   }
   const progress = opening ? openingTime / openingDuration : 1;
   const measured = last === undefined ? 16.7 : now - last;
@@ -448,8 +442,20 @@ function render(now, clip) {
       canvas.width / main.clientWidth, inkTime, particleInterface.travel, particleInterface.chillzone.videoPreview,
       particleInterface.electronBounds, particleInterface.electronFrame, rows,roomActive?room.tiles:[],clip ? guide : null);
     if (opening) {
-      renderer.drawOpening(progress);
+      renderer.drawOpening(progress, quietOpening);
       openingFrame = openingFrame === undefined ? performance.now() : now;
+    }
+    // The opening starts black. Let the first light reach the display
+    // before starting Web Audio or requesting a song.
+    if (!musicQueued && progress >= .05 && !closed && !document.hidden) {
+      musicQueued = true;
+      requestAnimationFrame(() => {
+        if (!renderer || document.hidden) {
+          musicQueued = false;
+          return;
+        }
+        if (!closed) particleInterface.music.autoplay();
+      });
     }
   }
   dirty = false;
@@ -485,11 +491,8 @@ for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
 }
 document.documentElement.addEventListener("pointerleave", () => { pointerY = -100; syncVisibility(); });
 window.addEventListener("keydown", (event) => {
+  if (opening) return;
   const key = event.key.toLowerCase();
-  if (opening) {
-    finishOpening();
-    if (key === "escape") return;
-  }
   if(guide.restore) {
     if (guide.clip) {
       if (key==="escape") guide.endClip(guide.clip,"Recording canceled");
@@ -565,7 +568,7 @@ document.body.addEventListener("scroll", invalidate, { passive: true });
 new ResizeObserver(() => { controlOrbits.resize(main.clientWidth, main.clientHeight); invalidate(); }).observe(main);
 motion.addEventListener("change", (event) => {
   if (event.matches) {
-    finishOpening();
+    quietOpening = true;
     setSwitch("paused", true);
   }
 });
@@ -575,8 +578,8 @@ canvas.addEventListener("webglcontextlost", (event) => {
   frame = undefined;
   renderer = null;
   if (guide.clip) guide.endClip(guide.clip,"Graphics interrupted · recording canceled");
-  finishOpening();
-  main.inert = false;
+  openingFrame = last = undefined;
+  main.inert = opening;
   byId("error").textContent = "The graphics device was interrupted. Waiting for the browser to restore it.";
   byId("error").hidden = false;
 });
@@ -605,4 +608,3 @@ if (document.readyState !== "complete") {
 }
 await document.fonts.ready;
 start();
-if (renderer) particleInterface.music.autoplay();

@@ -101,13 +101,18 @@ export class Music {
     return this.voice ? Math.min(this.duration, this.context.currentTime - this.started) : this.offset;
   }
 
-  prepare(index,track=this.songs[index]) {
+  audioContext() {
     if (!this.context) {
       this.context = new AudioContext();
       this.gain = this.context.createGain();
       this.setGain();
       this.gain.connect(this.context.destination);
     }
+    return this.context;
+  }
+
+  prepare(index,track=this.songs[index]) {
+    const context = this.audioContext();
     if (track.audio) return Promise.resolve(track.audio);
     track.pending ??= (async () => {
       let source=track.local;
@@ -117,7 +122,7 @@ export class Music {
         source=await fetch(url);
         if (!source.ok) throw Error("Could not load music");
       }
-      const audio=await this.context.decodeAudioData(await source.arrayBuffer());
+      const audio=await context.decodeAudioData(await source.arrayBuffer());
       track.duration=audio.duration;
       if (track===this.songs[this.index]) track.audio=audio;
       return audio;
@@ -138,9 +143,10 @@ export class Music {
     if (this.gain) this.gain.gain.value = this.muted ? 0 : this.volume;
   }
 
-  // A suspended Web Audio context can leave resume() pending until a user
-  // gesture. Decode in advance, but keep the Play button accurate meanwhile.
+  // Only fetch the first track once playback is allowed. A manual transport
+  // action before the first paint takes precedence over delayed autoplay.
   autoplay() {
+    if (this.attempt || this.startup) return;
     const startup = this.startup = new AbortController();
     const { signal } = startup;
     const begin = () => {
@@ -157,11 +163,7 @@ export class Music {
       resume();
     };
     try {
-      this.prepare(this.index).catch(() => {
-        if (signal.aborted) return;
-        startup.abort();
-        this.error = "Could not load music";
-      });
+      this.audioContext();
       if (this.context.state === "running") return begin();
       this.context.addEventListener("statechange", begin, { signal });
       for (const name of ["pointerdown", "click", "keydown"])

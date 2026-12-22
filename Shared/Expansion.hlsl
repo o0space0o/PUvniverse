@@ -215,8 +215,20 @@ void main()
 #else
 in vec2 uv;
 flat in vec3 charge;
+uniform bool quietOpening;
 out vec4 color;
-void main() { color = OpeningLayer(uv, charge); }
+void main()
+{
+    if (!quietOpening) {
+        color = OpeningLayer(uv, charge);
+        return;
+    }
+    // Reduced motion exposes the same stationary particles, brightest first.
+    vec3 sky = FrameColor(uv);
+    float peak = max(sky.r, max(sky.g, sky.b));
+    float t = opening.z;
+    color = vec4(sky * (t + t * (1.0 - t) * peak), 1.0);
+}
 #endif
 #else
 struct ExpansionField

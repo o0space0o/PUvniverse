@@ -31,7 +31,7 @@ Find development on [GitHub](https://github.com/o0space0o/PUvniverse) or email [
 
 **Auto flight** starts on launch. Press **F** to take manual control. With reduced motion enabled, the camera and sky start paused and **P** starts them.
 
-The 14-second opening starts with a tiny point of light. The stars, menu panels, and lettering expand together from that point. Their grains carry the live image as they settle, so the starfield keeps moving through the landing. Click or press Escape to skip the expansion. Windows animation settings and the browser’s reduced-motion preference can also skip it.
+The 14-second opening starts with a tiny point of light. The stars, menu panels, and lettering expand together from that point. Their grains carry the live image as they settle, so the starfield keeps moving through the landing. The browser plays the full opening before the controls unlock. Reduced motion reveals the stationary sky over the same 14 seconds. The existing Windows release still lets you skip the expansion.
 
 | Input | Action |
 | --- | --- |

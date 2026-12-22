@@ -67,7 +67,7 @@ export class Library {
       try {
         const bytes=await local.arrayBuffer();
         const key=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("");
-        const audio=await m.context.decodeAudioData(bytes);
+        const audio=await m.audioContext().decodeAudioData(bytes);
         const track={key,local,title:nameOf(local),duration:audio.duration};
         const existing=m.songs.filter(t=>t.key===key);
         if(existing.length) existing.forEach(t=>Object.assign(t,track));
