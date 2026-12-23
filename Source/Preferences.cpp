@@ -14,7 +14,7 @@ namespace star::preferences
         using namespace winrt::Windows::Data::Json;
 
         constexpr wchar_t format[] = L"PUvniverse settings";
-        constexpr int version = 3;
+        constexpr int version = 4;
         constexpr int Introduced(float Settings::*member)
         {
             if (member == &Settings::milkyWay || member == &Settings::coreLight || member == &Settings::farDust) return 3;
@@ -64,7 +64,8 @@ namespace star::preferences
         try {
             JsonObject file, values;
             file.SetNamedValue(L"format", JsonValue::CreateStringValue(format));
-            file.SetNamedValue(L"version", JsonValue::CreateNumberValue(version));
+            const bool adaptive = settings.quality == Quality::adaptive;
+            file.SetNamedValue(L"version", JsonValue::CreateNumberValue(adaptive ? version : 3));
             for (const auto& field : fields) {
                 const double value = Portable(settings.*field.member, field);
                 if (!ValidControl(field.member, value, field.low, field.high)) return L"Invalid setting";
@@ -128,7 +129,8 @@ namespace star::preferences
                     return std::wstring(L"Invalid setting · ") + field.name;
                 next.*field.member = static_cast<float>(value);
             }
-            next.quality = Quality(Integer(values.GetNamedNumber(L"quality"), unsigned(Quality::count) - 1));
+            next.quality = Quality(Integer(values.GetNamedNumber(L"quality"),
+                unsigned(fileVersion >= 4 ? Quality::adaptive : Quality::astronomical)));
             next.palette = Palette(Integer(values.GetNamedNumber(L"palette"), unsigned(Palette::count) - 1));
             next.autoFlight = values.GetNamedBoolean(L"autoFlight");
             next.paused = values.GetNamedBoolean(L"paused");

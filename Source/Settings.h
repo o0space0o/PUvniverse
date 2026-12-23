@@ -11,8 +11,12 @@ namespace star
         high = 0,
         ultra = 1,
         astronomical = 2,
-        count = 3
+        adaptive = 3,
+        economy = 4,
+        count
     };
+
+    inline constexpr Quality adaptiveTiers[] = { Quality::economy, Quality::high, Quality::ultra, Quality::astronomical };
 
     enum class Palette : int
     {
@@ -61,9 +65,40 @@ namespace star
             { L"High", 1000, 10, { 66000, 29000, 7500 }, 0.60f, 16.0f / 12.0f },
             { L"Ultra", 1728, 12, { 148000, 64000, 16000 }, 0.75f, 1.0f },
             { L"Astronomical", 2744, 14, { 330000, 140000, 34000 }, 1.00f, 0.8f },
+            { L"Adaptive", 1000, 10, { 66000, 29000, 7500 }, 0.60f, 16.0f / 12.0f },
+            { L"", 512, 8, { 48000, 20000, 6000 }, 0.45f, 1.55f },
         };
         return profiles[static_cast<int>(quality)];
     }
+
+    // Sample actual frame intervals. A slow spell lowers detail promptly.
+    // Recovery needs a much longer stretch of smooth frames.
+    struct AdaptiveQuality
+    {
+        int level = 1;
+        float slowSeconds = 0.0f;
+        float fastSeconds = 0.0f;
+        float upgradeSeconds = 8.0f;
+
+        void Observe(float seconds, int ceiling)
+        {
+            slowSeconds = seconds > 1.0f / 24 ? slowSeconds + std::min(seconds, 0.1f) : 0.0f;
+            fastSeconds = seconds < 1.0f / 48 ? fastSeconds + seconds : 0.0f;
+            int next = std::min(level, ceiling);
+            if (next == level && level > 0 && slowSeconds >= 1.5f)
+            {
+                --next;
+                upgradeSeconds = std::min(upgradeSeconds * 2.0f, 60.0f);
+            }
+            else if (level < ceiling && fastSeconds >= upgradeSeconds)
+                ++next;
+            if (next == level) return;
+            level = next;
+            ResetTiming();
+        }
+
+        void ResetTiming() { slowSeconds = fastSeconds = 0.0f; }
+    };
 
     struct Settings
     {
@@ -73,7 +108,7 @@ namespace star
         double cloudTime = 0;
         bool vary = false;
         unsigned colors[4] = {0x2149ff,0xaedfff,0xff963a,0xff4180};
-        Quality quality = Quality::high;
+        Quality quality = Quality::adaptive;
         Palette palette = Palette::adaptive;
 
         float flightSpeed = 10.0f;

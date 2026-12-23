@@ -289,6 +289,55 @@ function panelBackground(ctx, panel, opacity, time) {
   separator(ctx, quality.left, quality.bottom + 13, quality.width);
 }
 
+const qualityColors = [
+  ["#85ceff", "#568aff"], ["#c59bff", "#8778ff"],
+  ["#ffcf88", "#ff895a"], ["#68f4e3", "#a585ff"],
+];
+
+function qualityOrbit(ctx, row, position, time, opacity) {
+  const { x, y, width, height } = box(row);
+  const [previous, current, next] = row.children;
+  const colors = qualityColors[Number(row.dataset.mode)];
+  const cx = x + width / 2, cy = y + height / 2;
+  ctx.save();
+  rounded(ctx, x + .5, y + .5, width - 1, height - 1, 24, "#0a1836", colors[0] + "66", .72 * opacity);
+  if (current.matches(":hover,:active"))
+    rounded(ctx, x + 40, y + 3, width - 80, height - 6, 21, colors[0] + (current.matches(":active") ? "32" : "17"), null);
+  for (const d of [-1, 1]) {
+    const color = colors[d < 0 ? 0 : 1];
+    const arrow = d < 0 ? previous : next;
+    const ax = cx + d * (width / 2 - 20);
+    const hot = arrow.matches(":hover,:focus-visible");
+    dot(ctx, ax, cy, 13, color + (arrow.matches(":active") ? "73" : hot ? "45" : "1f"));
+    line(ctx, hot ? "#ffffff" : "#c4e6ff", 1.65,
+      [ax - d * 2.7, cy - 5], [ax + d * 2.7, cy], [ax - d * 2.7, cy + 5]);
+    for (let lane = 0; lane < 2; lane++) {
+      const orbit = (u, radius, fill) => dot(ctx, cx + d * (50 + u * (width / 2 - 90)),
+        cy + d * ((lane ? -7 : 7) * Math.sin(u * Math.PI) + (u - .5) * 8), radius, fill);
+      for (let j = 0; j < 28; j++) {
+        ctx.globalAlpha = .24 + .38 * Math.sin(Math.PI * j / 27);
+        orbit(j / 27, .7, color);
+      }
+      ctx.globalAlpha = 1;
+      const u = .5 + .46 * Math.sin(time * 1.35 + lane * 2 + d * .8 + position * .7);
+      orbit(u, 3.3, color + "47");
+      orbit(u, 1.3, ink);
+    }
+  }
+  ctx.font = "600 12.5px Oxanium, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#fff";
+  ctx.fillText(current.textContent, cx, y + 17, 96);
+  for (let i = 0; i < 4; i++) dot(ctx, cx + (i - 1.5) * 15, y + 34.5, 1.6, "#c4e6ff99");
+  const at = cx + (position - 1.5) * 15;
+  dot(ctx, at, y + 34.5, 5, colors[0] + "33");
+  dot(ctx, at, y + 34.5, 3, colors[0]);
+  dot(ctx, at, y + 34.5, 1.45, "#fff");
+  for (const button of row.children) focus(ctx, button, 20, 2);
+  ctx.restore();
+}
+
 function flightGuide(ctx, guide, flight, opacity) {
   const { x, y, width } = box(guide);
   separator(ctx, x, y - 8, width);
@@ -731,6 +780,8 @@ export class ParticleInterface {
       dot(ctx, thumb, y + height / 2, 8, eased > .5 ? "#fff" : "#e4ecfa");
       if (control.matches(":focus-visible")) rounded(ctx,x-2.5,y-2.5,width+5,height+5,15,null,cyan);
     }
+    const quality = panel.querySelector("#qualities");
+    if (quality) qualityOrbit(ctx, quality, this.move(quality, Number(quality.dataset.mode), dt), time, opacity);
     for (const row of panel.querySelectorAll(".segment-row")) {
       const { x, y, width, height } = box(row);
       const buttons = Array.from(row.children);

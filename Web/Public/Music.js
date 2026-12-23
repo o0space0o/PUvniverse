@@ -1,4 +1,5 @@
 import songs from "./Shared/Music%20tracks.js";
+import { readPart, streamFor } from "./Music%20stream.js";
 
 const fftSize = 1024;
 const modes = ["Off", "One", "All"];
@@ -102,6 +103,7 @@ export class Music {
     this.soft = { bass: 0, mids: 0, treble: 0, level: 0, brightness: 0, stereo: 0 };
 
     if (!host) return;
+    this.shuffle(false);
     this.playButton.addEventListener("click", () => {
       if (this.playing) this.pause();
       else this.play();
@@ -144,10 +146,27 @@ export class Music {
     }, { passive: false });
   }
 
+  shuffle(keepCurrent = true) {
+    const list = this.songs, playing = list[this.index];
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    this.index = keepCurrent ? list.indexOf(playing) : 0;
+  }
+
   get title() { return this.songs[this.index].title; }
-  get duration() { return this.songs[this.index].audio?.duration ?? 0; }
+  get duration() {
+    const track = this.songs[this.index];
+    return streamFor(track)?.duration ?? track.audio?.duration ?? (track.local ? track.duration : 0);
+  }
+  get audible() {
+    // Audio runs on its own clock even if a busy frame delays onended.
+    return this.nextVoice && this.context.currentTime >= this.nextVoice.when ? this.nextVoice : this.voice;
+  }
   get position() {
-    return this.voice ? Math.min(this.duration, this.context.currentTime - this.started) : this.offset;
+    const slot = this.audible;
+    return slot ? Math.min(slot.end, slot.from + Math.max(0, this.context.currentTime - slot.when)) : this.offset;
   }
 
   audioContext() {
@@ -166,7 +185,7 @@ export class Music {
     this.queued = null;
   }
 
-  // Playback, video and imports share one allocation slot. Retain only the
+  // Local files share one allocation slot. Retain only the
   // completion signal, never the last decoded buffer, between operations.
   readAudio(operation) {
     const result = (this.audioReady ?? Promise.resolve()).then(operation);
@@ -186,6 +205,7 @@ export class Music {
   prepare(index, exportTrack) {
     // A movie owns its source even if the playlist changes during export.
     const track = exportTrack ?? this.songs[index];
+    if (!track.local) return Promise.reject(Error("Add the missing song first"));
     if (track.audio) return Promise.resolve(track.audio);
     if (track.pending && !track.pending.controller.signal.aborted) {
       if (exportTrack) track.pending.exporting = true;
@@ -203,15 +223,8 @@ export class Music {
     job.promise = this.readAudio(async () => {
       signal.throwIfAborted();
       const context = this.audioContext();
-      let source = track.local;
-      if (source) {
-        await localDuration(source, context.sampleRate);
-      } else {
-        if (!track.file) throw Error("Add the missing song first");
-        const url = new URL("./Shared/"+encodeURIComponent(track.file),import.meta.url);
-        source = await fetch(url, { signal });
-        if (!source.ok) throw Error("Could not load music");
-      }
+      const source = track.local;
+      await localDuration(source, context.sampleRate);
       signal.throwIfAborted();
       const bytes = await source.arrayBuffer();
       signal.throwIfAborted();
@@ -279,6 +292,7 @@ export class Music {
 
   async play() {
     this.startup?.abort();
+    this.stopVoice();
     const attempt = ++this.attempt;
     this.playing = true;
     this.error = "";
@@ -286,44 +300,93 @@ export class Music {
     try {
       await this.audioContext().resume();
       if (attempt !== this.attempt) return;
-      const audio = await this.prepare(this.index);
-      if (attempt !== this.attempt) return;
-      if (this.offset >= audio.duration) this.offset = 0;
-      this.startVoice(audio);
+      const stream = streamFor(this.songs[this.index]);
+      if (this.offset >= this.duration) this.offset = 0;
+      if (stream) {
+        this.reader = new AbortController();
+        const index = Math.floor(this.offset / stream.seconds);
+        const part = await readPart(this.context, stream, index, this.reader.signal);
+        if (attempt !== this.attempt) return;
+        this.schedule(part, this.offset, stream, index);
+      } else {
+        const audio = await this.prepare(this.index);
+        if (attempt !== this.attempt) return;
+        if (this.offset >= audio.duration) this.offset = 0;
+        this.schedule({audio, origin: 0, end: audio.duration}, this.offset);
+      }
     } catch (error) {
       if (attempt === this.attempt) {
         this.playing = false;
-        this.error = error instanceof RangeError ? error.message :
-          this.duration ? "Audio output unavailable" : "Could not load music";
+        this.error = error instanceof RangeError ? error.message : "Could not play music";
       }
     } finally {
       if (attempt === this.attempt) this.loading = false;
     }
   }
 
-  startVoice(audio) {
-    this.stopVoice();
-    const voice = this.context.createBufferSource();
-    voice.buffer = audio;
-    voice.connect(this.gain);
-    this.started = this.context.currentTime - this.offset;
-    voice.start(0, this.offset);
-    this.voice = voice;
-    voice.onended = () => {
-      if (this.voice !== voice) return;
-      this.stopVoice();
-      this.offset = audio.duration;
-      if (!this.scrubbing) this.advance();
-    };
+  // Schedule one section ahead on the audio clock. Release the previous
+  // buffer as soon as the queued one takes over, even in a background tab.
+  schedule(part, from, stream, index) {
+    const previous = this.voice;
+    const when = Math.max(this.context.currentTime, previous ? previous.when + previous.end - previous.from : 0);
+    const node = this.context.createBufferSource();
+    node.buffer = part.audio;
+    node.connect(this.gain);
+    const slot = { node, when, from, origin: part.origin, end: part.end, index };
+    node.onended = () => this.ended(slot, stream);
+    node.start(when, from - part.origin, part.end - from);
+    if (previous) this.nextVoice = slot;
+    else {
+      this.voice = slot;
+      this.loading = false;
+      if (stream) this.queuePart(stream, index + 1);
+    }
+  }
+
+  ended(slot, stream) {
+    if (slot !== this.voice) return;
+    slot.node.disconnect();
+    slot.node.onended = null;
+    this.offset = slot.end;
+    this.voice = this.nextVoice;
+    this.nextVoice = null;
+    if (this.voice) this.queuePart(stream, this.voice.index + 1);
+    else if (stream && slot.index + 1 < stream.parts.length) {
+      // If the connection stalled, resume at the first unheard sample.
+      if (this.pendingError) this.streamError();
+      else this.loading = true;
+    } else if (!this.scrubbing) this.advance();
+  }
+
+  async queuePart(stream, index) {
+    if (index >= stream.parts.length) return;
+    const { signal } = this.reader;
+    try {
+      const part = await readPart(this.context, stream, index, signal);
+      if (!signal.aborted) this.schedule(part, part.start, stream, index);
+    } catch {
+      if (signal.aborted) return;
+      if (this.voice) this.pendingError = true;
+      else this.streamError();
+    }
+  }
+
+  streamError() {
+    this.playing = this.loading = false;
+    this.error = "Music interrupted · press Play to retry";
   }
 
   stopVoice() {
-    if (this.voice) {
-      this.voice.onended = null;
-      this.voice.stop();
-      this.voice.disconnect();
-      this.voice = null;
+    this.reader?.abort();
+    this.reader = null;
+    this.pendingError = false;
+    for (const slot of [this.voice, this.nextVoice]) {
+      if (!slot) continue;
+      slot.node.onended = null;
+      slot.node.stop();
+      slot.node.disconnect();
     }
+    this.voice = this.nextVoice = null;
     this.resetSpectrum();
   }
 
@@ -344,33 +407,25 @@ export class Music {
     this.scrubbing = false;
     this.error = "";
     if (resume) this.play();
-    else {
-      const index = this.index;
-      const attempt = this.attempt;
-      Promise.resolve().then(() => {
-        if (attempt === this.attempt) return this.prepare(this.index);
-      }).catch(error => {
-        if (attempt === this.attempt && index === this.index)
-          this.error = error instanceof RangeError ? error.message : "Could not load music";
-      });
-    }
   }
 
   seek(seconds) {
     const duration = this.duration;
     if (!duration || !Number.isFinite(seconds)) return;
     this.offset = Math.max(0, Math.min(duration, seconds));
-    if (!this.playing || this.loading) return;
+    if (!this.playing) return;
     if (this.offset >= duration) {
+      this.attempt++;
+      this.loading = false;
       this.stopVoice();
       this.advance();
-    } else this.startVoice(this.songs[this.index].audio);
+    } else this.play();
   }
 
   advance() {
     if (this.repeat === 1) {
       this.offset = 0;
-      this.startVoice(this.songs[this.index].audio);
+      this.play();
     } else if (this.index + 1 < this.songs.length || this.repeat === 2) this.select(1, true);
     else this.playing = false;
   }
@@ -405,10 +460,11 @@ export class Music {
   measure() {
     // The same centered PCM window used by the desktop renderer. The
     // visualizer follows the track even when the output volume is zero.
-    const audio = this.songs[this.index].audio;
+    const slot = this.audible;
+    const audio = slot?.node.buffer ?? this.songs[this.index].audio;
     const left = audio.getChannelData(0);
     const right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : left;
-    const start = Math.max(0, Math.floor(this.position * audio.sampleRate) - fftSize / 2);
+    const start = Math.max(0, Math.floor((this.position - (slot?.origin ?? 0)) * audio.sampleRate) - fftSize / 2);
     this.imaginary.fill(0);
     this.peaks.fill(0);
     let reversed = 0, energy = 0, sideEnergy = 0;

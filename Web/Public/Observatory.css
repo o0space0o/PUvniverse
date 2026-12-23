@@ -167,10 +167,12 @@ h1 { font: 680 15px Oxanium, "Segoe UI", sans-serif; white-space: nowrap; }
 .capture { height: 42px; color: #fff; }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; color: var(--soft); }
 legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
-.quality-group { margin-bottom: 29px; }
-.quality-group legend { margin-bottom: 16px; }
+.quality-group { margin-bottom: 26px; }
+.quality-group legend { margin-bottom: 5px; }
 #generator-sliders { margin-bottom: 12px; }
 .segment-row { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; height: 34px; padding: 3px; }
+#qualities { display: grid; grid-template-columns: 40px 1fr 40px; height: 48px; }
+#qualities button { border: 0; padding: 0; min-width: 0; font-size: 12.5px; font-weight: 600; }
 .segment-row button { min-width: 0; padding: 0 2px; border: 0; color: #94a3bf; font-size: 11.8px; font-weight: 600; white-space: nowrap; }
 .segment-row button[aria-pressed="true"] { color: #fff; }
 .wavelength { margin-block: 4px 6px; }

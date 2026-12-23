@@ -25,11 +25,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1 -Architecture x6
 
 ## Rendering budgets
 
-The renderer draws the stars at the output resolution. The profile controls the number of star candidates, the number of gas samples in each of the 125 cells of the 5×5×5 streaming window and the resolution of the live gas layer. A 4K still keeps the selected particle budget and renders both layers at full resolution.
+The renderer draws the stars at the output resolution. The profile controls the number of star candidates, the number of gas samples in each of the 125 cells of the 5×5×5 streaming window and the resolution of the live gas layer. A 4K still renders both layers at full resolution and uses the selected fixed preset or the High particle budget for Adaptive.
+
+**Adaptive** starts at High and monitors frame times during flight. Sustained performance above 48 fps allows a step up after eight seconds. Below 24 fps it steps down after 1.5 seconds of accumulated slow frames and waits longer before retrying. Windows checks system and graphics memory headroom. The browser limits its own live buffers using approximate device memory when available. The lowest tier is internal to Adaptive.
 
 | [Quality](Source/Settings.h) | Gas samples per cell | Star candidates | Live gas scale per axis |
 | --- | ---: | ---: | ---: |
-| High, the default | 10³ | 102,500 | 60% |
+| Adaptive minimum | 8³ | 74,000 | 45% |
+| High | 10³ | 102,500 | 60% |
 | Ultra | 12³ | 228,000 | 75% |
 | Astronomical | 14³ | 504,000 | 100% |
 

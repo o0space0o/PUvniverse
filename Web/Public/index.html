@@ -98,7 +98,11 @@
       <section id="generator" class="panel generator" aria-label="Universe settings">
         <fieldset class="quality-group">
           <legend><span data-particles>Particle quality</span></legend>
-          <div class="segment-row" id="qualities"></div>
+          <div id="qualities">
+            <button type="button" aria-label="Previous particle quality"></button>
+            <button type="button" aria-live="polite" aria-keyshortcuts="ArrowLeft ArrowRight Home End"></button>
+            <button type="button" aria-label="Next particle quality"></button>
+          </div>
         </fieldset>
         <div id="generator-sliders" class="sliders"></div>
         <button type="button" class="panel-button capture" data-action="still">

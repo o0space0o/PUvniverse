@@ -98,6 +98,8 @@ namespace star
     Music::Music()
     {
         for (const auto& track : playlist) queue_.push_back(Builtin(track));
+        // Start on the first shuffled song. Restore and imported lists keep their own order.
+        std::shuffle(queue_.begin(), queue_.end(), std::mt19937{std::random_device{}()});
     }
 
     void Music::Restore()

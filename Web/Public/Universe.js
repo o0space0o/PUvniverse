@@ -1,12 +1,4 @@
 export const initialPosition = [40, 26, -210];
-// side^3 is the gas site count per 700-unit cell; gasSize keeps the sprite
-// radius matched to the 16-cell sampling of earlier builds. Keep in sync with
-// QualityProfile in Source/Settings.h.
-export const profiles = [
-  { name: "High", side: 10, gasPerCell: 1000, gasSize: 16 / 12, stars: [66000, 29000, 7500], scale: 0.60 },
-  { name: "Ultra", side: 12, gasPerCell: 1728, gasSize: 1.0, stars: [148000, 64000, 16000], scale: 0.75 },
-  { name: "Astronomical", side: 14, gasPerCell: 2744, gasSize: 0.8, stars: [330000, 140000, 34000], scale: 1.00 },
-];
 // Each preset is built from real nebular colour families: H-alpha and [S II]
 // crimson gas (cool body, warm filaments), [O III] / H-beta teal-blue cavities
 // and rims (pale), and blue dust reflection (accent). Keep in sync with

@@ -1,6 +1,7 @@
 import * as shader from "./Scene%20shaders.js";
 import { travelVertex, travelFragment } from "./Menu%20travel.js";
-import { diskOrientation, profiles, projectHoles, systemSlots } from "./Universe.js";
+import { diskOrientation, projectHoles, systemSlots } from "./Universe.js";
+import { adaptiveQuality, profiles } from "./Quality.js";
 import { resizeCanvas } from "./Layout.js";
 import expansion from "./Shared/Expansion.js";
 import controls from "./Shared/Controls.js";
@@ -14,6 +15,7 @@ const zero = new Float32Array(4);
 const holeTile = 64;
 const cloudCells = 125; // 5x5x5 streaming window, see Source/Settings.h
 const flowSlots = 8;
+export class GraphicsMemoryError extends Error {}
 // Stereographic projection: a vertical angle theta maps to tan(theta / 2),
 // preserving the local shape of stars and cloud billboards near the edges.
 const projectionScale = fov => 1 / Math.tan(fov * Math.PI / 720);
@@ -95,7 +97,7 @@ function target(gl, width, height, hdr = true) {
   const texture = gl.createTexture();
   const buffer = gl.createFramebuffer();
   try {
-    if (!texture || !buffer) throw Error("Graphics memory unavailable.");
+    if (!texture || !buffer) throw new GraphicsMemoryError("Graphics memory unavailable.");
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texStorage2D(gl.TEXTURE_2D, 1, hdr ? gl.RGBA16F : gl.RGBA8, width, height);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -105,7 +107,7 @@ function target(gl, width, height, hdr = true) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
-      throw Error("The browser could not allocate a scene layer.");
+      throw new GraphicsMemoryError("The browser could not allocate a scene layer.");
     return { texture, buffer, width, height };
   } catch (error) {
     gl.deleteFramebuffer(buffer);
@@ -241,11 +243,11 @@ export class Renderer {
     targets.layers.length = 0;
   }
 
-  resize(scale, clip) {
+  resize(scale, clip, pixelLimit = 3840 * 2160) {
     if (clip && Math.max(clip.width, clip.height) > this.maxSide) throw Error("4K drawing surface unavailable");
     const { clientWidth, clientHeight } = this.canvas;
     const ratio = Math.min(devicePixelRatio || 1, this.maxSide / Math.max(1, clientWidth, clientHeight),
-      Math.sqrt(3840 * 2160 / Math.max(1, clientWidth * clientHeight)));
+      Math.sqrt(pixelLimit / Math.max(1, clientWidth * clientHeight)));
     const width = clip?.width ?? Math.max(8, Math.round(clientWidth * ratio));
     const height = clip?.height ?? Math.max(8, Math.round(clientHeight * ratio));
     const previous = this.targets;
@@ -406,7 +408,7 @@ export class Renderer {
         gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.DYNAMIC_COPY);
         const allocated = gl.getBufferParameter(gl.ARRAY_BUFFER, gl.BUFFER_SIZE);
         gl.bindBuffer(gl.ARRAY_BUFFER, null);
-        if (allocated !== bytes) throw Error("Cloud storage unavailable.");
+        if (allocated !== bytes) throw new GraphicsMemoryError("Cloud storage unavailable.");
         this.cloud.side = profile.side;
       }
       gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, this.feedback);
@@ -442,8 +444,9 @@ export class Renderer {
   draw(camera, universe, time, settings, still = false, clip = null) {
     const gl = this.gl;
     if (!this.scopeReady) this.updateScope(settings, 0, false);
-    const profile = profiles[settings.quality];
-    if (!still) this.resize(clip ? 1 : profile.scale, clip);
+    const adaptive = !still && !clip && settings.quality === adaptiveQuality ? this.adaptive : null;
+    const profile = adaptive?.profile ?? profiles[settings.quality === adaptiveQuality ? 0 : settings.quality];
+    if (!still) this.resize(clip ? 1 : profile.scale, clip, adaptive?.pixelLimit);
     if (clip && (gl.drawingBufferWidth !== clip.width || gl.drawingBufferHeight !== clip.height))
       throw Error("4K drawing surface unavailable");
     const targets = this.targets;

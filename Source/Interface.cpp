@@ -467,8 +467,11 @@ namespace star
             if (!Guiding() && !startingGuide_) DrawTooltip(graphics,rt,settings.overlayOpacity);
 
             if(quick_) DrawQuick(rt,settings);
-            if(const auto* active=FindWidget(keyFocus_))
-                StrokeRounded(rt,Inset(active->rect,1,1),8,Rgba(kCyan,.85f),1.3f);
+            if(const auto* active=FindWidget(keyFocus_)) {
+                if(active->id==kIdQuality)
+                    StrokeRounded(rt,Inset(active->rect,kQualityEdge+2,2),20,Rgba(kCyan,.95f),1.35f);
+                else StrokeRounded(rt,Inset(active->rect,1,1),8,Rgba(kCyan,.85f),1.3f);
+            }
         }
 
         if (chillzone_.Permission() != Chillzone::Device::none) DrawPermission(rt);
@@ -1260,6 +1263,67 @@ namespace star
         if (glint) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumbX - 1.5f, centerY - 1.8f), 1.8f, 1.2f), glint);
     }
 
+    void Interface::DrawQuality(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const Settings& settings, float deltaTime)
+    {
+        // A single button changes quality only on release. The inner render tier stays private.
+        AddWidget(kIdQuality, WidgetType::button, rect);
+        constexpr uint32_t accents[kQualityCount] = { 0x85CEFF, 0xC59BFF, 0xFFCF88, 0x68F4E3 };
+        constexpr uint32_t companions[kQualityCount] = { 0x568AFF, 0x8778FF, 0xFF895A, 0xA585FF };
+        const int selected = int(settings.quality);
+        const float position = Animate(kIdQuality, float(selected), deltaTime);
+        const float half = (rect.right - rect.left) * .5f;
+        const float cx = rect.left + half, cy = rect.top + 24;
+        const bool hot = hotId_ == kIdQuality && Contains(rect, pointX_, pointY_);
+        const int direction = pointX_ < rect.left + kQualityEdge ? -1 : pointX_ >= rect.right - kQualityEdge ? 1 : 0;
+        const bool pressed = hot && capturedId_ == kIdQuality;
+        const auto accent = accents[selected];
+        const auto capsule = Inset(rect, .5f, .5f);
+        FillRounded(rt, capsule, 23.5f, Rgba(0x0A1836, .72f * settings.overlayOpacity));
+        StrokeRounded(rt, capsule, 23.5f, Rgba(accent, .4f));
+        if (hot && !direction)
+            FillRounded(rt, Inset(rect, kQualityEdge, 3), 21, Rgba(accent, pressed ? .20f : .09f));
+        DrawText(rt, GetQualityProfile(settings.quality).label, buttonFormat_.Get(),
+            {cx - 50, rect.top + 5, cx + 50, rect.top + 29}, 0xFFFFFF);
+
+        const auto dot = [&](D2D1_POINT_2F point, float radius, uint32_t color, float alpha = 1.0f) {
+            if (auto* brush = ColorBrush(rt, color, alpha))
+                rt->FillEllipse(D2D1::Ellipse(point, radius, radius), brush);
+        };
+        for (const float d : {-1.f, 1.f})
+        {
+            const auto tint = d < 0 ? accent : companions[selected];
+            const float x = cx + d * (half - 20);
+            const bool lit = hot && direction == d;
+            dot({x, cy}, 13, tint, lit ? (pressed ? .45f : .27f) : .12f);
+            if (auto* brush = ColorBrush(rt, lit ? 0xFFFFFF : 0xC4E6FF))
+                for (const float offset : {-5.f, 5.f})
+                    rt->DrawLine({x - d * 2.7f, cy + offset}, {x + d * 2.7f, cy}, brush, 1.65f, roundStroke_.Get());
+
+            for (int lane = 0; lane < 2; ++lane)
+            {
+                const auto orbit = [&](float u, float arc) {
+                    return D2D1::Point2F(cx + d * (50 + u * (half - 90)),
+                        cy + d * ((lane ? -7.f : 7.f) * arc + (u - .5f) * 8));
+                };
+                for (int j = 0; j < 28; ++j)
+                {
+                    const float u = j / 27.f, arc = std::sin(u * std::numbers::pi_v<float>);
+                    dot(orbit(u, arc), .7f, tint, .24f + .38f * arc);
+                }
+                const float u = .5f + .46f * std::sin(particleTime_ * 1.35f + lane * 2 + d * .8f + position * .7f);
+                const auto light = orbit(u, std::sin(u * std::numbers::pi_v<float>));
+                dot(light, 3.3f, tint, .28f);
+                dot(light, 1.3f, kInk);
+            }
+        }
+        const auto indicator = [&](float i) { return D2D1::Point2F(cx + (i - 1.5f) * 15, rect.top + 34.5f); };
+        for (int i = 0; i < kQualityCount; ++i) dot(indicator(float(i)), 1.6f, 0xC4E6FF, .6f);
+        const auto current = indicator(position);
+        dot(current, 5, accent, .2f);
+        dot(current, 3, accent);
+        dot(current, 1.45f, 0xFFFFFF);
+    }
+
     void Interface::DrawSegmented(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* const* labels, int count, int selected, float deltaTime, float opacity, bool active)
     {
         (void)graphics;
@@ -1271,25 +1335,28 @@ namespace star
         StrokeRounded(rt, Inset(rect, 0.5f, 0.5f), 10.5f, Rgba(0xFFFFFF, 0.075f), 1.0f);
 
         const float innerWidth = width - 6.0f;
-        const float segmentWidth = innerWidth / static_cast<float>(count);
-        const float position = Animate(id, static_cast<float>(selected), deltaTime);
+        const auto edge = [&](int index) { return x + 3.0f + innerWidth * float(index) / float(count); };
+        const float position = std::clamp(Animate(id, static_cast<float>(selected), deltaTime), 0.0f, float(count - 1));
+        const int from = int(position);
+        const int to = std::min(from + 1, count - 1);
 
         // Hover tint on an unselected segment.
         if (hotId_ == id && pointX_ >= rect.left && pointX_ <= rect.right)
         {
-            const int hoverIndex = std::clamp(static_cast<int>((pointX_ - (rect.left + 3.0f)) / segmentWidth), 0, count - 1);
+            const int hoverIndex = SegmentIndex(pointX_, rect, count);
             if (!active || hoverIndex != selected)
             {
-                const D2D1_RECT_F hoverRect = D2D1::RectF(rect.left + 3.0f + hoverIndex * segmentWidth + 1.0f, y + 4.0f,
-                    rect.left + 3.0f + (hoverIndex + 1) * segmentWidth - 1.0f, y + height - 4.0f);
+                const D2D1_RECT_F hoverRect = D2D1::RectF(edge(hoverIndex) + 1.0f, y + 4.0f,
+                    edge(hoverIndex + 1) - 1.0f, y + height - 4.0f);
                 FillRounded(rt, hoverRect, 7.5f, Rgba(0xFFFFFF, 0.055f * opacity));
             }
         }
 
         // Keep the last band visible as a preset when observing in visible light.
         const float emphasis = active ? 1.f : .35f;
-        const float knobX = rect.left + 3.0f + position * segmentWidth;
-        const D2D1_RECT_F knob = D2D1::RectF(knobX, y + 3.0f, knobX + segmentWidth, y + height - 3.0f);
+        const float part = position - float(from);
+        const D2D1_RECT_F knob = D2D1::RectF(Lerp(edge(from), edge(to), part), y + 3.0f,
+            Lerp(edge(from + 1), edge(to + 1), part), y + height - 3.0f);
         FillRounded(rt, D2D1::RectF(knob.left - 1.0f, knob.top + 2.0f, knob.right + 1.0f, knob.bottom + 4.0f), 9.0f, Rgba(0x3D6BFF, 0.16f * opacity * emphasis));
         D2D1_GRADIENT_STOP knobStops[3] = {
             { 0.0f, Rgba(0x4E94FF, 0.48f) },
@@ -1314,7 +1381,7 @@ namespace star
 
         for (int i = 0; i < count; ++i)
         {
-            const D2D1_RECT_F labelRect = D2D1::RectF(rect.left + 3.0f + i * segmentWidth, y + 1.0f, rect.left + 3.0f + (i + 1) * segmentWidth, y + height - 1.0f);
+            const D2D1_RECT_F labelRect = D2D1::RectF(edge(i), y + 1.0f, edge(i + 1), y + height - 1.0f);
             if (active && i == selected)
             {
                 DrawText(rt, labels[i], segmentFormat_.Get(), labelRect, 0xFFFFFF, 0.99f);
@@ -2317,10 +2384,8 @@ namespace star
         const float top=content.top-19,innerX=content.left,innerWidth=content.right-innerX;
         // Quality.
         DrawText(rt, L"Particle quality", labelFormat_.Get(), D2D1::RectF(innerX, top + 19.0f, innerX + innerWidth, top + 38.0f), kInkSoft, 0.94f);
-        const wchar_t* qualityLabels[3] = { L"High", L"Ultra", L"Astronomical" };
-        DrawSegmented(graphics, rt, kIdQuality, innerX, top + 46.0f, innerWidth, qualityLabels, 3, static_cast<int>(settings.quality), deltaTime, settings.overlayOpacity);
-
-        DrawSeparator(rt, innerX, innerX + innerWidth, top + 93.0f);
+        DrawQuality(rt, {innerX, content.top + 24, content.right, content.top + 72}, settings, deltaTime);
+        DrawSeparator(rt, innerX, content.right, content.top + 85);
 
         // Look and exposure controls.
         const float sliderTop = top + 132.0f;
@@ -2511,17 +2576,25 @@ namespace star
         else if (IsOption(id,&Settings::telescope)) settings.telescope = settings.telescope>=.5f ? 0.f : 1.f;
     }
 
+    void Interface::CycleQuality(Settings& settings, int step)
+    {
+        settings.quality = Quality((int(settings.quality) + step + kQualityCount) % kQualityCount);
+    }
+
+    int Interface::SegmentIndex(float x, const D2D1_RECT_F& rect, int count)
+    {
+        const float relative = (x - rect.left - 3.0f) / (rect.right - rect.left - 6.0f);
+        return std::clamp(int(relative * count), 0, count - 1);
+    }
+
     void Interface::SelectSegmentAt(const Widget& widget, float x, Settings& settings)
     {
-        const float segmentWidth=(widget.rect.right-widget.rect.left-6.f)/widget.segments;
-        const int index=int((x-widget.rect.left-3.f)/segmentWidth);
-        SelectSegment(widget,std::clamp(index,0,widget.segments-1),settings);
+        SelectSegment(widget, SegmentIndex(x, widget.rect, widget.segments), settings);
     }
 
     void Interface::SelectSegment(const Widget& widget, int index, Settings& settings)
     {
-        if (widget.id==kIdQuality) settings.quality=static_cast<Quality>(index);
-        else if (IsOption(widget.id,&Settings::spectrum)) {
+        if (IsOption(widget.id,&Settings::spectrum)) {
             settings.spectrum=float(index);
             settings.telescope=1.f;
         }
@@ -2708,7 +2781,8 @@ namespace star
         hotId_ = HitTestWidget(x, y);
         if (inside && widget)
         {
-            if (widget->type == WidgetType::toggle) ActivateToggle(id, settings);
+            if (id == kIdQuality) CycleQuality(settings, x < widget->rect.left + kQualityEdge ? -1 : 1);
+            else if (widget->type == WidgetType::toggle) ActivateToggle(id, settings);
             else if (widget->type == WidgetType::button || widget->type == WidgetType::primaryButton)
                 ActivateButton(id, settings);
         }

@@ -1,6 +1,7 @@
 import {Camera,Universe} from "./Universe.js";
 import { Renderer } from "./Renderer.js";
 import { Music } from "./Music.js";
+import { readPart, streamFor } from "./Music%20stream.js";
 import { action, group, ink } from "./Portals.js";
 import { download } from "./Files.js";
 
@@ -85,10 +86,11 @@ function copy(value) {
 function pcm(audio,start,count) {
   const data=new Float32Array(count*2);
   const ratio=audio.sampleRate/rate;
+  const first=Math.round(audio.origin*audio.sampleRate);
   for(let channel=0;channel<2;channel++) {
     const source=audio.getChannelData(Math.min(channel,audio.numberOfChannels-1));
     for(let i=0;i<count;i++) {
-      const t=(start+i)*ratio, k=Math.floor(t);
+      const t=(start+i)*ratio-first, k=Math.floor(t);
       const a=source[k]??0,b=source[k+1]??a;
       data[channel*count+i]=a+(b-a)*(t-k);
     }
@@ -153,13 +155,19 @@ async function render(job,config,source,scene,file,preview) {
         check();
       }
       const t=i/fps, end=Math.min((i+1)/fps,length);
+      if (t >= source.end) {
+        // The worker asks for one section at a time, independent of live
+        // playback. Encoder timestamps stay on the original song clock.
+        Object.assign(source, await nextSection());
+        check();
+      }
       if (i) {
         camera.update(1/fps,settings,0,0,0,false,universe,scene.time+(settings.paused?0:t*settings.motionSpeed));
         if(!settings.paused) universe.update(camera.position,settings.palette,1/fps);
       }
       const delta=settings.paused?0:t*settings.motionSpeed;
       settings.cloudTime=scene.cloudTime+delta*settings.currents;
-      analyzer.offset=t;
+      analyzer.offset=t-source.origin;
       const orbit=bounds?analyzer.orbitFrame(false,1/fps):null;
       renderer.draw(camera,universe,scene.time+delta,settings,true);
       const opening=job.opening && t<Math.min(source.duration,14);
@@ -208,10 +216,26 @@ async function render(job,config,source,scene,file,preview) {
 
 // Use a dedicated module worker so waiting on the GPU and encoder cannot
 // block pointer handling, music or the cancel button in the live observatory.
+let nextSection;
 if (typeof document==="undefined") {
   let active;
+  let waiting;
+  nextSection=()=>new Promise((resolve,reject)=>{
+    waiting={resolve,reject};
+    postMessage({more:true});
+  });
   self.onmessage=async({data})=>{
-    if(data.cancel) { if(active) active.cancel=true; return; }
+    if(data.cancel || data.audioError) {
+      if(active && data.cancel) active.cancel=true;
+      waiting?.reject(Error(data.audioError || "Canceled"));
+      waiting=null;
+      return;
+    }
+    if(data.section) {
+      waiting?.resolve(data.section);
+      waiting=null;
+      return;
+    }
     const {job,source,scene,file,preview,config}=data;
     active=job;
     Object.setPrototypeOf(scene.camera,Camera.prototype);
@@ -226,25 +250,43 @@ if (typeof document==="undefined") {
   };
 }
 
+function audioSection({audio,origin,end},preview) {
+  const {sampleRate}=audio;
+  const count=Math.min(audio.numberOfChannels,2);
+  const size=preview ? Math.ceil(sampleRate*(3-origin)) : audio.length;
+  const channels=Array.from({length:count},(_,i)=>audio.getChannelData(i).slice(0,size));
+  return {sampleRate,numberOfChannels:count,channels,origin,end};
+}
+
 async function encode(job,config,audio,scene,file,preview) {
   const worker=new Worker(new URL("./Video.js",import.meta.url),{type:"module"});
+  const controller=new AbortController();
+  job.stop=()=>{job.cancel=true;controller.abort();worker.postMessage({cancel:true});};
   try {
-    const {sampleRate,duration}=audio;
-    const count=Math.min(audio.numberOfChannels,2);
-    const channels=Array.from({length:count},(_,i)=>audio.getChannelData(i).slice(0,preview ? sampleRate*3 : audio.length));
-    const source={sampleRate,duration,numberOfChannels:count,channels};
-    job.stop=()=>{job.cancel=true;worker.postMessage({cancel:true});};
+    const stream=streamFor(job.track);
+    const context=stream && new OfflineAudioContext(2,1,rate);
+    let index=0;
+    const load=async()=>audioSection(await readPart(context,stream,index++,controller.signal),preview);
+    const source=stream ? await load() : audioSection({audio,origin:0,end:audio.duration},preview);
+    source.duration=stream?.duration ?? audio.duration;
+    controller.signal.throwIfAborted();
     return await new Promise((resolve,reject)=>{
       worker.onerror=e=>reject(Error(e.message||"Video worker unavailable"));
       worker.onmessage=({data})=>{
+        if(data.more) {
+          load().then(section=>{
+            if(!job.cancel) worker.postMessage({section},section.channels.map(c=>c.buffer));
+          }).catch(()=>{if(!job.cancel) worker.postMessage({audioError:"Could not load music"});});
+          return;
+        }
         if(data.error) return reject(Error(data.error));
         if(!job.cancel) Object.assign(job,data.job);
         if(data.done) resolve(data.result);
       };
       const {opening,electron}=job;
-      worker.postMessage({job:{opening,electron},source,scene,file,preview,config},channels.map(c=>c.buffer));
+      worker.postMessage({job:{opening,electron},source,scene,file,preview,config},source.channels.map(c=>c.buffer));
     });
-  } finally {worker.terminate();}
+  } finally {controller.abort();worker.terminate();delete job.stop;}
 }
 
 const duration=seconds=>Math.floor(seconds/60)+":"+String(Math.floor(seconds%60)).padStart(2,"0");
@@ -396,7 +438,7 @@ export class Video {
         temp=path;
       }
       if(job.cancel) throw new DOMException("Canceled","AbortError");
-      const source=await this.music.prepare(index,track);
+      const source=streamFor(track) ? null : await this.music.prepare(index,track);
       if(job.cancel) throw new DOMException("Canceled","AbortError");
       const {camera,universe,time,cloudTime}=this.snapshot;
       const result=await encode(job,config,source,{camera,universe,time,cloudTime},file,preview);

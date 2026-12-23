@@ -158,12 +158,7 @@ export class Library {
       const tools=group(body,2);
       action(tools,"Add track",add);
       action(tools,"Shuffle",()=>{
-        const playing=list[m.index];
-        for(let i=list.length-1;i>0;i--){
-          const j=Math.floor(Math.random()*(i+1));
-          [list[i],list[j]]=[list[j],list[i]];
-        }
-        m.index=list.indexOf(playing);
+        m.shuffle();
         this.start=m.index;
         show("Queue shuffled");
       });

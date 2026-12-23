@@ -11,7 +11,7 @@ Browsers with Web Locks run one observatory per site and browser profile. A seco
 
 ## First flight
 
-The environment appears before the first song starts downloading. After the 14-second opening, drag to look around. Auto flight starts enabled. If your browser requests reduced motion, press **P** to start moving. If it blocks autoplay, choose **Play** below the electron.
+Each refresh shuffles the seven included songs. Streaming begins once the environment appears and playback is allowed. After the 14-second opening, drag to look around. Auto flight starts enabled. If your browser requests reduced motion, press **P** to start moving. If it blocks autoplay, choose **Play** below the electron.
 
 Drag through either pole for continuous 360° rotation. With pointer lock enabled you can keep turning past the screen edge. Release the button or press **Esc** to release the pointer. If pointer lock is unavailable, you can continue with another drag.
 
@@ -31,7 +31,7 @@ Hold a menu’s grip until arrows appear, then drag to reposition it. Minimize h
 
 ## Rendering
 
-The WebGL 2 renderer follows the [Windows engine](../Engine.md) for stars, gas, dust, meteors, binary stars and black holes. Particle quality starts at **High**. The default **Adaptive** palette follows the colors of each sector. The particle menus adjust to bright backgrounds. Frame rate and individual pixels can vary by graphics driver and display.
+The WebGL 2 renderer follows the [Windows engine](../Engine.md) for stars, gas, dust, meteors, binary stars and black holes. **Adaptive** particle quality adjusts detail with frame times. Use the arrows beside its name for a fixed preset. The separate **Adaptive** palette follows the colors of each sector. The particle menus adjust to bright backgrounds. Frame rate and individual pixels can vary by graphics driver and display.
 
 The particle interface uses a local copy of [Oxanium](https://github.com/google/fonts/tree/main/ofl/oxanium) by Severin Meyer, distributed with its [SIL Open Font License](Public/Oxanium%20license.txt).
 
@@ -55,4 +55,6 @@ After preview approval, an authorized maintainer can deploy the Worker and asset
 npx wrangler deploy
 ```
 
-The [response headers](Public/_headers) request `no-store` for the page, scripts and styles so a refresh loads the current interface and shaders. The browser can cache music, fonts and other static assets separately.
+The [response headers](Public/_headers) request `no-store` for the page, scripts and styles so a refresh loads the current interface and shaders. [Music preparation](Music%20segments.mjs) copies the original compressed frames into independently playable six-second sections. Live playback schedules one section ahead. The video worker requests sections as it renders, and a three-second preview uses just the first one.
+
+Cloudflare serves the sections as static files. Each URL identifies the compressed bytes, so the browser can reuse sections for up to 30 days and fetch changed recordings under new URLs. Browser storage limits and privacy settings can shorten that time.

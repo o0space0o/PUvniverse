@@ -26,6 +26,7 @@ namespace star
         void Loop();
         void UpdateSimulation(float deltaTime);
         bool CheckMemory(uint64_t extra = 0);
+        void UpdateAdaptiveQuality(float elapsed, bool measure);
         void RenderOnce();
         void StopRendering(const wchar_t* reason);
         void ProcessActions(uint32_t actions);
@@ -87,6 +88,9 @@ namespace star
         uint64_t lastCounter_ = 0;
         uint64_t counterFrequency_ = 1;
         ULONGLONG nextMemoryCheck_ = 0;
+        ULONGLONG nextQualityCheck_ = 0;
+        int qualityCeiling_ = 1;
+        AdaptiveQuality adaptiveQuality_;
 
         static constexpr wchar_t kWindowClass[] = L"PUvniverse observatory window";
         static constexpr wchar_t kWindowTitle[] = L"PUvniverse";

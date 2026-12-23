@@ -362,10 +362,17 @@ namespace star
     uint64_t Renderer::FrameAllocation(const Graphics& graphics, const Settings& settings) const
     {
         const uint64_t pixels = uint64_t(graphics.Width()) * graphics.Height();
+        const auto& profile = GetQualityProfile(settings.quality);
+        const auto volumePixels = uint64_t(std::max(64u, uint32_t(graphics.Width() * profile.volumeScale + 0.5f))) *
+            std::max(64u, uint32_t(graphics.Height() * profile.volumeScale + 0.5f));
         // The swap chain and UI already exist. Only a new volume and cloud
         // buffer are needed for a quality change at the same resolution.
-        if (!windowTargetsValid_) return pixels * 32 + 32 * MiB;
-        if (cloudCapacity_ != settings.quality) return pixels * 8 + 32 * MiB;
+        if (!windowTargetsValid_) return pixels * 24 + volumePixels * 8 + 32 * MiB;
+        if (cloudCapacity_ != settings.quality)
+        {
+            const uint64_t sites = uint64_t(kGasCellCount) * profile.gasPerCell + flowSlots * PatchSites(profile.gasSide);
+            return volumePixels * 8 + sites * 48 + 8 * MiB;
+        }
         return 0;
     }
 

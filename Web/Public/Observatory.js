@@ -5,8 +5,9 @@ import {Video} from "./Video.js";
 import {Library} from "./Library.js";
 import {colors} from "./Colors.js";
 import { Portals, defaults, ink, action, group } from "./Portals.js";
-import { Renderer } from "./Renderer.js";
-import { Camera, Universe, profiles } from "./Universe.js";
+import { GraphicsMemoryError, Renderer } from "./Renderer.js";
+import { AdaptiveQuality, adaptiveQuality, qualityNames } from "./Quality.js";
+import { Camera, Universe } from "./Universe.js";
 import { ParticleInterface } from "./Interface.js";
 import { ControlOrbits } from "./Control%20orbits.js";
 import { Panels } from "./Panels.js";
@@ -24,7 +25,8 @@ const toast = byId("toast");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const openingDuration = 14000;
 const defaultFov = 80;
-const settings = { ...defaults(), cloudTime:0,colors:[0x2149ff,0xaedfff,0xff963a,0xff4180], quality: 0, palette: 3, speed: 10, fov: defaultFov,
+const adaptive = new AdaptiveQuality(navigator.deviceMemory);
+const settings = { ...defaults(), cloudTime:0,colors:[0x2149ff,0xaedfff,0xff963a,0xff4180], quality: adaptiveQuality, palette: 3, speed: 10, fov: defaultFov,
   density: 1, stars: 1,  autoFlight: true, paused: motion.matches, hidden: false };
 const colorState={};
 const sliderGroups = [
@@ -37,10 +39,6 @@ const sliderGroups = [
     ["stars", "Star richness", 0.35, 1.65, (value) => `${value.toFixed(2)}×`],
   ]],
 ];
-const segments = [
-  ["qualities", "quality", profiles.map((profile) => profile.name)],
-];
-
 function dotLabel(text) {
   const label = document.createElement("span");
   label.dataset.particles = "";
@@ -49,23 +47,36 @@ function dotLabel(text) {
 }
 
 const refreshBase=[];
-for (const [id, key, labels] of segments) {
-  const row = byId(id);
-  const refresh=()=>[...row.children].forEach((button,i)=>button.setAttribute("aria-pressed",i===settings[key]));
+{
+  const row = byId("qualities");
+  const [previous, current, next] = row.children;
+  const count = qualityNames.length;
+  const name = i => qualityNames[(i + count) % count];
+  const refresh = () => {
+    const index = settings.quality;
+    row.dataset.mode = index;
+    current.textContent = name(index);
+    current.ariaLabel = name(index) + " · " + (index + 1) + " of " + count + " · cycle particle quality";
+    previous.title = "Previous · " + name(index - 1);
+    next.title = "Next · " + name(index + 1);
+    current.title = index === adaptiveQuality ? "Adaptive · adjusts detail for smooth flight" : next.title;
+  };
+  const select = index => {
+    settings.quality = (index + count) % count;
+    refresh();
+    invalidate();
+  };
+  refresh();
   refreshBase.push(refresh);
-  for (const [index, label] of labels.entries()) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.setAttribute("aria-pressed", String(settings[key] === index));
-    button.append(dotLabel(label));
-    button.addEventListener("click", () => {
-      if (settings[key] === index) return;
-      settings[key] = index;
-      refresh();
-      invalidate();
-    });
-    row.append(button);
-  }
+  previous.addEventListener("click", () => select(settings.quality - 1));
+  for (const button of [current, next]) button.addEventListener("click", () => select(settings.quality + 1));
+  row.addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const step = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+    select(event.key === "Home" ? 0 : event.key === "End" ? count - 1 : settings.quality + step);
+    current.focus({preventScroll:true});
+  });
 }
 
 for (const [id, controls] of sliderGroups) {
@@ -437,6 +448,14 @@ function draw(now) {
     // A lost context has its own recovery event. Do not retry a failed
     // allocation every animation frame when the device is still connected.
     if (!renderer || renderer.gl.isContextLost()) return;
+    if (settings.quality === adaptiveQuality && adaptive.level > 0 && error instanceof GraphicsMemoryError) {
+      adaptive.recover();
+      renderer.releaseTargets(renderer.targets);
+      renderer.targets = null;
+      renderer.resetClouds();
+      invalidate();
+      return;
+    }
     console.error(error);
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
@@ -482,7 +501,10 @@ function render(now, clip) {
     if (!held) camera.update(dt, settings, forward, strafe, lift, boost, universe, time);
     const blending = (live || dirty) && universe.update(camera.position,settings.palette,live ? dt : 0);
     const observing = renderer.updateScope(settings, dt, !motion.matches);
-    if (clip || dirty || blending || observing || (!held && (turning || hadShutterMotion)) || (live && (settings.motionSpeed > 0 || settings.autoFlight || keys.size || wasMoving))) {
+    const flying = live && (settings.motionSpeed > 0 || settings.autoFlight || keys.size || wasMoving);
+    const sampling = settings.quality === adaptiveQuality && flying && !opening && !guide.restore && !exportBusy();
+    const changed = adaptive.observe(sampling ? measured : 0);
+    if (clip || changed || dirty || blending || observing || (!held && (turning || hadShutterMotion)) || flying) {
       renderer.draw(camera, universe, time, settings, false, clip);
     }
     // The electron clock advances on every rendered frame, independently of the
@@ -696,7 +718,12 @@ window.addEventListener("keydown", (event) => {
 });
 window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
 window.addEventListener("blur", () => { particleInterface.chillzone.maskHints(); keys.clear(); pointerY = -100; releaseDrag(); });
-window.addEventListener("pagehide", () => {releaseDrag();guide.stop(true);particleInterface.select("universe", true);});
+window.addEventListener("pagehide", () => {
+  particleInterface.music.pause();
+  releaseDrag();
+  guide.stop(true);
+  particleInterface.select("universe", true);
+});
 chrome.addEventListener("focusin", () => keys.clear());
 document.addEventListener("fullscreenchange", () => {
   const button = document.querySelector('[data-action="fullscreen"]');
@@ -708,6 +735,7 @@ document.addEventListener("fullscreenchange", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    adaptive.resetTiming();
     releaseDrag();
     panels.end(true);
     if (frame !== undefined) cancelAnimationFrame(frame);
@@ -727,6 +755,7 @@ motion.addEventListener("change", (event) => {
 });
 canvas.addEventListener("webglcontextlost", (event) => {
   event.preventDefault();
+  if (settings.quality === adaptiveQuality && !exportBusy()) adaptive.recover();
   releaseDrag();
   if (frame !== undefined) cancelAnimationFrame(frame);
   frame = undefined;
@@ -742,6 +771,7 @@ canvas.addEventListener("webglcontextrestored", start);
 function start() {
   try {
     renderer = new Renderer(canvas);
+    renderer.adaptive = adaptive;
     if (opening) renderer.prepareOpening();
     main.inert = opening;
     byId("error").hidden = true;

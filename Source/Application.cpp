@@ -4,6 +4,7 @@
 #include "Resources.h"
 
 #include <dwmapi.h>
+#include <dxgi1_4.h>
 #include <shellapi.h>
 #include <windowsx.h>
 
@@ -172,7 +173,6 @@ namespace star
         }
         ApplyDpi(LayoutScale(static_cast<float>(GetDpiForWindow(window_)) / 96.0f, width, height));
 
-        if (cpuRendering) settings_.quality = Quality::high;
         if (!graphics_.Initialize(window_, width, height, cpuRendering, error)) return false;
         if (!renderer_.Initialize(graphics_, error)) return false;
         if (!ui_.Initialize(window_, graphics_, error)) return false;
@@ -218,10 +218,10 @@ namespace star
                 DispatchMessageW(&message);
             }
             if (!running_) break;
-            if (!CheckMemory()) break;
-
             if (IsIconic(window_))
             {
+                if (!CheckMemory()) break;
+                adaptiveQuality_.ResetTiming();
                 if (ui_.MusicPlaying())
                 {
                     MsgWaitForMultipleObjectsEx(0, nullptr, 80, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
@@ -236,6 +236,8 @@ namespace star
             QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&now));
             const float elapsed = static_cast<float>(CounterSeconds(now - lastCounter_, counterFrequency_));
             lastCounter_ = now;
+            UpdateAdaptiveQuality(elapsed, openingProgress_ >= 1.0f && !settings_.paused && !ui_.Guiding() && !ui_.ExportActive() &&
+                !inSizeMove_ && GetForegroundWindow() == window_);
             const float deltaTime = std::clamp(elapsed, 1.0f / 1000.0f, 0.1f);
 
             uiDelta_ = deltaTime;
@@ -250,6 +252,58 @@ namespace star
                 ProcessActions(ui_.ConsumeActions());
             }
         }
+    }
+
+    void Application::UpdateAdaptiveQuality(float elapsed, bool measure)
+    {
+        if (settings_.quality != Quality::adaptive)
+        {
+            if (nextQualityCheck_)
+            {
+                adaptiveQuality_ = {};
+                nextQualityCheck_ = 0;
+            }
+            return;
+        }
+
+        const auto now = GetTickCount64();
+        if (now >= nextQualityCheck_)
+        {
+            nextQualityCheck_ = now + 250;
+            MEMORYSTATUSEX memory{};
+            memory.dwLength = sizeof(memory);
+            qualityCeiling_ = 0;
+            if (GlobalMemoryStatusEx(&memory))
+            {
+                uint64_t videoAvailable = UINT64_MAX;
+                if (!graphics_.CpuRendering())
+                {
+                    Microsoft::WRL::ComPtr<IDXGIDevice> device;
+                    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+                    Microsoft::WRL::ComPtr<IDXGIAdapter3> budget;
+                    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+                    if (SUCCEEDED(graphics_.Device()->QueryInterface(IID_PPV_ARGS(&device))) &&
+                        SUCCEEDED(device->GetAdapter(&adapter)) && SUCCEEDED(adapter.As(&budget)) &&
+                        SUCCEEDED(budget->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) && info.Budget)
+                        videoAvailable = info.Budget > info.CurrentUsage ? info.Budget - info.CurrentUsage : 0;
+                }
+                for (int level = 1; level < int(std::size(adaptiveTiers)); ++level)
+                {
+                    Settings candidate = settings_;
+                    candidate.quality = adaptiveTiers[level];
+                    const auto allocation = renderer_.FrameAllocation(graphics_, candidate);
+                    // Leave room for the rest of the system, with extra
+                    // headroom before going back up to avoid repeated reallocations.
+                    const uint64_t recovery = level > adaptiveQuality_.level ? 128 * MiB : 0;
+                    if (!FitsMemory(memory.ullAvailPhys, memory.ullAvailPageFile, allocation + level * 128 * MiB + recovery) ||
+                        videoAvailable < allocation + level * 24 * MiB + recovery / 2)
+                        break;
+                    qualityCeiling_ = level;
+                }
+            }
+        }
+        if (!measure) adaptiveQuality_.ResetTiming();
+        adaptiveQuality_.Observe(measure ? elapsed : 0.0f, qualityCeiling_);
     }
 
     bool Application::CheckMemory(uint64_t extra)
@@ -320,10 +374,12 @@ namespace star
     void Application::RenderOnce()
     {
         if (!systemsReady_ || graphics_.Width() == 0 || graphics_.Height() == 0) return;
-        if (!CheckMemory(renderer_.FrameAllocation(graphics_, settings_))) return;
+        Settings live = settings_;
+        if (live.quality == Quality::adaptive) live.quality = adaptiveTiers[adaptiveQuality_.level];
+        if (!CheckMemory(renderer_.FrameAllocation(graphics_, live))) return;
 
         std::wstring error;
-        if (!renderer_.RenderFrame(graphics_, settings_, camera_, universe_, static_cast<float>(universeTime_), error))
+        if (!renderer_.RenderFrame(graphics_, live, camera_, universe_, static_cast<float>(universeTime_), error))
         {
             StopRendering(error.c_str());
             return;

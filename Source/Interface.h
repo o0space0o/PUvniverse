@@ -133,6 +133,8 @@ namespace star
         static constexpr int kIdBinaryStar = 13;
         static constexpr int kIdBlackHole = 14;
         static constexpr int kIdQuality = 21;
+        static constexpr int kQualityCount = int(Quality::adaptive) + 1;
+        static constexpr float kQualityEdge = 40.0f;
         static constexpr int kIdSpeed = 30;
         static constexpr int kIdFieldOfView = 31;
         static constexpr int kIdDensity = 40;
@@ -248,6 +250,8 @@ namespace star
         const Widget* FindWidget(int id) const;
         void DrawSlider(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, int id, float x, float y, float width,
             const wchar_t* label, const std::wstring& valueText, float normalized, bool accentWarm);
+        void DrawQuality(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const Settings& settings, float deltaTime);
+        static void CycleQuality(Settings& settings, int step);
         void DrawSegmented(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* const* labels, int count, int selected, float deltaTime, float opacity, bool active=true);
         void DrawToggle(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* label, bool enabled, float deltaTime, float opacity);
         void DrawButton(Graphics& graphics, ID2D1RenderTarget* rt, int id, const D2D1_RECT_F& rect, const wchar_t* label, bool primary, int icon, float opacity);
@@ -264,6 +268,7 @@ namespace star
         void ActivateButton(int id, Settings& settings);
         void ActivateToggle(int id, Settings& settings);
         void SelectSegmentAt(const Widget& widget, float x, Settings& settings);
+        static int SegmentIndex(float x, const D2D1_RECT_F& rect, int count);
         void SelectSegment(const Widget& widget, int index, Settings& settings);
         float Animate(int id, float target, float deltaTime);
         float HoverAmount(int id) const;

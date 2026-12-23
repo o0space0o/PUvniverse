@@ -426,8 +426,14 @@ namespace star
             MoveSlider(*w,GetSliderNormalized(id,settings)+step*(dx-dy),settings);
             return true;
         }
+        if(id==kIdQuality && (dx || dy || key==VK_HOME || key==VK_END || key==VK_RETURN || key==VK_SPACE)){
+            if(key==VK_HOME) settings.quality=Quality::high;
+            else if(key==VK_END) settings.quality=Quality::adaptive;
+            else CycleQuality(settings,dx || dy ? dx+dy : 1);
+            return true;
+        }
         if(w->type==WidgetType::segmented && (dx || dy || key==VK_HOME || key==VK_END || key==VK_RETURN || key==VK_SPACE)){
-            const int current=id==kIdQuality ? int(settings.quality) : int(std::round(settings.spectrum));
+            const int current=int(std::round(settings.spectrum));
             const int index=key==VK_HOME ? 0 : key==VK_END ? w->segments-1 : (current+dx+dy+w->segments)%w->segments;
             SelectSegment(*w,index,settings);
             return true;

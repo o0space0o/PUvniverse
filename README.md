@@ -14,7 +14,7 @@ Tiny particles form the menus, lettering and music visualizer. Choose a black ho
 | Windows on Arm | [Download ARM64](https://github.com/o0space0o/PUvniverse/releases/latest/download/PUvniverse-arm64.exe) | Windows 11 on an Arm PC |
 | Windows on Intel or AMD | [Download x64](https://github.com/o0space0o/PUvniverse/releases/latest/download/PUvniverse-x64.exe) | Windows 11 on an x64 PC |
 
-On Windows, run the downloaded executable directly. The environment and all eight songs work offline. Optional Chillzone sessions use the internet and the Microsoft Edge WebView2 Runtime. For CPU rendering, launch the executable with `--cpu`. This uses Microsoft WARP and runs more slowly than a dedicated GPU.
+On Windows, run the downloaded executable directly. The environment and all seven songs work offline. Optional Chillzone sessions use the internet and the Microsoft Edge WebView2 Runtime. For CPU rendering, launch the executable with `--cpu`. This uses Microsoft WARP and runs more slowly than a dedicated GPU.
 
 > **Hardware and stability**
 > We tested PUvniverse on a Microsoft Windows Dev Kit 2023 with **32 GB of RAM**. We haven’t tested PCs with less memory and can’t guarantee they’ll run it reliably. The app may crash. If the PC stops responding, it may restart unexpectedly. Save your work before testing higher particle quality or 4K exports.
@@ -49,7 +49,9 @@ Choose **Guide** in the title bar for an interactive tour. It demonstrates the c
 
 Keep dragging upward to fly upside down and complete a full loop. Release the mouse button to return to the controls. In flight, releasing the keys leaves you coasting through space. Thrust against your motion to slow down.
 
-Use the **Hold to drag** grip to move a menu on its side of the screen. Choose **Search** to find a setting or **Return** to go back. Particle quality starts at **High**. Try **Ultra** or **Astronomical** for more cloud detail and more stars.
+Use the **Hold to drag** grip to move a menu on its side of the screen. Choose **Search** to find a setting or **Return** to go back.
+
+Particle quality starts on **Adaptive**. It raises detail during smooth flight and lowers it under pressure. Windows checks available RAM and the graphics driver's memory budget. The browser tracks frame times and limits the size of its own buffers. Use the arrows beside the mode name to choose **High**, **Ultra** or **Astronomical** for a fixed level.
 
 ### Explore the environment
 
@@ -60,7 +62,9 @@ Use the **Hold to drag** grip to move a menu on its side of the screen. Choose *
 
 ## Music and 4K video
 
-Play the eight included tracks or add local MP3 and WAV files in **Music**. If the browser waits for permission to play audio, choose **Play** below the electron. Listen for a beat and watch the bright strands tumble. Adjust the motion, color and response to bass and treble in **Electron**.
+Each launch or refresh shuffles the seven included tracks. The browser streams the current song in short sections after the first light appears. If it waits for permission to play audio, choose **Play** below the electron. Add local MP3 and WAV files in **Music**. Saved playlists keep their own order.
+
+Listen for a beat and watch the bright strands tumble. Adjust the motion, color and response to bass and treble in **Electron**.
 
 Open **Video**, choose a song and frame your flight. Include the electron or the Big Bang opening if you like. **Preview** shows the opening seconds. **Export MP4** renders the full flight at 3840 × 2160 and 30 frames per second. Chat, guest video and microphone audio stay out of the recording.
 
