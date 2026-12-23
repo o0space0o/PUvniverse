@@ -1,4 +1,5 @@
 import { bounds } from "./Layout.js";
+import { qualityNames } from "./Quality.js";
 import controls from "./Shared/Controls.js";
 
 export function defaults() {
@@ -36,7 +37,8 @@ function searchActions(side) {
   const entries = [];
   const add = (page,leaf,...titles) => titles.forEach(title=>entries.push([title,page,leaf]));
   if (side) {
-    add("",0,"Particle quality","Volumetric density","Star richness","Generate 4K image");
+    entries.push(["Particle quality","",0,qualityNames.join("/")]);
+    add("",0,"Volumetric density","Star richness","Generate 4K image");
     for (const [short,full] of bands) entries.push([full,"Optics",2,short]);
     add("Colors",0,"Palette","Deep blue","Glacier","Violet","Adaptive","Custom color","Region tint","Nursery","Verdant","Ember");
     add("Universe",0,"Save environment","Load environment","New environment","Import settings","Export settings");

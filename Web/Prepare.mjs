@@ -69,6 +69,8 @@ const tour=readFileSync(new URL("../Shared/Tour.inc",import.meta.url),"utf8").tr
   const section=/^PUV_SECTION\((\w+)\)$/.exec(line);
   if(section) return [section[1]];
   const [,page,leaf,id,fields]=/^PUV_STEP\((\w+), (-?\d+), (\w+), (.+)\)$/.exec(line);
-  return [page,Number(leaf),id,...JSON.parse("["+fields+"]")];
+  const [title,help]=JSON.parse("["+fields+"]");
+  const quality=page==="Sky" && title==="Particle quality";
+  return [page,Number(leaf),id,title,quality ? help.replace("Adaptive","Browser") : help];
 });
 writeFileSync(new URL("Tour.js",publicShared),"export default "+JSON.stringify(tour,null,2)+";\n");

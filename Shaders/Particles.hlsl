@@ -14,7 +14,7 @@ cbuffer Frame : register(b0)
     float4 quality;       // x = density scale, y = star richness, z = pixel scale
     float4 palette[4];    // rgb = cool, pale, warm, accent; w = three star tile keys and Adaptive mix
     float4 tuning;        // x = particle weight, y = size scale, z = cell size, w = star richness ceiling
-    int4 counts;          // x = gas per cell, y = gas side, z = cells per axis, w = seed
+    int4 counts;          // x = gas per cell, z = cells per axis, w = seed
     int4 counts2;         // x = gas cell count, y..w = star budgets per layer
     float4 shutterRotation; // camera-local angle swept during the exposure
     float4 shutterTravel;   // camera-local distance traveled during the exposure
@@ -30,6 +30,7 @@ cbuffer Frame : register(b0)
     float4 distanceOffset; // xyz = camera position modulo the distant field period
     int4 flowInfo, seedWindow; // patch count, nearby count, sites per patch, camera sites
     float4 flowSource[8], flowCenter[8], flowPole[8], flowGrid[8], flowAxis[8];
+    float4 detailLight;
 };
 
 static const float kTwoPi = 6.28318530718;
@@ -403,7 +404,7 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     const float3 h2 = ParticleRandom(key + 0xa24baed5u);
     const float gate = pair ? 1.0 : saturate(quality.y / max(tuning.w, 0.001)) - h2.x;
     if (gate <= 0.0) return o;
-    const float gateFade = smoothstep(0.0, 0.05, gate);
+    const float gateFade = smoothstep(0.0, 0.05, gate) * CatalogLight(k, layer);
     if (cluster || pair) rel += SystemOffset(pair, member, systemKey, cubeSize);
     // Stereographic projection preserves the local shape of a star field
     // even at the corners. The widest views can cross the forward hemisphere.
@@ -705,19 +706,21 @@ void SeedClouds(uint3 thread : SV_DispatchThreadID)
 {
     uint id;
     float3 material, jitter, field;
-    if (!CloudAddress(thread.x, id, material, jitter, field)) return;
+    float band;
+    if (!CloudAddress(thread.x, id, material, jitter, field, band)) return;
     const uint instanceId = thread.x + uint(seedWindow.w);
     const float3 rnd = ParticleRandom(id + 0x1b56c4e9u);
 
     CloudSite result = (CloudSite)0;
+    if (band < 0.0) { CloudOutput[instanceId] = result; return; }
     const Fields f = EvaluateFields(field);
     // Every site keeps its world-fixed field position. The camera can pass
     // close to any site in the window; GasVS fades those passes by distance.
-    float radius = lerp(20.0, 56.0, pow(max(rnd.y, 0.0), 2.1)) * tuning.y;
+    float radius = lerp(20.0, 56.0, pow(max(rnd.y, 0.0), 2.1));
     radius *= 1.0 + 0.85 * saturate((rnd.z - 0.925) / 0.075);
     radius *= 0.82 + 0.36 * f.cloud;
-    const float weight = max(f.density, 0.64 * f.coldDust) * tuning.x * (32.0 / radius);
-    if (weight < 0.00005)
+    const float weight = max(f.density, 0.64 * f.coldDust) * (32.0 / radius);
+    if (weight < 0.000006)
     {
         CloudOutput[instanceId] = result;
         return;
@@ -745,7 +748,7 @@ void SeedClouds(uint3 thread : SV_DispatchThreadID)
     result.weights = PaletteWeights(f) * radiance;
     result.light = float4(0.30 * heat * heat * (0.65 + 0.35 * f.detail) * radiance,
                           (opacity * dust + 1.65 * f.coldDust) * weight * 0.48,
-                          rnd.x * kTwoPi, CloudMaterial(floor(grain.z * 4.0), f.tone,
+                          band + min(rnd.x, 0.9999995), CloudMaterial(floor(grain.z * 4.0), f.tone,
                               CoreBlend(f.pocket, toward.density, away.density, coldCore, dust)));
     CloudOutput[instanceId] = result;
 }
@@ -771,7 +774,8 @@ GasVaryings GasVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     o.position = float4(2.0, 2.0, 0.5, 1.0);
     const bool delivery = quality.w > 0.0;
     const uint index = delivery ? uint(flowInfo.w) + vertexId : instanceId;
-    const CloudSite site = CloudSites[index];
+    CloudSite site = CloudSites[index];
+    ResolveSite(site);
     const float radius = site.geometry.w;
     if (radius == 0.0) return o;
 

@@ -20,6 +20,7 @@ namespace star
         uint64_t FrameAllocation(const Graphics& graphics, const Settings& settings) const;
         void ResetClouds();
         void UpdateScope(const Settings& settings, float elapsed, bool animated);
+        Quality UpdateDetail(Quality requested, float elapsed, bool animated, int ceiling);
 
         bool RenderFrame(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime, std::wstring& error);
 
@@ -34,6 +35,9 @@ namespace star
     private:
         std::array<float,4> scope_{};
         bool scopeReady_ = false;
+        std::array<float, 4> detail_{}, detailStart_{};
+        int detailTarget_ = -1;
+        float detailProgress_ = 1.f;
         static constexpr int flowSlots = 8;
         struct alignas(16) FrameConstants
         {
@@ -63,6 +67,7 @@ namespace star
             int32_t flowInfo[4], seedWindow[4];
             float flowSource[flowSlots][4], flowCenter[flowSlots][4];
             float flowPole[flowSlots][4], flowGrid[flowSlots][4], flowAxis[flowSlots][4];
+            float detailLight[4];
         };
 
         struct alignas(16) PostConstants
@@ -121,7 +126,8 @@ namespace star
                                 float pixelScale, uint32_t viewportWidth, uint32_t viewportHeight,
                                 FrameConstants& constants, HoleField& field) const;
         void RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
-            SceneTargets& targets, uint32_t outputWidth, uint32_t outputHeight, ID3D11RenderTargetView* finalRtv);
+            SceneTargets& targets, uint32_t outputWidth, uint32_t outputHeight, ID3D11RenderTargetView* finalRtv,
+            const float* detail = nullptr);
         void UpdateConstantBuffer(ID3D11Buffer* buffer, const void* data, size_t size);
 
         Graphics* graphics_ = nullptr;

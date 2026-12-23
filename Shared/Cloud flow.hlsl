@@ -8,6 +8,18 @@
 #define frac fract
 #endif
 
+// Material is seeded once at unit radius and weight. Apply the current
+// coverage here so the disk receives the same mass as the visible clouds.
+void ResolveSite(inout CloudSite site)
+{
+    float band = floor(site.light.z);
+    float weight = detailLight[int(band)] * tuning.x;
+    site.light.z = frac(site.light.z) * kTwoPi;
+    site.geometry.w *= tuning.y;
+    site.weights *= weight;
+    site.light.xy *= weight;
+}
+
 struct CloudFlow
 {
     float3 position;

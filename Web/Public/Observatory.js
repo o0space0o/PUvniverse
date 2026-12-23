@@ -53,7 +53,7 @@ const refreshBase=[];
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = name;
-    if (index === adaptiveQuality) button.setAttribute("aria-description", "Adjusts detail for smooth flight");
+    if (index === adaptiveQuality) button.setAttribute("aria-description", "Adapts detail to browser frame times and device memory");
     button.addEventListener("click", () => {
       if (settings.quality === index) return;
       settings.quality = index;
@@ -452,6 +452,7 @@ function draw(now) {
     if (!renderer || renderer.gl.isContextLost()) return;
     if (settings.quality === adaptiveQuality && adaptive.level > 0 && error instanceof GraphicsMemoryError) {
       adaptive.recover();
+      renderer.updateDetail(settings, 0, false);
       renderer.releaseTargets(renderer.targets);
       renderer.targets = null;
       renderer.resetClouds();
@@ -504,10 +505,14 @@ function render(now, clip) {
     const blending = (live || dirty) && universe.update(camera.position,settings.palette,live ? dt : 0);
     const observing = renderer.updateScope(settings, dt, !motion.matches);
     const flying = live && (settings.motionSpeed > 0 || settings.autoFlight || keys.size || wasMoving);
-    const sampling = settings.quality === adaptiveQuality && flying && !opening && !guide.restore && !exportBusy();
+    const sampling = settings.quality === adaptiveQuality && flying && !opening && !guide.restore && !exportBusy()
+      && !document.hidden && renderer.detailProgress === 1;
     const changed = adaptive.observe(sampling ? measured : 0, settings.quality);
-    if (clip || changed || dirty || blending || observing || (!held && (turning || hadShutterMotion)) || flying) {
+    const detailing = !clip && renderer.updateDetail(settings, dt, !motion.matches);
+    if (clip || changed || detailing || dirty || blending || observing || (!held && (turning || hadShutterMotion)) || flying) {
+      const previousWidth = canvas.width, previousHeight = canvas.height;
       renderer.draw(camera, universe, time, settings, false, clip);
+      if (canvas.width !== previousWidth || canvas.height !== previousHeight) inkingAt = 0;
     }
     // The electron clock advances on every rendered frame, independently of the
     // throttled interface canvas repaint, so its motion stays perfectly smooth.

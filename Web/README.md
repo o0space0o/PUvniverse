@@ -31,7 +31,11 @@ Hold a menu’s grip until arrows appear, then drag to reposition it. Minimize h
 
 ## Rendering
 
-The WebGL 2 renderer follows the [Windows engine](../Engine.md) for stars, gas, dust, meteors, binary stars and black holes. **Adaptive** particle quality adjusts detail with frame times. Select **High**, **Ultra** or **Astronomical** directly for a fixed level. The separate **Adaptive** palette follows the colors of each sector. The particle menus adjust to bright backgrounds. Frame rate and individual pixels can vary by graphics driver and display.
+The WebGL 2 renderer follows the [Windows engine](../Engine.md) for stars, gas, dust, meteors, binary stars and black holes. **Browser** is the default particle quality. It starts at High, lowers detail when frames repeatedly arrive late and waits for smooth flight before increasing detail. Choose **High**, **Ultra** or **Astronomical** for a fixed level. Settings saved with Browser select **Adaptive** on Windows and vice versa.
+
+Browser mode keeps a steady live pixel budget as detail changes. It normally allows up to 1920 × 1080 pixels or the equivalent at your display’s aspect ratio. If the browser reports 2 GB of memory or less, the limit is 1600 × 900. With more than 4 GB reported, it rises to 2560 × 1440. Recovering from a graphics failure can lower the limit. **4K captures** still use 3840 × 2160 with High particle counts.
+
+The separate **Adaptive** palette follows the colors of each sector. The particle menus adjust to bright backgrounds. Frame rate and individual pixels can vary by graphics driver and display.
 
 The particle interface uses a local copy of [Oxanium](https://github.com/google/fonts/tree/main/ofl/oxanium) by Severin Meyer, distributed with its [SIL Open Font License](Public/Oxanium%20license.txt).
 

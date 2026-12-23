@@ -49,6 +49,7 @@ uniform vec4 meteorFields[24]; // xyz = launch origin relative to camera, w = ta
 uniform vec4 meteorViews[24];  // xyz = launch forward, w = launch aspect
 uniform vec4 meteorAxes[24];   // xyz = launch right, w = flyby boost
 uniform vec3 encounterInfo;
+uniform vec4 detailLight;
 uniform vec4 spectrumWeights, encounterHoles[32], encounterKeys[8];
 uniform vec4 starOffset[3], camRight, camUp, camForward, viewport, quality, palette[4], tuning;
 uniform ivec4 counts, counts2;
@@ -246,7 +247,7 @@ StarVaryings StarVS(uint vertexId, uint instanceId)
     vec3 h2 = ParticleRandom(key + 0xa24baed5u);
     float gate = pair ? 1.0 : saturate(quality.y / max(tuning.w, 0.001)) - h2.x;
     if (gate <= 0.0) return o;
-    float gateFade = smoothstep(0.0, 0.05, gate);
+    float gateFade = smoothstep(0.0, 0.05, gate) * CatalogLight(k, layer);
     if (cluster || pair) rel += SystemOffset(pair, member, systemKey, cubeSize);
     // Stereographic projection preserves the local shape of a star field
     // even at the corners. The widest views can cross the forward hemisphere.
@@ -737,18 +738,19 @@ void main()
     light = vec4(0.0);
     uint id;
     vec3 material, jitter, field;
-    if (!CloudAddress(uint(gl_VertexID), id, material, jitter, field)) return;
+    float band;
+    if (!CloudAddress(uint(gl_VertexID), id, material, jitter, field, band) || band < 0.0) return;
     vec3 rnd = ParticleRandom(id + 0x1b56c4e9u);
 
     CloudSite result = CloudSite(vec4(0), vec4(0), vec4(0));
     Fields f = EvaluateFields(field);
     // Every site keeps its world-fixed field position. The camera can pass
     // close to any site in the window; GasVS fades those passes by distance.
-    float radius = mix(20.0, 56.0, pow(max(rnd.y, 0.0), 2.1)) * tuning.y;
+    float radius = mix(20.0, 56.0, pow(max(rnd.y, 0.0), 2.1));
     radius *= 1.0 + 0.85 * saturate((rnd.z - 0.925) / 0.075);
     radius *= 0.82 + 0.36 * f.cloud;
-    float weight = max(f.density, 0.64 * f.coldDust) * tuning.x * (32.0 / radius);
-    if (weight < 0.00005)
+    float weight = max(f.density, 0.64 * f.coldDust) * (32.0 / radius);
+    if (weight < 0.000006)
     {
         WriteSite(result);
         return;
@@ -776,7 +778,7 @@ void main()
     result.weights = PaletteWeights(f) * radiance;
     result.light = vec4(0.30 * heat * heat * (0.65 + 0.35 * f.detail) * radiance,
                           (opacity * dust + 1.65 * f.coldDust) * weight * 0.48,
-                          rnd.x * kTwoPi, CloudMaterial(floor(grain.z * 4.0), f.tone,
+                          band + min(rnd.x, 0.9999995), CloudMaterial(floor(grain.z * 4.0), f.tone,
                               CoreBlend(f.pocket, toward.density, away.density, coldCore, dust)));
     WriteSite(result);
 }
@@ -803,6 +805,7 @@ struct CloudSite
     vec4 light;     // white emission, dust optical depth, orientation, packed cloud material
 };
 uniform ivec4 flowInfo;
+uniform vec4 detailLight;
 uniform vec4 flowSource[8], flowCenter[8], flowPole[8], flowGrid[8], flowAxis[8];
 ${particleRandom}
 ${binaryOrbit}
@@ -834,6 +837,7 @@ GasVaryings GasVS(uint vertexId)
     GasVaryings o = GasVaryings(vec4(0), vec2(0), vec4(0), 0u, vec4(0), vec4(0), vec4(0));
     o.position = vec4(2.0, 2.0, 0.5, 1.0);
     CloudSite site = CloudSite(geometry, weights, light);
+    ResolveSite(site);
     float radius = site.geometry.w;
     if (radius == 0.0) return o;
 

@@ -1,7 +1,7 @@
 import * as shader from "./Scene%20shaders.js";
 import { travelVertex, travelFragment } from "./Menu%20travel.js";
 import { diskOrientation, projectHoles, systemSlots } from "./Universe.js";
-import { adaptiveQuality, profiles } from "./Quality.js";
+import { adaptiveQuality, profiles, tiers } from "./Quality.js";
 import { resizeCanvas } from "./Layout.js";
 import expansion from "./Shared/Expansion.js";
 import controls from "./Shared/Controls.js";
@@ -170,6 +170,11 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.feedback = gl.createTransformFeedback();
+    this.detail = new Float32Array(4);
+    this.detailStart = new Float32Array(4);
+    this.detailTarget = -1;
+    this.detailProgress = 1;
+    this.detailLight = new Float32Array(4);
     this.cloud = this.cloudBuffer();
     this.resetClouds();
     this.pass(this.programs.atlas, this.atlas);
@@ -196,11 +201,11 @@ export class Renderer {
     }
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    return { buffer, draw, delivery, side: 0 };
+    return { buffer, draw, delivery, capacity: 0 };
   }
 
   resetClouds() {
-    this.side = 0;
+    this.gasPerCell = 0;
     this.patchBase = [];
     this.anchor = null;
     this.cloudCenter = [0, 0, 0];
@@ -297,10 +302,28 @@ export class Renderer {
     return changed;
   }
 
+  updateDetail(settings, elapsed, animated) {
+    // Keep only the larger catalogue during a switch. If the user changes
+    // their mind mid-flight, start from the intensities currently on screen.
+    const target = settings.quality === adaptiveQuality ? (this.adaptive?.level ?? 1) : settings.quality + 1;
+    if (target !== this.detailTarget) {
+      this.detailStart.set(this.detail);
+      this.detailProgress = this.detailTarget < 0 ? 1 : 0;
+      this.detailTarget = target;
+    } else if (this.detailProgress === 1) return false;
+    this.detailProgress = animated ? Math.min(1, this.detailProgress + Math.max(0, Math.min(.1, elapsed)) / .8) : 1;
+    const p = this.detailProgress, t = p * p * (3 - 2 * p);
+    this.resident = target;
+    for (let i = 0; i < 4; ++i) {
+      this.detail[i] = this.detailStart[i] * (1 - t) + Number(i <= target) * t;
+      if (this.detail[i] > 0) this.resident = Math.max(this.resident, i);
+    }
+    return true;
+  }
+
   frame(pass, camera, universe, time, settings, profile, width, height, offset, center = this.cloudCenter) {
     const gl = this.gl;
     const u = pass.uniform;
-    const scale = profile.gasSize;
     const projection = projectionScale(settings.fov);
     const send = (name, ...values) => gl.uniform4f(u[name] ?? null, ...values);
     if (u.spectrumWeights) gl.uniform4fv(u.spectrumWeights, this.bands);
@@ -316,10 +339,9 @@ export class Renderer {
     if (u.shutterTravel) send("shutterTravel", ...camera.shutterTravel, 0);
     send("viewport", width, height, 1 / width, 1 / height);
     send("quality", settings.density, settings.stars, Math.max(0.8, height / 1080), 0);
-    // Keep the light per visible volume and sprite radius close to the old
-    // 27-cell window; 0.62 balances the larger fully covered sphere.
-    send("tuning", 0.62 * 3.70 * 256 * (16 / scale) / profile.gasPerCell, scale, 700, 1.65);
-    gl.uniform4iv(u.counts ?? null, [profile.side ** 3, profile.side, 5, universe.particleSeed]);
+    if (u.detailLight) gl.uniform4fv(u.detailLight, this.detailLight);
+    send("tuning", this.gasWeight, this.gasRadius, 700, 1.65);
+    gl.uniform4iv(u.counts ?? null, [profile.gasPerCell, 0, 5, universe.particleSeed]);
     gl.uniform4iv(u.counts2 ?? null, [cloudCells, ...profile.stars]);
     if (u.binaryCenters) {
       this.binaryCenters.fill(0);
@@ -376,7 +398,7 @@ export class Renderer {
       const edge = Math.min(1, (limit - system.distance) / (.32 * limit));
       this.flowGrid[k+3] = edge * edge * (3 - 2 * edge);
     }
-    this.flowInfo.set([active, nearby, (profile.side + 6) ** 3, cloudCells * profile.gasPerCell]);
+    this.flowInfo.set([active, nearby, 14 ** 3 * Math.ceil(profile.gasPerCell / 1000), cloudCells * profile.gasPerCell]);
     return visible;
   }
 
@@ -388,11 +410,10 @@ export class Renderer {
     const cells = camera.position.map((n) => n / 700);
     const base = cells.map((n) => Math.floor(n));
     this.cloudCenter = cells.map((n,i) => n - base[i]);
-    const initialize = this.side !== profile.side;
+    const initialize = this.gasPerCell !== profile.gasPerCell;
     const advanced = !this.anchor || base.some((n, i) => n !== this.anchor[i]);
     const offset = universe.cloudOrigin.map((n,i) => n + base[i]);
     const [active, , patch, primary] = this.flowInfo;
-    const side = profile.side;
     const seedWindow = (origin, skip, first, count) => {
       const pass = this.programs.seed;
       gl.useProgram(pass.object);
@@ -402,14 +423,14 @@ export class Renderer {
       // The seed shader uses gl_VertexID and overwrites every site. No previous
       // vertex data needs to be read or kept while this buffer is being filled.
       gl.bindVertexArray(this.empty);
-      if (this.cloud.side !== profile.side) {
+      if (this.cloud.capacity !== profile.gasPerCell) {
         const bytes = (primary + flowSlots * patch) * 48;
         gl.bindBuffer(gl.ARRAY_BUFFER, this.cloud.buffer);
         gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.DYNAMIC_COPY);
         const allocated = gl.getBufferParameter(gl.ARRAY_BUFFER, gl.BUFFER_SIZE);
         gl.bindBuffer(gl.ARRAY_BUFFER, null);
         if (allocated !== bytes) throw new GraphicsMemoryError("Cloud storage unavailable.");
-        this.cloud.side = profile.side;
+        this.cloud.capacity = profile.gasPerCell;
       }
       gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, this.feedback);
       gl.bindBufferRange(gl.TRANSFORM_FEEDBACK_BUFFER, 0, this.cloud.buffer, 48 * first, 48 * count);
@@ -422,11 +443,11 @@ export class Renderer {
       gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
     };
     if (advanced || initialize) seedWindow(base, [0,0,0], 0, primary);
-    // Keep an extra two-site step of coverage when the moving patch changes
-    // cells. Negative coordinates must use floor, just like the camera window.
+    // The same 14-voxel patch at every tier covers at least 455 world units.
+    const side = 10;
     for (let i = 0; i < active; ++i) {
       const start = cells.map((p,j) =>
-        2 * Math.floor(.5 * (p + this.flowSource[4*i+j] / 700) * side + .5) - (side + 6) / 2);
+        Math.floor((p + this.flowSource[4*i+j] / 700) * side + .5) - 7);
       const origin = start.map(n => Math.floor(n / side));
       for (let j = 0; j < 3; ++j) this.flowGrid[4*i+j] = origin[j] - base[j];
       if (initialize || start.some((n,j) => n !== this.patchBase[i]?.[j])) {
@@ -436,7 +457,7 @@ export class Renderer {
       }
     }
     this.patchBase.length = active;
-    this.side = side;
+    this.gasPerCell = profile.gasPerCell;
     this.anchor = base;
     return offset;
   }
@@ -445,7 +466,22 @@ export class Renderer {
     const gl = this.gl;
     if (!this.scopeReady) this.updateScope(settings, 0, false);
     const adaptive = !still && !clip && settings.quality === adaptiveQuality ? this.adaptive : null;
-    const profile = adaptive?.profile ?? profiles[settings.quality === adaptiveQuality ? 0 : settings.quality];
+    const live = !still && !clip;
+    if (live && this.detailTarget < 0) this.updateDetail(settings, 0, false);
+    const profile = live ? tiers[this.resident] : profiles[settings.quality === adaptiveQuality ? 0 : settings.quality];
+    // Conserve integrated cloud light as the sample count and sprite area
+    // change. Captures use their full fixed budget without disturbing flight.
+    let population = 0, radius = 0, upper = 0;
+    for (let i = 3; i >= 0; --i) {
+      const tier = tiers[i];
+      this.detailLight[i] = live ? this.detail[i] : Number(tier.gasPerCell <= profile.gasPerCell);
+      const share = this.detailLight[i] - upper;
+      upper = this.detailLight[i];
+      population += share * tier.gasPerCell;
+      radius += share * tier.gasSize;
+    }
+    this.gasRadius = radius;
+    this.gasWeight = .62 * 3.70 * 256 * 16 / (population * radius * radius);
     if (!still) this.resize(clip ? 1 : profile.scale, clip, adaptive?.pixelLimit);
     if (clip && (gl.drawingBufferWidth !== clip.width || gl.drawingBufferHeight !== clip.height))
       throw Error("4K drawing surface unavailable");

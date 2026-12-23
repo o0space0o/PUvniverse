@@ -35,6 +35,16 @@ float FocusStar(float focus, float pixel, inout float peak, inout float sigma, i
     return max(max(sigma * 4.2, haloScale * 3.6), max(1.6, 1.8 * pixel));
 }
 
+// Local catalogue IDs stay fixed when the previous layer changes length.
+// Only the extra sources change brightness. Binaries live in the first 64.
+float CatalogLight(uint index, uint layer)
+{
+    if (index < (layer == 0u ? 48000u : (layer == 1u ? 20000u : 6000u))) return detailLight.x;
+    if (index < (layer == 0u ? 66000u : (layer == 1u ? 29000u : 7500u))) return detailLight.y;
+    if (index < (layer == 0u ? 148000u : (layer == 1u ? 64000u : 16000u))) return detailLight.z;
+    return detailLight.w;
+}
+
 // Higher settings extend the catalogue to fainter stars. The original
 // light sources keep their intensity as more distant detail is resolved.
 float CatalogFlux(uint index, float baseCount)

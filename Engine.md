@@ -25,16 +25,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1 -Architecture x6
 
 ## Rendering budgets
 
-The renderer draws the stars at the output resolution. The profile controls the number of star candidates, the number of gas samples in each of the 125 cells of the 5×5×5 streaming window and the resolution of the live gas layer. A 4K still renders both layers at full resolution and uses the selected fixed preset or the High particle budget for Adaptive.
+The renderer draws the stars at the output resolution. The profile controls the number of star candidates, the number of gas samples in each of the 125 cells of the 5×5×5 streaming window and the resolution of the live gas layer. A 4K still renders both layers at full resolution and uses the selected fixed preset or the High particle budget for either automatic mode.
 
-**Adaptive** starts at High and monitors frame times during flight. Sustained performance above 48 fps allows a step up after eight seconds. Below 24 fps it steps down after 1.5 seconds of accumulated slow frames and waits longer before retrying. Windows checks system and graphics memory headroom. The browser limits its own live buffers using approximate device memory when available. The lowest tier is internal to Adaptive.
+Windows **Adaptive** starts at High. Sustained performance above 48 fps allows a step up after eight seconds. Below 24 fps it steps down after 1.5 seconds of slow frames and waits longer before retrying. Windows also checks system and graphics memory headroom.
+
+On the web, **Browser** starts at High and uses the same settings slot. It measures average frame time and the share of late frames, so alternating quick and slow frames count toward a slowdown. It reduces detail after sustained pressure, then requires at least 12 seconds of smooth flight before upgrading. The [live pixel budget](Web/README.md#rendering) stays steady as the automatic mode changes detail.
 
 | [Quality](Source/Settings.h) | Gas samples per cell | Star candidates | Live gas scale per axis |
 | --- | ---: | ---: | ---: |
-| Adaptive minimum | 8³ | 74,000 | 45% |
+| Automatic minimum | 8³ | 74,000 | 45% |
 | High | 10³ | 102,500 | 60% |
 | Ultra | 12³ | 228,000 | 75% |
 | Astronomical | 14³ | 504,000 | 100% |
+
+### Changing detail during flight
+
+The four budgets draw from one catalogue. Every world cell keeps the original 10³ High grid. The automatic minimum uses a dispersed subset. Ultra and Astronomical add independently jittered samples within those same grid cells. Stars keep their layer-local IDs, including the reserved slots for binary pairs.
+
+During a quality change, the renderer holds the larger catalogue in one buffer. Over 0.8 seconds it blends the light from extra stars and adjusts cloud radii and weights to account for the visible sample count. Changing the mode again starts from the current blend. The transition runs even when flight is paused. Reduced motion and urgent memory limits can apply the new budget immediately.
 
 ## From a seed to a flight
 
@@ -98,7 +106,7 @@ Disk colors come from the blackbody locus instead of a false-color palette. Dist
 
 ### Moving gas around systems
 
-[Cloud sites.hlsl](Shared/Cloud%20sites.hlsl) addresses particles by world cell and index. The nearest eight systems within 12,500 apparent units can sample small windows of that same material beyond the camera's normal gas range. Each window follows the system's physical position before the renderer applies viewing distance limits. Overlapping windows divide each site's weight. At Astronomical quality the eight windows add at most 64,000 sites, about 2.93 MiB. Moving a window by two lattice steps preserves the overlapping sites.
+[Cloud sites.hlsl](Shared/Cloud%20sites.hlsl) addresses particles by world cell and index. The nearest eight systems within 12,500 apparent units can sample small windows of that same material beyond the camera's normal gas range. Each window follows the system's physical position before the renderer applies viewing distance limits. Overlapping windows divide each site's weight. Each pass covers a 14³ grid. At Astronomical quality, the eight windows reserve 65,856 slots across three passes, about 3.01 MiB. Moving a window by one lattice step preserves the overlapping sites.
 
 [Cloud flow.hlsl](Shared/Cloud%20flow.hlsl) bends passing gas near a black hole. A seeded subset of the material narrows into a stream that winds faster as it approaches the disk. Heated particles emit more light and absorb less. Each visible disk collects the amount and direction of incoming material in one pixel of the beam buffer before the blur pass. The disk responds most strongly on the side where gas arrives. This is a procedural approximation with compressed timescales. The model samples local material over time and does not track permanent depletion or changes in black hole mass.
 
@@ -108,7 +116,7 @@ Disk colors come from the blackbody locus instead of a false-color palette. Dist
 
 Some dense, illuminated cores carry two extra shades. A shared three-dimensional field selects these pockets so neighboring particles agree about the color. Where dense gas extends through both sides of a pocket, the shades blend farther into the surrounding gas. The moving folds use two channels of the same texture to mix colors at equal luminance. Overlapping particles add their light before dust absorption. This models the appearance of merging clouds without simulating fluid collisions.
 
-Gas sites live at fixed world coordinates on a 700-unit cell grid. The renderer streams a 5×5×5 cell window around the camera and rebuilds it only when the camera crosses a cell boundary; the window always covers the visible cloud sphere, and sites fade out between 1,040 and 1,310 units so nothing pops at the rim. Nearby clouds fade before they can cover a wide part of the view, and no sprite exceeds about 11° of angular radius, so a passing puff never becomes a magnified blur. Flight therefore produces true parallax: no layer rolls with the camera and there is no 1,400-unit resample. Each particle contains smaller moving wisps. [Atlas.hlsl](Shaders/Atlas.hlsl) bakes four 512 × 512 masks at startup to preserve fine ridges during flight.
+Gas sites live at fixed world coordinates on a 700-unit cell grid. The renderer rebuilds the 5×5×5 window when the camera crosses a cell boundary or the resident particle budget changes. Sites fade out between 1,040 and 1,310 units so nothing pops at the rim. Nearby clouds fade before they can cover a wide part of the view, and no sprite exceeds about 11° of angular radius. Each particle contains smaller moving wisps. [Atlas.hlsl](Shaders/Atlas.hlsl) bakes four 512 × 512 masks at startup to preserve fine ridges during flight.
 
 The six regional palettes draw on crimson emission, teal and blue gas, and dust reflection. In **Adaptive**, the same three-dimensional noise that warps the clouds also selects a local tint ranging from turquoise through blue and violet to rose and amber. Each gas site stores this value alongside the mask index. Lit wisps and their cores blend toward the tint at equal luminance. Dark lanes keep their original optical depth. The material moves with the cloud and keeps its hue as the camera turns. **Region variation** adjusts the local blend from 50% to 66% as well as the regional palette weights. Fixed presets and custom colors bypass the local blend. The colors are an artistic interpretation of nebular light.
 

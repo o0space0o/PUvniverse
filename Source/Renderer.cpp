@@ -27,10 +27,9 @@ namespace star
         // flight and its longest wake, even at the edge of a birth interval.
         constexpr uint32_t kMeteorSlots = 2 * 13;
 
-        int PatchSites(int side)
+        int PatchSites(int perCell)
         {
-            const int width = side + 6;
-            return width * width * width;
+            return 14 * 14 * 14 * ((perCell + 999) / 1000);
         }
 
         std::wstring FormatError(const wchar_t* step, HRESULT hr)
@@ -160,7 +159,7 @@ namespace star
         D3D11_BUFFER_DESC desc{};
         desc.StructureByteStride = 12 * sizeof(float);
         const auto& profile = GetQualityProfile(quality);
-        desc.ByteWidth = (kGasCellCount * profile.gasPerCell + flowSlots * PatchSites(profile.gasSide)) * desc.StructureByteStride;
+        desc.ByteWidth = (kGasCellCount * profile.gasPerCell + flowSlots * PatchSites(profile.gasPerCell)) * desc.StructureByteStride;
         desc.Usage = D3D11_USAGE_DEFAULT;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
@@ -201,8 +200,7 @@ namespace star
             constants.cloudOffset[axis] += static_cast<float>(cell);
         }
         ID3D11DeviceContext* context = graphics_->Context();
-        const int side = constants.counts[1];
-        const int patch = PatchSites(side);
+        const int patch = PatchSites(constants.counts[0]);
         const int primary = kGasCellCount * constants.counts[0];
         constants.flowInfo[2] = patch;
         constants.flowInfo[3] = primary;
@@ -227,8 +225,8 @@ namespace star
             context->CSSetShader(nullptr, nullptr, 0);
         };
         if (rebuild) seedWindow(cloudBase_, nullptr, 0, primary);
-        // Sample the identical lattice around each distant system. Moving the
-        // window by two sites leaves at least 450 units on every side.
+        // The 14-voxel patch leaves at least 455 units on every side.
+        constexpr int side = 10;
         for (int i = 0; i < constants.flowInfo[0]; ++i)
         {
             std::array<int, 3> start;
@@ -236,7 +234,7 @@ namespace star
             for (int axis = 0; axis < 3; ++axis)
             {
                 const double position = coordinate[axis] + constants.flowSource[i][axis] / kCellSize;
-                start[axis] = 2 * int(std::floor(0.5 * position * side + 0.5)) - (side + 6) / 2;
+                start[axis] = int(std::floor(position * side + 0.5)) - 7;
                 base[axis] = int(std::floor(double(start[axis]) / side));
                 skip[axis] = start[axis] - base[axis] * side;
                 constants.flowGrid[i][axis] = float(base[axis] - cloudBase_[axis]);
@@ -370,7 +368,7 @@ namespace star
         if (!windowTargetsValid_) return pixels * 24 + volumePixels * 8 + 32 * MiB;
         if (cloudCapacity_ != settings.quality)
         {
-            const uint64_t sites = uint64_t(kGasCellCount) * profile.gasPerCell + flowSlots * PatchSites(profile.gasSide);
+            const uint64_t sites = uint64_t(kGasCellCount) * profile.gasPerCell + flowSlots * PatchSites(profile.gasPerCell);
             return volumePixels * 8 + sites * 48 + 8 * MiB;
         }
         return 0;
@@ -399,6 +397,30 @@ namespace star
         }
         windowTargetsValid_ = true;
         return true;
+    }
+
+    Quality Renderer::UpdateDetail(Quality requested, float elapsed, bool animated, int ceiling)
+    {
+        // The union of two nested catalogues is just the larger catalogue.
+        // Retarget from the current intensities, even halfway through a change.
+        const int target = requested == Quality::economy ? 0 : 1 + int(requested);
+        if (target != detailTarget_)
+        {
+            detailStart_ = detail_;
+            detailProgress_ = detailTarget_ < 0 ? 1.f : 0.f;
+            detailTarget_ = target;
+        }
+        // A memory ceiling takes priority over holding outgoing particles.
+        if (!animated || (ceiling < 3 && detail_[ceiling + 1] > 0.f)) detailProgress_ = 1.f;
+        detailProgress_ = std::min(1.f, detailProgress_ + std::clamp(elapsed, 0.f, 0.1f) / 0.8f);
+        const float t = detailProgress_ * detailProgress_ * (3.f - 2.f * detailProgress_);
+        int resident = target;
+        for (int i = 0; i < 4; ++i)
+        {
+            detail_[i] = std::lerp(detailStart_[i], i <= target ? 1.f : 0.f, t);
+            if (detail_[i] > 0.f) resident = std::max(resident, i);
+        }
+        return adaptiveTiers[resident];
     }
 
     static std::array<float,4> Bands(const Settings& settings)
@@ -578,15 +600,10 @@ namespace star
         setColor(3, palette.accent);
         constants.palette[3][3] = palette.cloudMix;
 
-        // Keep the light per visible volume and sprite radius close to the old
-        // 27-cell window; 0.62 balances the larger fully covered sphere.
-        constants.tuning[0] = 0.62f * 3.70f * 256.0f * (16.0f / profile.gasSize) / static_cast<float>(profile.gasPerCell);
-        constants.tuning[1] = profile.gasSize;
         constants.tuning[2] = kCellSize;
         constants.tuning[3] = kStarMax;
 
         constants.counts[0] = profile.gasPerCell;
-        constants.counts[1] = profile.gasSide;
         constants.counts[2] = kGasCellsPerAxis;
         constants.counts[3] = universe.ParticleSeed();
 
@@ -609,7 +626,8 @@ namespace star
     }
 
     void Renderer::RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
-        SceneTargets& targets, uint32_t outputWidth, uint32_t outputHeight, ID3D11RenderTargetView* finalRtv)
+        SceneTargets& targets, uint32_t outputWidth, uint32_t outputHeight, ID3D11RenderTargetView* finalRtv,
+        const float* detail)
     {
         ID3D11DeviceContext* context = graphics.Context();
         const QualityProfile& profile = GetQualityProfile(settings.quality);
@@ -627,6 +645,20 @@ namespace star
         PostConstants post{};
         const int count = BuildFrameConstants(settings, camera, universe, universeTime, pixelScale,
             outputWidth, outputHeight, frame, post.holes);
+        // Normalize integrated light by the visible population and projected
+        // sprite area. A still or movie uses its full fixed budget immediately.
+        float population = 0.f, radius = 0.f, upper = 0.f;
+        for (int i = 3; i >= 0; --i)
+        {
+            const auto& tier = GetQualityProfile(adaptiveTiers[i]);
+            frame.detailLight[i] = detail ? detail[i] : float(tier.gasPerCell <= profile.gasPerCell);
+            const float share = frame.detailLight[i] - upper;
+            upper = frame.detailLight[i];
+            population += share * tier.gasPerCell;
+            radius += share * tier.gasSize;
+        }
+        frame.tuning[0] = 0.62f * 3.70f * 256.f * 16.f / (population * radius * radius);
+        frame.tuning[1] = radius;
         for (int i = 0; i < count; ++i)
         {
             const auto& shadow = post.holes.shadows[i];
@@ -902,7 +934,7 @@ namespace star
     {
         if (!EnsureCloudBuffer(graphics, settings.quality, error) || !EnsureWindowTargets(graphics, settings, error)) return false;
         RenderScene(graphics, settings, camera, universe, universeTime, windowTargets_,
-            graphics.Width(), graphics.Height(), graphics.BackBufferRtv());
+            graphics.Width(), graphics.Height(), graphics.BackBufferRtv(), detailTarget_ < 0 ? nullptr : detail_.data());
         graphics.Context()->Flush();
         return true;
     }

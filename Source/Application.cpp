@@ -376,6 +376,8 @@ namespace star
         if (!systemsReady_ || graphics_.Width() == 0 || graphics_.Height() == 0) return;
         Settings live = settings_;
         if (live.quality == Quality::adaptive) live.quality = adaptiveTiers[adaptiveQuality_.level];
+        live.quality = renderer_.UpdateDetail(live.quality, uiDelta_, ui_.ParticleMotionEnabled(),
+            settings_.quality == Quality::adaptive ? qualityCeiling_ : 3);
         if (!CheckMemory(renderer_.FrameAllocation(graphics_, live))) return;
 
         std::wstring error;
