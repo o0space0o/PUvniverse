@@ -1,4 +1,5 @@
 #include "Music.h"
+#include "Memory budget.h"
 #include "Resources.h"
 
 #include <mfapi.h>
@@ -151,9 +152,12 @@ namespace star
         auto key=Fingerprint(path);
         if (key.empty() || (!expected.empty() && key!=expected)) return false;
         Entry entry{std::filesystem::path(path).stem().wstring(),key,path};
-        auto audio=std::async(std::launch::async,Decode,entry).get();
-        if (audio.samples.empty()) return false;
-        entry.duration=float(audio.Frames())/audio.format.nSamplesPerSec;
+        // Release the probe before relinking can start playback of this track.
+        try {
+            const auto audio=std::async(std::launch::async,Decode,entry).get();
+            if (audio.samples.empty()) return false;
+            entry.duration=float(audio.Frames())/audio.format.nSamplesPerSec;
+        } catch (const std::exception&) { return false; }
         RegSetKeyValueW(HKEY_CURRENT_USER,library,key.c_str(),REG_SZ,path.c_str(),DWORD((path.size()+1)*sizeof(wchar_t)));
         bool found=false;
         for (int i=0;i<Count();++i) if (At(i).key==key) {
@@ -218,6 +222,7 @@ namespace star
 
     Music::Audio Music::Decode(Entry entry)
     {
+        if (!MemoryAvailable()) return {};
         if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return {};
         Audio result;
         if (SUCCEEDED(MFStartup(MF_VERSION)))
@@ -293,8 +298,19 @@ namespace star
                     FAILED(buffer->GetCurrentLength(&length)) ||
                     length % audio.format.nBlockAlign) return {};
                 const size_t start = audio.samples.size();
-                if (start + length / sizeof(short) > XAUDIO2_MAX_BUFFER_BYTES / sizeof(short)) return {};
-                audio.samples.resize(start + length / sizeof(short));
+                constexpr size_t maxSamples = XAUDIO2_MAX_BUFFER_BYTES / sizeof(short);
+                const size_t needed = start + length / sizeof(short);
+                if (needed > maxSamples) return {};
+                const size_t capacity = audio.samples.capacity();
+                if (needed > capacity)
+                {
+                    // A growing vector holds both buffers during the copy. Check
+                    // the entire new allocation while the old one is still live.
+                    const size_t next = std::max(needed, std::min(maxSamples, capacity + capacity / 2));
+                    if (!MemoryAvailable(next * sizeof(short))) return {};
+                    audio.samples.reserve(next);
+                }
+                audio.samples.resize(needed);
                 BYTE* contents = nullptr;
                 if (FAILED(buffer->Lock(&contents, nullptr, nullptr))) return {};
                 if (length) std::memcpy(audio.samples.data() + start, contents, length);
@@ -464,7 +480,7 @@ namespace star
             else if (audio.samples.empty())
             {
                 playing_ = false;
-                error_ = L"Add the missing track or choose another";
+                error_ = MemoryAvailable() ? L"Check the track or choose another" : L"Free memory to load music";
             }
             else {
                 current_ = std::move(audio);

@@ -1,4 +1,5 @@
 #include "Renderer.h"
+#include "Memory budget.h"
 
 #include <knownfolders.h>
 #include <shlobj.h>
@@ -25,6 +26,12 @@ namespace star
         // Two launch kinds per 100 ms bin. Thirteen bins cover the slowed
         // flight and its longest wake, even at the edge of a birth interval.
         constexpr uint32_t kMeteorSlots = 2 * 13;
+
+        int PatchSites(int side)
+        {
+            const int width = side + 6;
+            return width * width * width;
+        }
 
         std::wstring FormatError(const wchar_t* step, HRESULT hr)
         {
@@ -152,7 +159,8 @@ namespace star
         // Each site holds three float4s: geometry, palette weights and light/dust data.
         D3D11_BUFFER_DESC desc{};
         desc.StructureByteStride = 12 * sizeof(float);
-        desc.ByteWidth = kGasCellCount * GetQualityProfile(quality).gasPerCell * desc.StructureByteStride;
+        const auto& profile = GetQualityProfile(quality);
+        desc.ByteWidth = (kGasCellCount * profile.gasPerCell + flowSlots * PatchSites(profile.gasSide)) * desc.StructureByteStride;
         desc.Usage = D3D11_USAGE_DEFAULT;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
@@ -173,6 +181,7 @@ namespace star
     {
         cloudQuality_ = Quality::count;
         cloudValid_ = false;
+        patches_ = 0;
     }
 
     void Renderer::PrepareClouds(const Settings& settings, const Camera& camera, FrameConstants& constants)
@@ -191,29 +200,54 @@ namespace star
             constants.cloudCenter[axis] = static_cast<float>(coordinate[axis] - cell);
             constants.cloudOffset[axis] += static_cast<float>(cell);
         }
-        if (!rebuild)
+        ID3D11DeviceContext* context = graphics_->Context();
+        const int side = constants.counts[1];
+        const int patch = PatchSites(side);
+        const int primary = kGasCellCount * constants.counts[0];
+        constants.flowInfo[2] = patch;
+        constants.flowInfo[3] = primary;
+        const auto seedWindow = [&](const int* base, const int* skip, int first, int count) {
+            auto seed = constants;
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                seed.cloudCenter[axis] = static_cast<float>(base[axis]);
+                seed.cloudOffset[axis] += static_cast<float>(base[axis] - cloudBase_[axis]);
+                seed.seedWindow[axis] = skip ? skip[axis] : 0;
+            }
+            seed.seedWindow[3] = first;
+            UpdateConstantBuffer(frameBuffer_.Get(), &seed, sizeof(seed));
+            ID3D11Buffer* buffer = frameBuffer_.Get();
+            ID3D11UnorderedAccessView* output = cloudOutput_.Get();
+            context->CSSetConstantBuffers(0, 1, &buffer);
+            context->CSSetShader(graphics_->CloudsCS(), nullptr, 0);
+            context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
+            context->Dispatch((count + 63) / 64, 1, 1);
+            output = nullptr;
+            context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
+            context->CSSetShader(nullptr, nullptr, 0);
+        };
+        if (rebuild) seedWindow(cloudBase_, nullptr, 0, primary);
+        // Sample the identical lattice around each distant system. Moving the
+        // window by two sites leaves at least 450 units on every side.
+        for (int i = 0; i < constants.flowInfo[0]; ++i)
         {
-            UpdateConstantBuffer(frameBuffer_.Get(), &constants, sizeof(constants));
-            return;
+            std::array<int, 3> start;
+            int base[3], skip[3];
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                const double position = coordinate[axis] + constants.flowSource[i][axis] / kCellSize;
+                start[axis] = 2 * int(std::floor(0.5 * position * side + 0.5)) - (side + 6) / 2;
+                base[axis] = int(std::floor(double(start[axis]) / side));
+                skip[axis] = start[axis] - base[axis] * side;
+                constants.flowGrid[i][axis] = float(base[axis] - cloudBase_[axis]);
+            }
+            if (i >= patches_ || cloudQuality_ != settings.quality || patchBase_[i] != start)
+                seedWindow(base, skip, primary + i * patch, patch);
+            patchBase_[i] = start;
         }
+        patches_ = constants.flowInfo[0];
         cloudValid_ = true;
         cloudQuality_ = settings.quality;
-        auto seed = constants;
-        for (int axis = 0; axis < 3; ++axis)
-            seed.cloudCenter[axis] = static_cast<float>(cloudBase_[axis]);
-        UpdateConstantBuffer(frameBuffer_.Get(), &seed, sizeof(seed));
-
-        ID3D11DeviceContext* context = graphics_->Context();
-        ID3D11Buffer* buffer = frameBuffer_.Get();
-        ID3D11UnorderedAccessView* output = cloudOutput_.Get();
-        context->CSSetConstantBuffers(0, 1, &buffer);
-        context->CSSetShader(graphics_->CloudsCS(), nullptr, 0);
-        context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
-        const UINT count = kGasCellCount * GetQualityProfile(settings.quality).gasPerCell;
-        context->Dispatch((count + 63) / 64, 1, 1);
-        output = nullptr;
-        context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
-        context->CSSetShader(nullptr, nullptr, 0);
         UpdateConstantBuffer(frameBuffer_.Get(), &constants, sizeof(constants));
     }
 
@@ -325,6 +359,23 @@ namespace star
         return true;
     }
 
+    uint64_t Renderer::FrameAllocation(const Graphics& graphics, const Settings& settings) const
+    {
+        const uint64_t pixels = uint64_t(graphics.Width()) * graphics.Height();
+        // The swap chain and UI already exist. Only a new volume and cloud
+        // buffer are needed for a quality change at the same resolution.
+        if (!windowTargetsValid_) return pixels * 32 + 32 * MiB;
+        if (cloudCapacity_ != settings.quality) return pixels * 8 + 32 * MiB;
+        return 0;
+    }
+
+    void Renderer::ReleaseWindowTargets(Graphics& graphics)
+    {
+        graphics.SetMenuLighting(nullptr, nullptr, 0);
+        ReleaseSceneTargets(windowTargets_);
+        windowTargetsValid_ = false;
+    }
+
     bool Renderer::EnsureWindowTargets(Graphics& graphics, const Settings& settings, std::wstring& error)
     {
         const float volumeScale = GetQualityProfile(settings.quality).volumeScale;
@@ -333,9 +384,7 @@ namespace star
         if (windowTargetsValid_ && windowTargets_.width == graphics.Width() && windowTargets_.height == graphics.Height())
             return EnsureVolumeTarget(windowTargets_, volumeScale, error);
 
-        graphics.SetMenuLighting(nullptr, nullptr, 0);
-        ReleaseSceneTargets(windowTargets_);
-        windowTargetsValid_ = false;
+        ReleaseWindowTargets(graphics);
         if (!CreateSceneTargets(graphics, graphics.Width(), graphics.Height(), volumeScale, windowTargets_, error))
         {
             ReleaseSceneTargets(windowTargets_);
@@ -365,8 +414,8 @@ namespace star
         }
     }
 
-    void Renderer::BuildFrameConstants(const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
-        float pixelScale, uint32_t viewportWidth, uint32_t viewportHeight, FrameConstants& constants) const
+    int Renderer::BuildFrameConstants(const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
+        float pixelScale, uint32_t viewportWidth, uint32_t viewportHeight, FrameConstants& constants, HoleField& field) const
     {
         std::memset(&constants, 0, sizeof(constants));
         const QualityProfile& profile = GetQualityProfile(settings.quality);
@@ -425,6 +474,9 @@ namespace star
             constants.meteorRates[bin] = history.rates[bin];
         }
 
+        auto holes = universe.Survey(camera.position, universeTime, SystemKind::blackHole);
+        const int visible = universe.ProjectHoles(camera, projScaleY, aspect, universeTime, field,
+            1.0f / float(viewportHeight), holes);
         const auto pairs = universe.Survey(camera.position, universeTime, SystemKind::binaryStar);
         for (size_t i = 0; i < pairs.size() && i < kSystemSlots; ++i)
         {
@@ -435,6 +487,37 @@ namespace star
             center[2] = pair.offset.z;
             center[3] = 1.0f;
             constants.binaryKeys[i / 4][i % 4] = float(pair.key & 0x00ffffffu);
+        }
+
+        // Merge both distance-ordered surveys independently of the view.
+        // The ninth distance softens a change of membership in very rich regions.
+        size_t h = 0, b = 0;
+        auto nextHole = [&] { return b == pairs.size() || (h < holes.size() && holes[h].distance <= pairs[b].distance); };
+        float distance[flowSlots]{};
+        int& active = constants.flowInfo[0];
+        while (active < flowSlots && (h < holes.size() || b < pairs.size()))
+        {
+            const bool hole = nextHole();
+            const auto& system = hole ? holes[h++] : pairs[b++];
+            if (system.distance >= 12500.0f) break;
+            const auto disk = hole ? DiskOrientation(system.key, universeTime) : DiskFrame{};
+            const auto put = [](float* out, Vec3 v, float w) {
+                out[0] = v.x; out[1] = v.y; out[2] = v.z; out[3] = w;
+            };
+            put(constants.flowSource[active], system.material, hole ? disk.size : -1.0f);
+            put(constants.flowCenter[active], system.offset, hole ? disk.phase : float(system.key & 0xffffffu));
+            put(constants.flowPole[active], disk.pole, float(RandomInt(system.key, 25) & 65535) / 65535.0f);
+            put(constants.flowAxis[active], disk.axis, float(system.tile));
+            if (Length(system.material) < 1850.0f) constants.flowInfo[1] = active + 1;
+            distance[active++] = system.distance;
+        }
+        float limit = 12500.0f;
+        if (active == flowSlots && (h < holes.size() || b < pairs.size()))
+            limit = std::min(limit, nextHole() ? holes[h].distance : pairs[b].distance);
+        for (int i = 0; i < active; ++i)
+        {
+            const float edge = std::clamp((limit - distance[i]) / (0.32f * limit), 0.0f, 1.0f);
+            constants.flowGrid[i][3] = edge * edge * (3.0f - 2.0f * edge);
         }
 
         constants.camRight[0] = camera.right.x;
@@ -504,7 +587,7 @@ namespace star
         constants.counts2[1] = profile.starCount[0];
         constants.counts2[2] = profile.starCount[1];
         constants.counts2[3] = profile.starCount[2];
-
+        return visible;
     }
 
     void Renderer::UpdateConstantBuffer(ID3D11Buffer* buffer, const void* data, size_t size)
@@ -534,9 +617,9 @@ namespace star
         // Both particle passes project into the same output rectangle.
         const float pixelScale = std::max(0.80f, static_cast<float>(outputHeight) / 1080.0f);
         FrameConstants frame{};
-        BuildFrameConstants(settings, camera, universe, universeTime, pixelScale, outputWidth, outputHeight, frame);
         PostConstants post{};
-        const int count = universe.ProjectHoles(camera, frame.camUp[3], frame.camRight[3], universeTime, post.holes, frame.viewport[3]);
+        const int count = BuildFrameConstants(settings, camera, universe, universeTime, pixelScale,
+            outputWidth, outputHeight, frame, post.holes);
         for (int i = 0; i < count; ++i)
         {
             const auto& shadow = post.holes.shadows[i];
@@ -599,7 +682,22 @@ namespace star
             context->PSSetShader(graphics.GasPS(), nullptr, 0);
             ID3D11ShaderResourceView* sites = cloudSites_.Get();
             context->VSSetShaderResources(1, 1, &sites);
-            context->DrawInstanced(4, static_cast<UINT>(kGasCellCount * profile.gasPerCell), 0, 0);
+            context->DrawInstanced(4, static_cast<UINT>(frame.flowInfo[3] + frame.flowInfo[0] * frame.flowInfo[2]), 0, 0);
+            if (count > 0)
+            {
+                // Accumulate the captured material in one texel per visible
+                // disk, reusing the beam scratch buffer before the blur.
+                ID3D11RenderTargetView* deposits = targets.holeB.rtv.Get();
+                D3D11_VIEWPORT row{ 0.0f, 0.0f, float(kSystemSlots), 1.0f, 0.0f, 1.0f };
+                context->RSSetViewports(1, &row);
+                context->OMSetRenderTargets(1, &deposits, nullptr);
+                context->ClearRenderTargetView(deposits, clearZero);
+                frame.quality[3] = 1.0f;
+                UpdateConstantBuffer(frameBuffer_.Get(), &frame, sizeof(frame));
+                context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+                context->Draw(UINT(frame.flowInfo[0] * frame.flowInfo[2]), 0);
+                frame.quality[3] = 0.0f;
+            }
             sites = nullptr;
             context->VSSetShaderResources(1, 1, &sites);
         }
@@ -643,8 +741,12 @@ namespace star
             context->PSSetConstantBuffers(1, 1, &postCb);
             context->VSSetShader(graphics.FullscreenVS(), nullptr, 0);
             context->PSSetShader(graphics.HoleEmissionPS(), nullptr, 0);
+            ID3D11ShaderResourceView* deposits = targets.holeB.srv.Get();
+            context->PSSetShaderResources(0, 1, &deposits);
             context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context->Draw(3, 0);
+            deposits = nullptr;
+            context->PSSetShaderResources(0, 1, &deposits);
 
             const float step = 1.0f / size;
             post.holeBlur[2] = 1.25f;
@@ -816,6 +918,9 @@ namespace star
     bool Renderer::RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
         uint32_t width, uint32_t height, std::wstring& savedPath, std::wstring& error)
     {
+        // The live frame is already presented. Its HDR and bloom surfaces can
+        // be rebuilt by EnsureWindowTargets on the next frame, even on failure.
+        ReleaseWindowTargets(graphics);
         if (!EnsureCloudBuffer(graphics, settings.quality, error)) return false;
         SceneTargets stillTargets;
         if (!CreateSceneTargets(graphics, width, height, 1.0f, stillTargets, error)) return false;

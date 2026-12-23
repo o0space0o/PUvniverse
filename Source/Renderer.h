@@ -16,6 +16,8 @@ namespace star
     public:
         bool Initialize(Graphics& graphics, std::wstring& error);
         void Shutdown();
+        void ReleaseWindowTargets(Graphics& graphics);
+        uint64_t FrameAllocation(const Graphics& graphics, const Settings& settings) const;
         void ResetClouds();
         void UpdateScope(const Settings& settings, float elapsed, bool animated);
 
@@ -32,6 +34,7 @@ namespace star
     private:
         std::array<float,4> scope_{};
         bool scopeReady_ = false;
+        static constexpr int flowSlots = 8;
         struct alignas(16) FrameConstants
         {
             float cloudCenter[4];
@@ -57,6 +60,9 @@ namespace star
             float spectrumWeights[4], encounterInfo[4];
             float encounterHoles[kSystemSlots][4], encounterKeys[kSystemSlots/4][4];
             float distanceStyle[4], distanceOffset[4];
+            int32_t flowInfo[4], seedWindow[4];
+            float flowSource[flowSlots][4], flowCenter[flowSlots][4];
+            float flowPole[flowSlots][4], flowGrid[flowSlots][4], flowAxis[flowSlots][4];
         };
 
         struct alignas(16) PostConstants
@@ -111,7 +117,9 @@ namespace star
         bool EnsureVolumeTarget(SceneTargets& targets, float scale, std::wstring& error);
         bool EnsureWindowTargets(Graphics& graphics, const Settings& settings, std::wstring& error);
 
-        void BuildFrameConstants(const Settings& settings, const Camera& camera, Universe& universe, float universeTime, float pixelScale, uint32_t viewportWidth, uint32_t viewportHeight, FrameConstants& constants) const;
+        int BuildFrameConstants(const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
+                                float pixelScale, uint32_t viewportWidth, uint32_t viewportHeight,
+                                FrameConstants& constants, HoleField& field) const;
         void RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
             SceneTargets& targets, uint32_t outputWidth, uint32_t outputHeight, ID3D11RenderTargetView* finalRtv);
         void UpdateConstantBuffer(ID3D11Buffer* buffer, const void* data, size_t size);
@@ -125,6 +133,8 @@ namespace star
         Quality cloudCapacity_ = Quality::count;
         Quality cloudQuality_ = Quality::count;
         int cloudBase_[3] = { 0, 0, 0 };
+        std::array<int, 3> patchBase_[flowSlots]{};
+        int patches_ = 0;
         bool cloudValid_ = false;
         Microsoft::WRL::ComPtr<ID3D11Buffer> frameBuffer_;
         Microsoft::WRL::ComPtr<ID3D11Buffer> postBuffer_;

@@ -1,6 +1,7 @@
 import * as shader from "./Scene%20shaders.js";
 import { travelVertex, travelFragment } from "./Menu%20travel.js";
-import { profiles, projectHoles, systemSlots } from "./Universe.js";
+import { diskOrientation, profiles, projectHoles, systemSlots } from "./Universe.js";
+import { resizeCanvas } from "./Layout.js";
 import expansion from "./Shared/Expansion.js";
 import controls from "./Shared/Controls.js";
 
@@ -12,6 +13,7 @@ const flybyDefault = controls.find(([, id]) => id === "flybyMatch")[5];
 const zero = new Float32Array(4);
 const holeTile = 64;
 const cloudCells = 125; // 5x5x5 streaming window, see Source/Settings.h
+const flowSlots = 8;
 // Stereographic projection: a vertical angle theta maps to tan(theta / 2),
 // preserving the local shape of stars and cloud billboards near the edges.
 const projectionScale = fov => 1 / Math.tan(fov * Math.PI / 720);
@@ -121,6 +123,8 @@ export class Renderer {
     this.gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false });
     const gl = this.gl;
     if (!gl?.getExtension("EXT_color_buffer_float")) throw Error("PUvniverse needs WebGL 2 with floating-point render targets.");
+    this.maxSide = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
+      ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
     const programs = {
       distance: program(gl, "Distant light", shader.fullscreenVertex, shader.distanceFragment),
       stars: program(gl, "Stars", shader.starVertex, shader.starFragment),
@@ -146,6 +150,12 @@ export class Renderer {
     this.bands = new Float32Array(4);
     this.binaryCenters = new Float32Array(systemSlots * 4);
     this.binaryKeys = new Float32Array(systemSlots);
+    this.flowInfo = new Int32Array(4);
+    this.flowSource = new Float32Array(flowSlots * 4);
+    this.flowCenter = new Float32Array(flowSlots * 4);
+    this.flowPole = new Float32Array(flowSlots * 4);
+    this.flowGrid = new Float32Array(flowSlots * 4);
+    this.flowAxis = new Float32Array(flowSlots * 4);
     this.holes = { shadows: new Float32Array(systemSlots * 4), poles: new Float32Array(systemSlots * 4),
       axes: new Float32Array(systemSlots * 4), disks: new Float32Array(systemSlots * 4) };
     this.empty = gl.createVertexArray();
@@ -176,19 +186,27 @@ export class Renderer {
       gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 48, i * 16);
       gl.vertexAttribDivisor(i, 1);
     }
+    const delivery = gl.createVertexArray();
+    gl.bindVertexArray(delivery);
+    for (let i = 0; i < 3; i++) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 48, i * 16);
+    }
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    return { buffer, draw, side: 0 };
+    return { buffer, draw, delivery, side: 0 };
   }
 
   resetClouds() {
     this.side = 0;
+    this.patchBase = [];
     this.anchor = null;
     this.cloudCenter = [0, 0, 0];
   }
 
   sceneTargets(width, height, scale) {
     const gl = this.gl;
+    if (Math.max(width, height) > this.maxSide) throw Error("Drawing surface exceeds the device limit.");
     // A failed resize or 4K capture must also release earlier layers of this attempt.
     const layers = [];
     const allocate = (w, h) => {
@@ -224,8 +242,10 @@ export class Renderer {
   }
 
   resize(scale, clip) {
+    if (clip && Math.max(clip.width, clip.height) > this.maxSide) throw Error("4K drawing surface unavailable");
     const { clientWidth, clientHeight } = this.canvas;
-    const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(3840 * 2160 / Math.max(1, clientWidth * clientHeight)));
+    const ratio = Math.min(devicePixelRatio || 1, this.maxSide / Math.max(1, clientWidth, clientHeight),
+      Math.sqrt(3840 * 2160 / Math.max(1, clientWidth * clientHeight)));
     const width = clip?.width ?? Math.max(8, Math.round(clientWidth * ratio));
     const height = clip?.height ?? Math.max(8, Math.round(clientHeight * ratio));
     const previous = this.targets;
@@ -241,8 +261,7 @@ export class Renderer {
     }
     this.releaseTargets(previous);
     this.targets = null;
-    if (this.canvas.width !== width) this.canvas.width = width;
-    if (this.canvas.height !== height) this.canvas.height = height;
+    resizeCanvas(this.canvas, width, height);
     this.targets = this.sceneTargets(width, height, scale);
   }
 
@@ -302,7 +321,7 @@ export class Renderer {
     gl.uniform4iv(u.counts2 ?? null, [cloudCells, ...profile.stars]);
     if (u.binaryCenters) {
       this.binaryCenters.fill(0);
-      const pairs = universe.survey(camera.position, time, "binaryStar");
+      const pairs = this.pairs;
       for (let i = 0; i < Math.min(pairs.length, systemSlots); ++i) {
         this.binaryCenters.set(pairs[i].offset, i * 4);
         this.binaryCenters[i * 4 + 3] = 1;
@@ -331,6 +350,34 @@ export class Renderer {
     } else if (u.palette) gl.uniform4fv(u.palette, universe.palette);
   }
 
+  surveyGas(camera, universe, time, profile, projection, width, height) {
+    const holes = universe.survey(camera.position, time, "blackHole");
+    const visible = projectHoles(camera, projection, width / height, time, this.holes, holes, 1 / height);
+    const pairs = this.pairs = universe.survey(camera.position, time, "binaryStar");
+    const systems = holes.concat(pairs).sort((a,b) => a.distance - b.distance);
+    const limit = Math.min(12500, systems[flowSlots]?.distance ?? 12500);
+    let active = 0, nearby = 0;
+    for (const system of systems) {
+      if (active === flowSlots || system.distance >= 12500) break;
+      const k = 4 * active++;
+      const hole = holes.includes(system);
+      const disk = hole && diskOrientation(system.key, time);
+      this.flowSource.set(system.material, k);
+      this.flowSource[k+3] = hole ? disk.size : -1;
+      this.flowCenter.set(system.offset, k);
+      this.flowCenter[k+3] = hole ? disk.phase : system.key & 0x00ffffff;
+      if (hole) this.flowPole.set(disk.pole, k);
+      this.flowPole[k+3] = hole ? disk.temperature : 0;
+      if (hole) this.flowAxis.set(disk.axis, k);
+      this.flowAxis[k+3] = system.tile ?? -1;
+      if (Math.hypot(...system.material) < 1850) nearby = active;
+      const edge = Math.min(1, (limit - system.distance) / (.32 * limit));
+      this.flowGrid[k+3] = edge * edge * (3 - 2 * edge);
+    }
+    this.flowInfo.set([active, nearby, (profile.side + 6) ** 3, cloudCells * profile.gasPerCell]);
+    return visible;
+  }
+
   prepareClouds(camera, universe, time, settings, profile, width, height) {
     const gl = this.gl;
     // Camera cell coordinates. The integer part picks the 5x5x5 cloud window;
@@ -342,15 +389,19 @@ export class Renderer {
     const initialize = this.side !== profile.side;
     const advanced = !this.anchor || base.some((n, i) => n !== this.anchor[i]);
     const offset = universe.cloudOrigin.map((n,i) => n + base[i]);
-    if (advanced || initialize) {
+    const [active, , patch, primary] = this.flowInfo;
+    const side = profile.side;
+    const seedWindow = (origin, skip, first, count) => {
       const pass = this.programs.seed;
       gl.useProgram(pass.object);
-      this.frame(pass, camera, universe, time, settings, profile, width, height, offset, base);
+      const field = universe.cloudOrigin.map((n,i) => n + origin[i]);
+      this.frame(pass, camera, universe, time, settings, profile, width, height, field, origin);
+      gl.uniform4i(pass.uniform.seedWindow, ...skip, first);
       // The seed shader uses gl_VertexID and overwrites every site. No previous
       // vertex data needs to be read or kept while this buffer is being filled.
       gl.bindVertexArray(this.empty);
       if (this.cloud.side !== profile.side) {
-        const bytes = cloudCells * profile.side ** 3 * 48;
+        const bytes = (primary + flowSlots * patch) * 48;
         gl.bindBuffer(gl.ARRAY_BUFFER, this.cloud.buffer);
         gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.DYNAMIC_COPY);
         const allocated = gl.getBufferParameter(gl.ARRAY_BUFFER, gl.BUFFER_SIZE);
@@ -359,17 +410,32 @@ export class Renderer {
         this.cloud.side = profile.side;
       }
       gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, this.feedback);
-      gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, this.cloud.buffer);
+      gl.bindBufferRange(gl.TRANSFORM_FEEDBACK_BUFFER, 0, this.cloud.buffer, 48 * first, 48 * count);
       gl.enable(gl.RASTERIZER_DISCARD);
       gl.beginTransformFeedback(gl.POINTS);
-      gl.drawArrays(gl.POINTS, 0, cloudCells * profile.side ** 3);
+      gl.drawArrays(gl.POINTS, 0, count);
       gl.endTransformFeedback();
       gl.disable(gl.RASTERIZER_DISCARD);
       gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
       gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-      this.side = profile.side;
-      this.anchor = base;
+    };
+    if (advanced || initialize) seedWindow(base, [0,0,0], 0, primary);
+    // Keep an extra two-site step of coverage when the moving patch changes
+    // cells. Negative coordinates must use floor, just like the camera window.
+    for (let i = 0; i < active; ++i) {
+      const start = cells.map((p,j) =>
+        2 * Math.floor(.5 * (p + this.flowSource[4*i+j] / 700) * side + .5) - (side + 6) / 2);
+      const origin = start.map(n => Math.floor(n / side));
+      for (let j = 0; j < 3; ++j) this.flowGrid[4*i+j] = origin[j] - base[j];
+      if (initialize || start.some((n,j) => n !== this.patchBase[i]?.[j])) {
+        const skip = start.map((n,j) => n - origin[j] * side);
+        seedWindow(origin, skip, primary + i * patch, patch);
+        this.patchBase[i] = start;
+      }
     }
+    this.patchBase.length = active;
+    this.side = side;
+    this.anchor = base;
     return offset;
   }
 
@@ -382,6 +448,8 @@ export class Renderer {
       throw Error("4K drawing surface unavailable");
     const targets = this.targets;
     const { width, height } = targets;
+    const projection = projectionScale(settings.fov);
+    const count = this.surveyGas(camera, universe, time, profile, projection, width, height);
     const offset = this.prepareClouds(camera, universe, time, settings, profile, width, height);
     const { distance, stars, gas, holeEmission, holeBlur, composite, down, up } = this.programs;
     const band = settings.milkyWay ?? 1, clouds = settings.farDust ?? 1;
@@ -402,8 +470,6 @@ export class Renderer {
     gl.blendFunc(gl.ONE, gl.ONE);
     this.pass(stars, targets.stars);
     if (band <= 0 && clouds <= 0) gl.clearBufferfv(gl.COLOR, 0, zero);
-    const projection = projectionScale(settings.fov);
-    const count = projectHoles(camera, projection, width / height, time, this.holes, universe, 1 / height);
     gl.uniform3f(stars.uniform.encounterInfo, count, 0, meteorSlots);
     if (count) {
       const { shadows, axes } = this.holes;
@@ -436,14 +502,27 @@ export class Renderer {
     this.pass(gas, targets.gas, [this.atlas]);
     gl.clearBufferfv(gl.COLOR, 0, zero);
     this.frame(gas, camera, universe, time, settings, profile, width, height, offset);
+    gl.uniform4iv(gas.uniform.flowInfo, this.flowInfo);
+    for (const name of ["flowSource", "flowCenter", "flowPole", "flowGrid", "flowAxis"])
+      gl.uniform4fv(gas.uniform[name], this[name]);
     gl.bindVertexArray(this.cloud.draw);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, cloudCells * profile.side ** 3);
-    gl.disable(gl.BLEND);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.flowInfo[3] + this.flowInfo[0] * this.flowInfo[2]);
     const { holeA, holeB } = targets;
+    if (count) {
+      // Deposit the same gas particles in a single row of the unused beam
+      // buffer. The emission pass consumes it before the blur overwrites it.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, holeB.buffer);
+      gl.viewport(0, 0, systemSlots, 1);
+      gl.clearBufferfv(gl.COLOR, 0, zero);
+      gl.uniform4f(gas.uniform.quality, settings.density, settings.stars, 1, 1);
+      gl.bindVertexArray(this.cloud.delivery);
+      gl.drawArrays(gl.POINTS, this.flowInfo[3], this.flowInfo[0] * this.flowInfo[2]);
+    }
+    gl.disable(gl.BLEND);
     if (count) {
       // Only occupied tiles are traced and filtered. The beam moves with the
       // source, independently of pixel alignment on the final framebuffer.
-      this.pass(holeEmission, holeA);
+      this.pass(holeEmission, holeA, [holeB]);
       gl.viewport(0, 0, count * holeTile, holeTile);
       gl.uniform4f(holeEmission.uniform.extras, time, .10, 1.60, count);
       gl.uniform4fv(holeEmission.uniform.poles, this.holes.poles);
@@ -642,8 +721,7 @@ export class Renderer {
     this.targets = null;
     try {
       this.targets = this.sceneTargets(width, height, 1);
-      this.canvas.width = width;
-      this.canvas.height = height;
+      resizeCanvas(this.canvas, width, height);
       this.draw(camera, universe, time, settings, true);
       this.present(time, settings);
       const blob = new Promise((resolve) => this.canvas.toBlob(resolve, "image/png"));

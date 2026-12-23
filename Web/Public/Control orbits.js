@@ -10,23 +10,6 @@ function pointAt(element, value = 0.5, inset = 0) {
 }
 
 export class ControlOrbits {
-  constructor(canvas) {
-    this.canvas = canvas;
-    this.context = canvas.getContext("2d");
-    this.wasVisible = false;
-  }
-
-  resize(width, height) {
-    const ratio = Math.min(1.7, devicePixelRatio || 1);
-    this.canvas.width = Math.round(width * ratio);
-    this.canvas.height = Math.round(height * ratio);
-    this.context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    this.clear();
-    this.width = width;
-    this.height = height;
-    this.wasVisible = false;
-  }
-
   slider(input, start, finish, isWarm) {
     const now = this.clock ?? performance.now();
     const from = pointAt(input, start, 7);
@@ -45,20 +28,15 @@ export class ControlOrbits {
     this.pulse = undefined;
   }
 
-  draw(now, enabled) {
+  // Slider positions are in the same logical coordinates as the particle mask.
+  // Draw into its existing high-DPI surface without a second full-size canvas.
+  draw(context) {
     const pulse = this.pulse;
-    const active = enabled && pulse?.element.isConnected && !pulse.element.closest(".panel[inert],[hidden]") && now >= pulse.started && now - pulse.started < duration;
-    if (!active && !this.wasVisible) return;
-    const context = this.context;
-    context.globalAlpha = 1;
-    context.clearRect(0, 0, this.width, this.height);
-    this.wasVisible = Boolean(active);
-    if (active) this.drawPulse(pulse, now);
-    context.globalAlpha = 1;
-  }
-
-  drawPulse(pulse, now) {
-    const context = this.context;
+    if (!pulse) return;
+    const now = this.clock ?? performance.now();
+    if (!pulse.element.isConnected || now - pulse.started >= duration) return this.clear();
+    if (now < pulse.started || pulse.element.closest(".panel[inert],[hidden]")) return;
+    context.save();
     const t = Math.max(0, (now - pulse.started) / duration);
     const remaining = 1 - t;
     const fade = Math.min(t * 15, 1) * remaining ** 2;
@@ -85,5 +63,6 @@ export class ControlOrbits {
       for (let trail = 5; trail > 0; trail--) spark(spin - direction * 0.14 * trail, 1.6 - 0.13 * trail, 0.57 - 0.08 * trail);
       spark(spin, 2.45, 1);
     }
+    context.restore();
   }
 }

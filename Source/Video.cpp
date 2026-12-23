@@ -1,6 +1,7 @@
 #include "Video.h"
 #include "Renderer.h"
 #include "Interface.h"
+#include "Memory budget.h"
 
 #include <mfapi.h>
 #include <mfidl.h>
@@ -17,6 +18,19 @@ namespace star
         constexpr LONGLONG second=10000000;
         constexpr unsigned guideFrames=56*fps/10;
         void Require(HRESULT result) { if(FAILED(result)) throw result; }
+
+        void CheckVideoMemory(uint64_t bytes)
+        {
+            if (!MemoryAvailable(bytes))
+                throw std::wstring(L"4K export stopped · free more memory and try again");
+        }
+
+        void CheckFrameMemory(unsigned index)
+        {
+            // Cover the BGRA staging surface and NV12 conversion without
+            // counting the already allocated 4K scene a second time.
+            if (index % 15 == 0) CheckVideoMemory(64 * MiB);
+        }
 
         std::wstring EncodingError(HRESULT hr)
         {
@@ -164,7 +178,12 @@ namespace star
         void Render(Video& job, FlightSnapshot scene,const Music::Entry& track,const std::wstring& file,
             int mbps,bool preview,bool electron,bool opening,bool cpu)
         {
+            if(job.cancel) return;
+            CheckVideoMemory(videoHeadroom);
             auto song=Music::Decode(track);
+            if(job.cancel) return;
+            // A compressed track can grow substantially when decoded to PCM.
+            CheckVideoMemory(videoHeadroom);
             if(song.samples.empty()) throw std::wstring(L"Cannot decode this song");
             const double length=double(song.Frames())/song.format.nSamplesPerSec;
             const double seconds=preview?std::min(3.,length):length;
@@ -187,6 +206,7 @@ namespace star
             LONGLONG cursor=0;
             for(int i=0;i<frames;++i) {
                 if(job.cancel) return;
+                CheckFrameMemory(i);
                 const double t=double(i)/fps;
                 const double delta=settings.paused?0:t*settings.motionSpeed;
                 settings.cloudTime=clouds+delta*settings.currents;
@@ -246,6 +266,7 @@ namespace star
 
         void Prepare(const Interface& owner,bool cpu)
         {
+            CheckVideoMemory(videoHeadroom);
             std::wstring error;
             // A hidden HWND gives the offline lesson its own WebView2 composition
             // target without disturbing an active conversation in the main window.
@@ -286,6 +307,7 @@ namespace star
 
         bool Frame(const Interface& owner)
         {
+            CheckFrameMemory(index);
             constexpr float dt=1.f/fps;
             auto& s=scene.settings;
             ui.tourTime_=index*dt;

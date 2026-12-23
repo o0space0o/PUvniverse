@@ -1,4 +1,4 @@
-import { bounds as box } from "./Layout.js";
+import { bounds as box, resizeCanvas } from "./Layout.js";
 import { Chillzone, arc, makeShade } from "./Shared/Chillzone.js";
 import { Music } from "./Music.js";
 import { drawTarget } from "./Targets.js";
@@ -361,6 +361,10 @@ function panelButton(ctx, button, opacity) {
     const fill = gradient(ctx, x, y, x + width, y, [[0, shades[0]], [.5, shades[1]], [1, shades[2]]]);
     rounded(ctx, x, y, width, height, 12, fill, "#ffffff3d", opacity);
     line(ctx, "#ffffff2e", 1, [x + 14, y + 1.2], [x + width - 14, y + 1.2]);
+  } else if (button.dataset.outline) {
+    const selected = button.getAttribute("aria-pressed") === "true";
+    rounded(ctx, x, y, width, height, 8, hover ? "#ffffff30" : "#ffffff14",
+      button.dataset.outline + (selected ? "f0" : "38"), opacity);
   } else {
     rounded(ctx, x, y, width, height, 10, button.getAttribute("aria-pressed")==="true" ? "#438cff65" : pressed ? "#ffffff1f" : hover ? "#ffffff18" : "#ffffff0a", hover ? "#ffffff30" : "#ffffff16", opacity);
   }
@@ -483,8 +487,7 @@ export class ParticleInterface {
     this.chillzone.videoPreview = null;
     this.electronBounds = null;
     this.updateTransition(reduced);
-    if (this.canvas.width !== width) this.canvas.width = width;
-    if (this.canvas.height !== height) this.canvas.height = height;
+    resizeCanvas(this.canvas, width, height);
     const ctx = this.context;
     ctx.setTransform(width / this.main.clientWidth, 0, 0, height / this.main.clientHeight, 0, 0);
     ctx.clearRect(0, 0, this.main.clientWidth, this.main.clientHeight);
@@ -600,7 +603,7 @@ export class ParticleInterface {
         text(ctx,button.firstChild,button.disabled?soft:ink);
       }
     }
-    if (orbits) ctx.drawImage(orbits, 0, 0, this.main.clientWidth, this.main.clientHeight);
+    orbits?.draw(ctx);
     this.drawScrollbars();
     if (!this.quick.root.hidden) shortcuts(ctx,this.quick.root,reduced ? 0 : time,opacity);
     return this.canvas;

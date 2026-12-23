@@ -94,7 +94,8 @@ float3 GalacticLight(float3 g, float3 offset, float pixel)
 
 // Integrate a backlit bank over depth. Sample both sides of each volume,
 // then resolve the turbulent boundary and the denser, self-shadowed interior.
-float3 CloudBank(float3 behind, float3 p, float3 ray, float reach, float hue, float strength, float pixel)
+float3 CloudBank(float3 behind, float3 p, float3 ray, float3 flow,
+                 float reach, float hue, float strength, float pixel)
 {
     float4 front = SoftDensity(p - ray * 0.47);
     float4 back = SoftDensity(p + ray * 0.47);
@@ -102,30 +103,48 @@ float3 CloudBank(float3 behind, float3 p, float3 ray, float reach, float hue, fl
     p = 2.0 * p + 1.20 * mass.yzw;
     float4 a = SoftDensity(p);
     p = p.zxy * 2.0 + a.xyz * 0.91;
+    // Keep broad masses and their silhouettes anchored. Uneven pockets
+    // shear the smaller folds along different axes without translating the bank.
+    float moving = smoothstep(0.085, 0.32, abs(back.w - front.w));
+    p += moving * (a.yzw * flow + mass.wxy * flow.zxy) * 0.92;
     float4 b = DistanceNoise(p);
     p = p.zxy * 2.0 + b.wxy * 0.88;
     float4 c = DistanceNoise(p);
     float4 d = DistanceNoise(2.0 * p.yzx + c.yzw);
-    float4 e = DistanceNoise(4.0 * p + d.xyz);
-    float fine = 1.0 - smoothstep(0.55, 1.46, pixel * reach * 64.0);
-    float4 f = DistanceNoise(8.0 * p.zxy + 1.15 * e.yzx);
-    float4 detail = c + 0.67 * d + 0.45 * e + 0.30 * fine * f;
+    // Fade detail near the resolution limit, where moving folds can shimmer.
+    float footprint = pixel * reach * 64.0;
+    float medium = 1.0 - smoothstep(0.92, 2.1, footprint);
+    float fine = 1.0 - smoothstep(0.55, 1.46, footprint);
+    float4 e = float4(0.0, 0.0, 0.0, 0.0);
+    if (medium > 0.0) e = DistanceNoise(4.0 * p + d.xyz);
+    float4 f = float4(0.0, 0.0, 0.0, 0.0);
+    if (fine > 0.0) f = DistanceNoise(8.0 * p.zxy + 1.15 * e.yzx);
+    float4 detail = c + 0.67 * d + 0.45 * medium * e + 0.30 * fine * f;
     float4 field = mass + 0.61 * a + 0.37 * b + 0.19 * detail;
     float ridge = field.x + 0.23 * abs(field.w) - 0.26;
-    float wall = exp2(-29.0 * abs(ridge)) * (0.40 + 0.60 * gasStyle.y);
+    float grain = saturate(0.50 + 0.48 * detail.y + 0.32 * field.z);
+    CloudShape shape = ShapeCloud(saturate(0.50 + 0.62 * field.x), grain,
+                                  0.46 + 0.40 * mass.w + 0.15 * a.w, 0.5 + 0.64 * ridge);
+    float body = lerp(smoothstep(-0.32, 0.06, ridge), shape.density, 0.32);
+    float wall = exp2(-29.0 * abs(ridge)) + body * (0.24 * shape.rim + 0.17 * shape.filament);
+    wall *= 0.40 + 0.60 * gasStyle.y;
     float lit = smoothstep(-0.28, 0.38, back.x - front.x + field.y + 0.12);
-    float body = smoothstep(-0.32, 0.06, ridge);
-    float shadow = smoothstep(-0.058, 0.10, ridge);
+    float shadow = smoothstep(-0.058, 0.10, ridge) * (1.0 - 0.16 * shape.cavity);
     float vein = saturate(0.44 + detail.y + 0.4 * field.z);
     float light = strength * (0.008 * body + 0.158 * wall + 0.063 * body * (1.0 - shadow))
                 * (0.17 + 1.46 * lit) * (0.46 + vein);
-    float dust = strength * shadow * (0.81 + 3.2 * gasStyle.z) * distanceStyle.w;
+    float dust = strength * shadow * 0.81 * (1.0 + gasStyle.z) * distanceStyle.w;
     float tone = smoothstep(-0.42, 0.42, hue + field.z * 1.28);
     float3 cold = lerp(float3(0.07, 0.62, 0.87), float3(0.19, 0.32, 1.0), gasStyle.x);
     float3 tint = lerp(cold, float3(1.0, 0.21, 0.47), tone);
     float3 paint = lerp(lerp(palette[0].rgb, palette[1].rgb, lit), lerp(palette[3].rgb, palette[2].rgb, vein), tone);
     tint = lerp(paint, tint, saturate(1.25 * palette[3].w));
     tint = lerp(tint, float3(0.81, 0.89, 1.0), 0.57 * wall * vein);
+    float3 material = 0.50 + 0.84 * mass.yzw + 0.22 * a.xyz;
+    float pocket = CloudPocket(material, shape.density, shape.cloud, shape.rim);
+    float coreTone = CloudTone(material, grain, shape.rim);
+    float luminance = dot(tint, float3(0.2126, 0.7152, 0.0722));
+    tint = lerp(tint, CloudTint(coreTone, luminance), 0.60 * pocket * palette[3].w);
     float3 emission = tint * light;
     if (SignalWeight() > 0.0)
     {
@@ -164,17 +183,18 @@ float3 DistanceLight(float2 uv)
     if (distanceStyle.z > 0.0)
     {
         // World space, with integer harmonics so a camera wrap cannot create
-        // a seam. Two depths give distant ridges and nearer wisps parallax.
-        float3 drift = gasStyle.w * float3(0.00094, -0.00043, 0.00067);
-        float3 origin = distanceOffset.xyz / 2048.0 + drift + offset;
+        // a seam. The cloud clock also drives nearby gas and export frames.
+        float3 origin = distanceOffset.xyz / 2048.0 + offset;
+        float3 flow = sin(gasStyle.w * float3(0.096, -0.071, 0.055));
         float hue = 0.56 * g.x + 0.69 * g.y;
         // Broader cavities separate the near and far populations. Let the
         // inner rift show through without anchoring any shapes to the screen.
         float bank = abs(hue + 0.32 * SoftDensity(origin + 2.0 * ray).w);
         float clearing = smoothstep(0.10, 0.55, bank);
         float strength = distanceStyle.z * (0.52 + 0.48 * quality.x) * (0.13 + 0.95 * clearing);
-        light = CloudBank(light, origin + 6.5 * ray, ray, 6.5, hue, strength, pixel);
-        light = CloudBank(light, origin * 2.0 + 3.75 * ray, ray, 3.75, hue, strength * 0.46, pixel);
+        light = CloudBank(light, origin + 6.5 * ray, ray, flow, 6.5, hue, strength, pixel);
+        light = CloudBank(light, origin * 2.0 + 3.75 * ray, ray, -flow.yzx * 1.35,
+                          3.75, hue, strength * 0.46, pixel);
     }
     return light;
 }

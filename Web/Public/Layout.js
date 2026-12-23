@@ -2,6 +2,14 @@
 // preview scales, so hit targets and particles share one coordinate system.
 let stage;
 
+// Shrink before growing so a portrait-to-landscape change never creates
+// a temporary canvas with the longest dimension of each orientation.
+export function resizeCanvas(canvas, width, height) {
+  if (canvas.height > height) canvas.height = height;
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+}
+
 export function frameStage(main, recording, touring = false) {
   // Keep the guide and the controls it describes together in narrow windows.
   const fit = touring && !recording && (innerWidth < 960 || innerHeight < 640);

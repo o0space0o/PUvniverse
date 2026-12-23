@@ -4,8 +4,57 @@ const fftSize = 1024;
 const modes = ["Off", "One", "All"];
 const cuts = [45, 260, 2400, 12000];
 const tau = Math.PI * 2;
+const maxSamples = 512 * 1024 * 1024 / Float32Array.BYTES_PER_ELEMENT;
+const sampleError = "Track exceeds 512 MiB of decoded audio";
 const windowWeights = Float32Array.from({ length: fftSize }, (_, i) =>
   .42 - .5 * Math.cos(tau * i / fftSize) + .08 * Math.cos(2 * tau * i / fftSize));
+
+// MP3 is at most stereo. WAVE can carry more channels, and its format
+// chunk may follow large metadata blocks. Read only the chunk headers.
+async function localChannels(file) {
+  if (!/\.wav$/i.test(file.name)) return 2;
+  let offset = 12;
+  for (let i = 0; i < 64 && offset + 12 <= file.size; i++) {
+    const view = new DataView(await file.slice(offset, offset + 12).arrayBuffer());
+    const size = view.getUint32(4, true);
+    if (view.getUint32(0) === 0x666d7420 && size >= 16) { // "fmt "
+      const channels = view.getUint16(10, true);
+      if (channels) return channels;
+    }
+    offset += 8 + size + (size & 1);
+  }
+  throw Error("Cannot read WAVE channel count");
+}
+
+// Read the file itself, never a duration supplied by a saved or imported list.
+// The media element only probes metadata. It never plays or keeps the file.
+async function localDuration(file, rate) {
+  if (!file.size || file.size > 256 * 1024 * 1024) throw RangeError("Choose a track up to 256 MiB");
+  const media = new Audio();
+  const url = URL.createObjectURL(file);
+  let timeout;
+  try {
+    await new Promise((resolve, reject) => {
+      media.preload = "metadata";
+      media.onloadedmetadata = resolve;
+      media.onerror = reject;
+      timeout = setTimeout(() => reject(Error("Cannot read track duration")), 15000);
+      media.src = url;
+    });
+    const seconds = media.duration;
+    if (!Number.isFinite(seconds) || seconds <= 0) throw Error("Invalid track duration");
+    // Include the Web Audio output rate because the decoder resamples.
+    const channels = await localChannels(file);
+    if (seconds * rate * channels > maxSamples) throw RangeError(sampleError);
+    return seconds;
+  } finally {
+    clearTimeout(timeout);
+    media.onloadedmetadata = media.onerror = null;
+    media.removeAttribute("src");
+    media.load();
+    URL.revokeObjectURL(url);
+  }
+}
 
 function timeLabel(seconds, precise) {
   const ticks = Math.floor(seconds * 10);
@@ -117,6 +166,23 @@ export class Music {
     this.queued = null;
   }
 
+  // Playback, video and imports share one allocation slot. Retain only the
+  // completion signal, never the last decoded buffer, between operations.
+  readAudio(operation) {
+    const result = (this.audioReady ?? Promise.resolve()).then(operation);
+    this.audioReady = result.then(() => {}, () => {});
+    return result;
+  }
+
+  identify(file) {
+    return this.readAudio(async () => {
+      const duration = await localDuration(file, this.audioContext().sampleRate);
+      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      const key = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
+      return { key, duration };
+    });
+  }
+
   prepare(index, exportTrack) {
     // A movie owns its source even if the playlist changes during export.
     const track = exportTrack ?? this.songs[index];
@@ -134,10 +200,13 @@ export class Music {
     const job = track.pending = { controller: new AbortController(), exporting: !!exportTrack };
     if (!exportTrack) this.reading = job;
     const { signal } = job.controller;
-    job.promise = (async () => {
+    job.promise = this.readAudio(async () => {
+      signal.throwIfAborted();
       const context = this.audioContext();
       let source = track.local;
-      if (!source) {
+      if (source) {
+        await localDuration(source, context.sampleRate);
+      } else {
         if (!track.file) throw Error("Add the missing song first");
         const url = new URL("./Shared/"+encodeURIComponent(track.file),import.meta.url);
         source = await fetch(url, { signal });
@@ -148,10 +217,11 @@ export class Music {
       signal.throwIfAborted();
       const audio = await context.decodeAudioData(bytes);
       signal.throwIfAborted();
+      if (audio.length * audio.numberOfChannels > maxSamples) throw RangeError(sampleError);
       track.duration = audio.duration;
       if (track === this.songs[this.index]) track.audio = audio;
       return audio;
-    })().finally(() => {
+    }).finally(() => {
       if (track.pending === job) delete track.pending;
       if (this.reading !== job) return;
       this.reading = null;
@@ -220,10 +290,11 @@ export class Music {
       if (attempt !== this.attempt) return;
       if (this.offset >= audio.duration) this.offset = 0;
       this.startVoice(audio);
-    } catch {
+    } catch (error) {
       if (attempt === this.attempt) {
         this.playing = false;
-        this.error = this.duration ? "Audio output unavailable" : "Could not load music";
+        this.error = error instanceof RangeError ? error.message :
+          this.duration ? "Audio output unavailable" : "Could not load music";
       }
     } finally {
       if (attempt === this.attempt) this.loading = false;
@@ -278,8 +349,9 @@ export class Music {
       const attempt = this.attempt;
       Promise.resolve().then(() => {
         if (attempt === this.attempt) return this.prepare(this.index);
-      }).catch(() => {
-        if (attempt === this.attempt && index === this.index) this.error = "Could not load music";
+      }).catch(error => {
+        if (attempt === this.attempt && index === this.index)
+          this.error = error instanceof RangeError ? error.message : "Could not load music";
       });
     }
   }

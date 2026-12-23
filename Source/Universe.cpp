@@ -49,6 +49,7 @@ namespace star
             const float r2 = Dot(center, center) / (reach * reach);
             if (r2 >= 1.0f) return {};
             Vec3 offset = center * (1.0f / (1.0f - r2 * r2 * r2));
+            Vec3 material = center;
             if (hole)
             {
                 const auto pick = [key](int salt) { return Pick(key, salt); };
@@ -57,15 +58,18 @@ namespace star
                 const float travel = time * (0.067f + 0.068f * pick(21)) + tau * pick(22);
                 const float slope = (pick(23) < 0.5f ? -1.0f : 1.0f) * (0.46f + 0.5f * pick(24));
                 const float a = -span * std::sin(travel), b = span * std::cos(travel);
-                offset.x += a * std::cos(roll) - b * slope * std::sin(roll);
-                offset.y += a * std::sin(roll) + b * slope * std::cos(roll);
-                offset.z += b * std::sqrt(1.0f - slope * slope);
+                const Vec3 orbit{ a * std::cos(roll) - b * slope * std::sin(roll),
+                                  a * std::sin(roll) + b * slope * std::cos(roll),
+                                  b * std::sqrt(1.0f - slope * slope) };
+                offset = offset + orbit;
+                material = material + orbit;
             }
 
             // Hold the previous inner distances without changing opacity.
             const float minimum = hole ? 616.0f : 1092.0f;
             const float distance = std::hypot(Length(offset), minimum);
-            return { Normalize(offset) * distance, distance, key };
+            const Vec3 apparent = Normalize(offset) * distance;
+            return { apparent, distance, key, material };
         }
     }
 
@@ -275,10 +279,21 @@ namespace star
         return Locate(center, Reach(hole), key, time, hole);
     }
 
-    int Universe::ProjectHoles(const Camera& camera, float projection, float aspect, float time, HoleField& field, float pixelHeight) const
+    DiskFrame DiskOrientation(uint32_t key, float time)
+    {
+        const float phase = tau * Pick(key, 18);
+        const float precession = time * (0.038f + 0.059f * Pick(key, 17)) + phase;
+        const float azimuth = tau * Pick(key, 15) + 0.32f * std::cos(precession);
+        const float tilt = std::acos(2.0f * Pick(key, 16) - 1.0f) + 0.18f * std::sin(precession);
+        return { { std::sin(tilt) * std::cos(azimuth), std::sin(tilt) * std::sin(azimuth), std::cos(tilt) },
+                 { -std::sin(azimuth), std::cos(azimuth), 0.0f }, phase, 27.0f + 58.0f * Pick(key, 14) };
+    }
+
+    int Universe::ProjectHoles(const Camera& camera, float projection, float aspect, float time, HoleField& field,
+                               float pixelHeight, std::vector<NearbySystem>& systems) const
     {
         int count = 0;
-        for (const NearbySystem& system : Survey(camera.position, time, SystemKind::blackHole))
+        for (NearbySystem& system : systems)
         {
             if (count == kSystemSlots) break;
             const Vec3 offset = system.offset;
@@ -290,7 +305,7 @@ namespace star
             // Apparent shadow radius as a fraction of the viewport height.
             // A soft limit at 2.2% keeps close holes from warping most of the
             // view; otherwise it follows source size and distance directly.
-            const float size = 27.0f + 58.0f * pick(14);
+            const auto [pole, axis, phase, size] = DiskOrientation(system.key, time);
             const float apparent = 0.25f * projection * size / distance;
             const float limit = 0.022f * std::min(aspect, 1.0f);
             const float radius = limit * apparent / std::hypot(apparent, limit);
@@ -305,12 +320,6 @@ namespace star
 
             // The plane and its material longitude are fixed in the world.
             // Transport the camera basis to the ray, including at a pole-on view.
-            const float phase = tau * pick(18);
-            const float precession = time * (0.038f + 0.059f * pick(17)) + phase;
-            const float azimuth = tau * pick(15) + 0.32f * std::cos(precession);
-            const float tilt = std::acos(2.0f * pick(16) - 1.0f) + 0.18f * std::sin(precession);
-            const Vec3 pole{ std::sin(tilt) * std::cos(azimuth), std::sin(tilt) * std::sin(azimuth), std::cos(tilt) };
-            const Vec3 axis{ -std::sin(azimuth), std::cos(azimuth), 0.0f };
             const Vec3 view = offset * (1.0f / distance);
             const Vec3 transport = (camera.forward + view) * (distance / divisor);
             const Vec3 right = camera.right - transport * Dot(camera.right, view);
@@ -334,6 +343,7 @@ namespace star
             disk[1] = 0.55f + 0.85f * pick(26);
             disk[2] = 0.80f + 0.70f * pick(27);
             disk[3] = pick(28);
+            system.tile = count;
             ++count;
         }
         return count;

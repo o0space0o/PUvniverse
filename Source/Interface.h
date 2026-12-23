@@ -72,6 +72,7 @@ namespace star
         void StartMusic() { music_.Play(); }
         void BeginGuideClip(Settings&,const Camera&,const Universe&,double,bool);
         bool ParticleMotionEnabled() const { return particleMotion_; }
+        bool ExportActive() const { return movie_.worker.valid() || clip_.Active(); }
         void BeginMovie(const Settings&,const Camera&,const Universe&,double,bool,bool);
         bool MusicPlaying() const { return music_.Playing(); }
         void UpdateBackgroundMusic() { music_.Update(0.08f, false); }

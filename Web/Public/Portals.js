@@ -31,11 +31,26 @@ export function group(host, columns) {
 }
 
 const pages = [["Camera","Music","Electron","Video"],["Colors","Stars","Clouds","Optics","Universe"]];
-const extra = {
-  Camera:["Keyboard guide"],Music:["Playlist","Add tracks","Shuffle","Save","Import","Export","Restore songs","Saved playlists"],
-  Video:["Song","Quality","Preview","Export MP4","4K","Big Bang"], Colors:["Palette","Nursery","Verdant","Ember","Deep blue","Glacier","Violet","Adaptive","Custom color","Hex color","Region tint"],
-  Universe:["Save environment","Load environment","New environment","Export settings","Import settings"]
-};
+// Follow the native result order and send each action to its own section.
+function searchActions(side) {
+  const entries = [];
+  const add = (page,leaf,...titles) => titles.forEach(title=>entries.push([title,page,leaf]));
+  if (side) {
+    add("",0,"Particle quality","Volumetric density","Star richness","Generate 4K image");
+    for (const [short,full] of bands) entries.push([full,"Optics",2,short]);
+    add("Colors",0,"Palette","Deep blue","Glacier","Violet","Adaptive","Custom color","Region tint","Nursery","Verdant","Ember");
+    add("Universe",0,"Save environment","Load environment","New environment","Import settings","Export settings");
+  } else {
+    add("",0,"Auto flight","Pause motion","Flight speed","Field of view","Binary star","Black hole","Reset view");
+    add("Camera",1,"Keyboard guide");
+    add("Music",0,"Playlist");
+    add("Music",2,"Saved playlists");
+    add("Music",0,"Play next");
+    add("Music",1,"Rename","Duplicate","Shuffle","Add tracks","Save","Import","Export","Restore songs");
+    add("Video",0,"Song","Quality","Export MP4","Preview","4K","Big Bang");
+  }
+  return entries;
+}
 const destinations = {
   Camera:["Movement","Shortcuts"],
   Music:["Queue","Manage","Saved"],
@@ -166,20 +181,18 @@ export class Portals {
       bar.className = "menu-search";
       const search = document.createElement("input");
       search.type = "search";
-      search.maxLength = 30;
+      search.maxLength = 24;
       search.placeholder = side ? "Search universe" : "Search flight";
       search.setAttribute("aria-label",search.placeholder);
       const state = {host,nav,slot:0,hot:-1,heat:0,selected:"",next:"",side,elapsed:1,leaf:0,pages:{}};
-      const index = (side ? ["Particle quality","Star richness","Volumetric density","Generate 4K image"] :
-        ["Flight speed","Field of view","Reset view","Binary star","Black hole","Auto flight","Pause motion"]).map(t=>[t,"",0]);
+      const index = [];
       const specs = {};
       for (const name of names) {
         const list = specs[name] = controls.filter(([page])=>page===name);
         index.push([name,name,0],...(destinations[name]??[]).map((title,i)=>[title,name,i]),
           ...list.map(([,id,title],i)=>[title,name,pageFor(name,i),controlAliases[id]]));
-        if(name==="Optics") for(const [short,full] of bands) index.push([full,name,2,short]);
-        for (const title of extra[name]??[]) index.push([title,name,title==="Saved playlists"?2:name==="Camera" || (name==="Music" && title!=="Playlist")?1:0]);
       }
+      index.push(...searchActions(side));
       const navigate = (name,leaf,focus=false,trip=null) => {
         if (state.elapsed < 1) return;
         state.clearSearch=!trip;
@@ -205,7 +218,6 @@ export class Portals {
           state.clearSearch=false;
         }
         state.selected = name;
-        search.placeholder=name ? "Search · "+name : search.getAttribute('aria-label');
         const query = searchKey(search.value);
         const results = query ? index.filter(([label,,,alias])=>searchKey(label).includes(query) ||
           (alias && searchKey(alias).includes(query))) : [];

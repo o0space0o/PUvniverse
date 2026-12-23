@@ -295,7 +295,20 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 .tools .version-note { height:18px; line-height:18px; text-align:center; font-size:10.5px; }
 .tools .panel-button span { max-width:100%; overflow:hidden; white-space:nowrap; }
 
-.color-field { width:100%; display:block; touch-action:none; cursor:crosshair; margin:1px 0 7px; }
+.tools[data-page="Colors"] > .tools-row:first-child { row-gap:7px; margin-bottom:9px; }
+.tools[data-page="Colors"] > .tools-row:first-child button, .tools .color-channels button { height:31px; }
+.color-channels button { position:relative; }
+.color-channels canvas { position:absolute; left:9px; bottom:2px; width:calc(100% - 18px); height:2px; pointer-events:none; }
+.color-editor {
+  display:grid; grid-template-columns:116px minmax(0,1fr); column-gap:16px;
+  grid-template-rows:27px 30px 26px; row-gap:8px; align-content:center; height:110px; margin-top:15px;
+}
+.color-editor canvas { grid-column:2; width:100%; height:100%; }
+.color-editor canvas:first-child { grid-column:1; grid-row:1/4; width:110px; height:110px; place-self:center; touch-action:none; cursor:crosshair; }
+.color-editor canvas:nth-child(2) { grid-row:1; }
+.color-editor input[type=text] { grid-column:2; grid-row:2; }
+.color-editor canvas:last-of-type, .color-editor input[type=range] { grid-column:2; grid-row:3; }
+.color-editor input[type=range] { width:100%; min-width:0; margin:0; touch-action:none; cursor:pointer; }
 .tools, .tools-row { grid-template-columns:minmax(0,1fr); min-width:0; }
 .tools > span { white-space:nowrap; overflow:hidden; font-size:12px; }
 .tools input[type=text] { min-width:0; width:100%; }

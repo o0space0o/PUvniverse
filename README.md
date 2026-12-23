@@ -19,6 +19,10 @@ On Windows, run the downloaded executable directly. The environment and all eigh
 > **Hardware and stability**
 > We tested PUvniverse on a Microsoft Windows Dev Kit 2023 with **32 GB of RAM**. We haven’t tested PCs with less memory and can’t guarantee they’ll run it reliably. The app may crash. If the PC stops responding, it may restart unexpectedly. Save your work before testing higher particle quality or 4K exports.
 
+Windows checks available memory before opening the observatory, growing the scene buffers and starting a 4K export. It aims to leave **2 GiB** of RAM available. If rendering pauses, free some memory and choose **Retry** to continue the same flight. Other programs can still use that memory.
+
+Opening PUvniverse again on Windows brings the existing window forward. In browsers with Web Locks, a second tab on the same site and profile waits for the first to close. The website cannot measure available system RAM or detect a separate Windows session. Run one copy at a time on devices with limited resources.
+
 ## Your first flight
 
 1. **Watch the opening.** After the 14-second opening, auto flight carries you forward. Drag in space to look around. With reduced motion enabled, the environment starts still. Press **P** to begin.
@@ -49,6 +53,7 @@ Use the **Hold to drag** grip to move a menu on its side of the screen. Choose *
 
 ### Explore the environment
 
+- **Clouds → Gas → Cloud motion** changes how fast wisps drift and fold. Point toward a **Black hole** in dense gas to see a stream feed the disk. Around a **Binary star**, look for curved wakes from the orbiting stars.
 - **Clouds → Distance** adjusts the Milky Way, its luminous core and the distant layers of gas and dust.
 - **Stars → Motion** controls the continuous meteor shower, trail length and wide-view boost. Watch for occasional close passes near a black hole.
 - **Optics → Scope** blends visible light with simulated near-infrared, mid-infrared, ultraviolet or X-ray views.

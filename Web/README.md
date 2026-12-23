@@ -7,6 +7,8 @@ The observatory runs in a desktop browser with WebGL 2 and floating-point render
 > **Hardware and stability**
 > We tested PUvniverse on a Microsoft Windows Dev Kit 2023 with **32 GB of RAM**. We haven’t tested PCs with less memory and can’t guarantee they’ll run it reliably. The app may crash. If the PC stops responding, it may restart unexpectedly. Save your work before testing higher particle quality or 4K exports.
 
+Browsers with Web Locks run one observatory per site and browser profile. A second tab waits until the first closes. Separate browsers, profiles and the Windows app can run independently. The website cannot measure free system RAM. Use one copy at a time to reduce memory use.
+
 ## First flight
 
 The environment appears before the first song starts downloading. After the 14-second opening, drag to look around. Auto flight starts enabled. If your browser requests reduced motion, press **P** to start moving. If it blocks autoplay, choose **Play** below the electron.
@@ -53,4 +55,4 @@ After preview approval, an authorized maintainer can deploy the Worker and asset
 npx wrangler deploy
 ```
 
-On refresh, the browser checks the page and its assets against Cloudflare’s ETags. A `304 Not Modified` response lets the browser reuse the saved copy. Changed assets download with new ETags.
+The [response headers](Public/_headers) request `no-store` for the page, scripts and styles so a refresh loads the current interface and shaders. The browser can cache music, fonts and other static assets separately.

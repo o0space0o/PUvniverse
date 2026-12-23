@@ -24,7 +24,16 @@ namespace star
         Vec3 offset{};
         float distance = 0.0f;
         uint32_t key = 0;
+        Vec3 material{}; // camera-relative address before the far distance mapping
+        int tile = -1;
     };
+
+    struct DiskFrame
+    {
+        Vec3 pole, axis;
+        float phase, size;
+    };
+    DiskFrame DiskOrientation(uint32_t key, float time);
 
     struct HoleField
     {
@@ -61,7 +70,8 @@ namespace star
         void Update(float deltaTime, Palette palette, WorldPosition position);
         std::vector<NearbySystem> Survey(WorldPosition position, float time, SystemKind kind) const;
         NearbySystem FindTarget(const Camera& camera, float time, SystemKind kind);
-        int ProjectHoles(const Camera& camera, float projection, float aspect, float time, HoleField& field, float pixelHeight) const;
+        int ProjectHoles(const Camera& camera, float projection, float aspect, float time, HoleField& field,
+                         float pixelHeight, std::vector<NearbySystem>& systems) const;
 
         const PaletteSet& ActivePalette() const { return active_; }
         int ParticleSeed() const { return particleSeed_; }

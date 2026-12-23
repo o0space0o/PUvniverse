@@ -1,10 +1,14 @@
 import {fixedViews} from "./Menu%20travel.js";
 import portalShader from "./Shared/Portals.js";
 import cloudColors from "./Shared/Cloud%20colors.js";
+import cloudShapes from "./Shared/Cloud%20shapes.js";
+import cloudSites from "./Shared/Cloud%20sites.js";
+import cloudFlow from "./Shared/Cloud%20flow.js";
 import starlight from "./Shared/Starlight.js";
 import spectrum from "./Shared/Spectrum.js";
 import distanceShader from "./Shared/Distance.js";
 import encounters from "./Shared/Encounters.js";
+import binaryOrbit from "./Shared/Binary%20orbit.js";
 import blackHoleShader from "./Shared/Black%20hole.js";
 import electronShader from "./Shared/Electron.js";
 
@@ -160,33 +164,7 @@ flat out float starExit;
 
 ${encounters}
 
-// A subset of the existing candidates form loose clusters and orbiting pairs.
-// All members use the same world anchor and cross the streaming boundary together.
-vec3 SystemOffset(bool pair, uint member, uint systemKey, float span)
-{
-    vec3 orbit = ParticleRandom(systemKey + 0xd1b54a35u);
-    vec3 rnd = ParticleRandom(systemKey + 0x45d9f3bu * (pair ? 1u : member + 1u));
-    float angle = kTwoPi * rnd.x;
-    float z = 2.0 * rnd.y - 1.0;
-    float radial = sqrt(max(1.0 - z * z, 0.0));
-    if (!pair)
-    {
-        // Sample a Plummer density profile with a finite outer envelope.
-        float u = pow(0.92 * rnd.z, 2.0 / 3.0);
-        float radius = span * mix(0.0038, 0.015, orbit.x) * sqrt(u / (1.0 - u));
-        return radius * vec3(radial * cos(angle), radial * sin(angle), z);
-    }
-
-    // Both stars use a common plane, phase and Kepler's third law. The total
-    // mass varies between systems and enters the rate as sqrt(M / a^3).
-    float separation = mix(44.0, 78.0, orbit.z);
-    float totalMass = 0.55 + 2.10 * fract(orbit.x * 7.31 + orbit.z * 3.17);
-    float phase = kTwoPi * orbit.y + cloudCenter.w * 0.34 * sqrt(totalMass) * pow(60.0 / separation, 1.5);
-    vec3 a = vec3(cos(angle), sin(angle), 0.0);
-    vec3 b = vec3(-a.y * z, a.x * z, radial);
-    float arm = mix(0.27, 0.50, orbit.x) - float(member);
-    return separation * arm * (a * cos(phase) + b * sin(phase));
-}
+${binaryOrbit}
 
 ${starlight}
 ${spectrum}
@@ -580,19 +558,6 @@ void main() {
 }
 `;
 
-const cloudDrift = `
-vec3 Drift(vec3 field)
-{
-    // Broad waves carry neighboring wisps together along all three world axes.
-    // The pattern is anchored to the world field, so flight produces true
-    // parallax: nothing here depends on the camera position.
-    float t = gasStyle.w;
-    vec3 drift = 42.0 * sin(3.2 * field.yzx + 2.4 * field.zxy + t * vec3(0.14, -0.12, 0.16));
-    drift += 12.0 * sin(10.3 * field.zxy - 6.4 * field.yzx + t * vec3(-0.27, 0.32, 0.24) + 1.7);
-    drift += 4.5 * sin(25.6 * field.yzx + 19.5 * field.zxy + t * vec3(0.73, 0.56, -0.68) + 3.1);
-    return drift;
-}
-`;
 const cloudLighting = cloudColors + "\nconst vec3 kCloudKeyLight = vec3(0.36284, 0.58457, -0.72568);";
 
 export const seedVertex = `#version 300 es
@@ -602,12 +567,15 @@ precision highp sampler2D;
 ${cloudLighting}
 float saturate(float value) { return clamp(value, 0.0, 1.0); }
 vec3 saturate(vec3 value) { return clamp(value, 0.0, 1.0); }
+${cloudShapes}
+uniform ivec4 seedWindow;
 uniform vec4 cloudCenter, cloudOffset;
 uniform vec4 starStyle, lensStyle, gasStyle;
 uniform vec4 starOffset[3], camRight, camUp, camForward, viewport, quality, palette[4], tuning;
 uniform ivec4 counts, counts2;
 const float kTwoPi = 6.28318530718;
 ${particleRandom}
+${cloudSites}
 vec3 NoiseVec(vec3 p)
 {
     ivec3 i = ivec3(floor(p));
@@ -709,45 +677,25 @@ Fields EvaluateFields(vec3 worldInCells)
     float detail = Fbm3S(qw * 2.80 + (wt - 0.5) * 1.55 + 23.7);
     float bubble = Fbm3S(q * 0.60 + 47.1);
     float ridgeRaw = Fbm3S(qw * 1.82 + 31.9);
-    float ridge = 1.0 - abs(2.0 * ridgeRaw - 1.0);
-
-    float cavity = smoothstep(0.505, 0.615, bubble);
-    float rimDistance = (bubble - 0.505) / 0.030;
-    float rim = exp(-rimDistance * rimDistance);
-
-    float cloud = smoothstep(0.405, 0.675, base + (detail - 0.5) * 0.42);
-    cloud *= 1.0 - 0.94 * cavity;
-
-    float filament = smoothstep(0.84, 0.985, ridge * (0.72 + 0.50 * detail));
-    filament *= 1.0 - 0.52 * cavity;
-
-    float density = cloud * (0.52 + 0.62 * detail);
-    density += rim * (0.26 + 0.58 * filament);
-    density += filament * 0.62;
-    density *= 1.0 - 0.80 * cavity;
-    density = saturate(density);
-
-    float lane = 1.0 - abs(2.0 * detail - 1.0);
-    float dust = smoothstep(0.72, 0.965, lane) * smoothstep(0.40, 0.67, base) * (1.0 - 0.60 * cavity);
-    dust = saturate(dust + 0.30 * filament * smoothstep(0.45, 0.66, detail));
+    CloudShape shape = ShapeCloud(base, detail, bubble, ridgeRaw);
 
     Fields f;
-    f.density = density;
-    f.cloud = cloud;
+    f.density = shape.density;
+    f.cloud = shape.cloud;
     f.detail = detail;
-    f.cavity = cavity;
-    f.rim = rim;
-    f.filament = filament;
-    f.dust = dust;
-    f.dustFraction = saturate(0.10 + 0.62 * dust + 0.16 * filament);
+    f.cavity = shape.cavity;
+    f.rim = shape.rim;
+    f.filament = shape.filament;
+    f.dust = shape.dust;
+    f.dustFraction = saturate(0.10 + 0.62 * shape.dust + 0.16 * shape.filament);
     // Independent folded sheets can cross in front of glowing gas filaments.
     vec3 sheet = qw * vec3(1.35, 3.40, 1.10) + (wt - 0.5) * 0.95;
     float fold = Fbm3S(sheet + vec3(71.8, 39.4, 18.2));
     float coldLanes = 1.0 - smoothstep(0.027, 0.123, abs(fold - 0.49));
     float coldBody = smoothstep(0.51, 0.685, base + 0.19 * (detail - 0.5));
-    f.tone = CloudTone(wt, detail, rim);
-    f.pocket = CloudPocket(wt, density, cloud, rim);
-    f.coldDust = coldBody * (0.14 + 0.86 * coldLanes) * (1.0 - 0.88 * cavity);
+    f.tone = CloudTone(wt, detail, shape.rim);
+    f.pocket = CloudPocket(wt, shape.density, shape.cloud, shape.rim);
+    f.coldDust = coldBody * (0.14 + 0.86 * coldLanes) * (1.0 - 0.88 * shape.cavity);
     return f;
 }
 
@@ -786,28 +734,10 @@ void main()
     geometry = vec4(0.0);
     weights = vec4(0.0);
     light = vec4(0.0);
-    uint instanceId = uint(gl_VertexID);
-    uint perCell = uint(counts.x);
-    uint side = uint(counts.y);
-    uint span = uint(counts.z);
-    uint cellIndex = instanceId / perCell;
-    uint particleId = instanceId - cellIndex * perCell;
-    if (cellIndex >= uint(counts2.x)) return;
-
-    // Local cell in [-2, 2] around the camera's base cell. The 5x5x5
-    // window always covers the visible cloud sphere; sites stay at fixed
-    // world coordinates between rebuilds and fade out near the window edge.
-    int halfSpan = int(span) / 2;
-    ivec3 localCell = ivec3(int(cellIndex % span), int((cellIndex / span) % span), int(cellIndex / (span * span))) - halfSpan;
-    ivec3 baseCell = ivec3(floor(cloudCenter.xyz));
-    ivec3 worldCell = baseCell + localCell;
-    uvec3 key = uvec3(worldCell) * uvec3(73856093u, 19349663u, 83492791u);
-    uint id = ParticleKey(key.x + key.y + key.z + particleId * 0x85ebca6bu + 0x3c6ef372u);
-    vec3 jitter = ParticleRandom(id);
+    uint id;
+    vec3 material, jitter, field;
+    if (!CloudAddress(uint(gl_VertexID), id, material, jitter, field)) return;
     vec3 rnd = ParticleRandom(id + 0x1b56c4e9u);
-    uvec3 lattice = uvec3(particleId % side, (particleId / side) % side, particleId / (side * side));
-    vec3 material = vec3(localCell) + (vec3(lattice) + jitter) / float(side);
-    vec3 field = material + cloudOffset.xyz;
 
     CloudSite result = CloudSite(vec4(0), vec4(0), vec4(0));
     Fields f = EvaluateFields(field);
@@ -871,8 +801,11 @@ struct CloudSite
     vec4 weights;   // emission in the four palette colors
     vec4 light;     // white emission, dust optical depth, orientation, packed cloud material
 };
-${cloudDrift}
+uniform ivec4 flowInfo;
+uniform vec4 flowSource[8], flowCenter[8], flowPole[8], flowGrid[8], flowAxis[8];
 ${particleRandom}
+${binaryOrbit}
+${cloudFlow}
 struct GasVaryings
 {
     vec4 position;
@@ -903,20 +836,21 @@ GasVaryings GasVS(uint vertexId)
     float radius = site.geometry.w;
     if (radius == 0.0) return o;
 
-    // Subtract only small coordinates for parallax, even on long flights.
-    // The drift still follows the absolute material field across cell edges.
-    vec3 rest = site.geometry.xyz;
-    vec3 rel = (rest - cloudCenter.xyz) * tuning.z + Drift(rest + cloudOffset.xyz);
+    if (quality.w > 0.0)
+    {
+        o.spriteChannel = 4u;
+        DepositCloud(gl_VertexID, site, o.position, o.color);
+        return o;
+    }
+    CloudFlow flow = TransportCloud(gl_InstanceID, site.geometry.xyz, site.light.z / kTwoPi);
+    float veil = flow.visibility;
+    if (veil <= 0.0) return o;
+    vec3 rel = flow.position;
     vec3 view = ToView(rel);
     vec2 projection = vec2(camUp.w / camRight.w, camUp.w);
-    // The two pairs of shears can move a texel by up to sqrt(2) * (0.052 + 0.023).
-    // The mask ends at 0.985, so 1.10 includes all moving wisps at the corners.
     float eyeRange = length(rel);
-    // Fade out before the edge of the 5x5x5 streaming window.
-    float veil = 1.0 - smoothstep(1040.0, 1310.0, eyeRange);
-    if (veil <= 0.0) return o;
     float mist = 1.0 - smoothstep(105.0, 330.0, eyeRange);
-    float extent = 1.10 * radius * (1.0 + 0.22 * mist);
+    float extent = 1.10 * radius * (1.0 + 0.22 * mist) * (1.0 + 0.54 * flow.stretch);
     // Fade nearby clouds before they can cover a wide part of the view with a
     // magnified mask. A site is fully visible only below roughly 9 degrees of
     // angular radius and starts appearing below about 15 degrees.
@@ -942,6 +876,7 @@ GasVaryings GasVS(uint vertexId)
     vec3 dir = rel / eyeRange;
     vec3 up = normalize(cross(dir, abs(dot(dir, tangent)) > 0.99999 ? n : tangent));
     vec3 right = cross(up, dir);
+    ShapeWisp(flow, dir, right, up);
     vec2 corner = vec2(((vertexId & 1u) != 0u) ? 1.0 : -1.0, ((vertexId & 2u) != 0u) ? 1.0 : -1.0);
     // Transport the tangent basis to the sensor. Both axes retain the same
     // scale and all four corners share one depth, avoiding diagonal seams.
@@ -991,6 +926,7 @@ GasVaryings GasVS(uint vertexId)
         closeCore2 = mix(CoreLight(second, body, radiance, centerTone + 0.19, localMix), veilColor, 0.52 * mist);
     }
     float closeDust = (dustDepth + 0.20 * mist * radiance) * (1.0 - 0.36 * mist);
+    HeatCloud(flow, closeEmission, closeCore, closeCore2, closeDust, radiance, tone, pocket);
     ObserveCloud(closeEmission, closeCore, closeCore2, closeDust, radiance, tone, pocket);
     float extentFade = clearance * veil * quality.x;
     // Dark dust is a signed offset around the calibrated dust opacity:
@@ -1007,6 +943,7 @@ GasVaryings GasVS(uint vertexId)
 }
 void main() {
     GasVaryings gas = GasVS(uint(gl_VertexID));
+    gl_PointSize = 1.0;
     gl_Position = gas.position;
     gasLocal = gas.local;
     gasColor = gas.color;
@@ -1046,6 +983,7 @@ float Wave(float phase)
 
 vec4 GasPS(GasVaryings i)
 {
+    if (i.spriteChannel == 4u) return i.color;
     // Every shear has unit Jacobian determinant. Crossing the currents on
     // two axes and two diagonals stirs the entire mask without a fixed pivot.
     vec2 p = i.local;
@@ -1098,6 +1036,8 @@ float saturate(float n) { return clamp(n, 0.0, 1.0); }
 vec4 DensitySample(vec3 coord) { return textureLod(Density, coord, 0.0); }
 ${particleRandom}
 ${spectrum}
+${cloudColors}
+${cloudShapes}
 ${distanceShader}
 void main() { outputColor = vec4(DistanceLight(uv), 0.0); }
 `;
@@ -1240,6 +1180,8 @@ precision highp int;
 in vec2 uv;
 out vec4 outputColor;
 uniform vec4 extras, poles[32], axes[32], disks[32];
+uniform highp sampler2D SourceA;
+vec3 ReadSupply(int index) { return texelFetch(SourceA, ivec2(index, 0), 0).rgb; }
 ${blackHoleShader}
 void main() { outputColor = BlackHoleEmission(uv); }
 `;

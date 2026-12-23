@@ -83,6 +83,7 @@ function locate(center, reach, key, time, hole) {
   const r2 = dot(center, center) / (reach * reach);
   if (r2 >= 1) return;
   const offset = center.map(x => x / (1 - r2 * r2 * r2));
+  const material = center.slice();
   if (hole) {
     const pick = salt => sample(key, salt);
     const roll = tau * pick(19);
@@ -90,26 +91,39 @@ function locate(center, reach, key, time, hole) {
     const travel = time * (.067 + .068 * pick(21)) + tau * pick(22);
     const slope = (pick(23) < .5 ? -1 : 1) * (.46 + .5 * pick(24));
     const a = -span * Math.sin(travel), b = span * Math.cos(travel);
-    offset[0] += a * Math.cos(roll) - b * slope * Math.sin(roll);
-    offset[1] += a * Math.sin(roll) + b * slope * Math.cos(roll);
-    offset[2] += b * Math.sqrt(1 - slope * slope);
+    const orbit = [a * Math.cos(roll) - b * slope * Math.sin(roll),
+      a * Math.sin(roll) + b * slope * Math.cos(roll), b * Math.sqrt(1 - slope * slope)];
+    for (let i = 0; i < 3; ++i) {
+      offset[i] += orbit[i];
+      material[i] += orbit[i];
+    }
   }
   const length = Math.hypot(...offset);
   const distance = Math.hypot(length, hole ? 616 : 1092);
   const direction = length > 1e-6 ? offset.map(x => x * distance / length) : [0, 0, distance];
-  return { key, offset: direction, distance };
+  return { key, offset: direction, distance, material };
 }
 
-export function projectHoles(camera, projection, aspect, time, field, universe, pixelHeight) {
-  const { position, forward, right, up } = camera;
+export function diskOrientation(key, time) {
+  const phase = tau * sample(key, 18);
+  const precession = time * (.038 + .059 * sample(key, 17)) + phase;
+  const azimuth = tau * sample(key, 15) + .32 * Math.cos(precession);
+  const tilt = Math.acos(2 * sample(key, 16) - 1) + .18 * Math.sin(precession);
+  const pole = [Math.sin(tilt) * Math.cos(azimuth), Math.sin(tilt) * Math.sin(azimuth), Math.cos(tilt)];
+  const axis = [-Math.sin(azimuth), Math.cos(azimuth), 0];
+  return { pole, axis, phase, size: 27 + 58 * sample(key, 14), temperature: sample(key, 25) };
+}
+
+export function projectHoles(camera, projection, aspect, time, field, systems, pixelHeight) {
+  const { forward, right, up } = camera;
   let count = 0;
-  for (const { key, offset, distance } of universe.survey(position, time, "blackHole")) {
+  for (const system of systems) {
+    const { key, offset, distance } = system;
     if (count === systemSlots) break;
     const divisor = distance + dot(offset, forward);
     if (divisor <= .00001 * distance) continue;
     const pick = salt => (randomInt(key, salt) & 65535) / 65535;
-    const phase = tau * pick(18);
-    const size = 27 + 58 * pick(14);
+    const { pole, axis, phase, size, temperature } = diskOrientation(key, time);
     // Apparent shadow radius as a fraction of the viewport height. A soft
     // limit at 2.2% keeps close holes from warping most of the view.
     const apparent = .25 * projection * size / distance;
@@ -123,11 +137,6 @@ export function projectHoles(camera, projection, aspect, time, field, universe, 
     if ((Math.abs(sx) - .5) * aspect >= margin || Math.abs(sy) - .5 >= margin) continue;
 
     // Parallel transport keeps a stable material longitude when viewed pole-on.
-    const precession = time * (.038 + .059 * pick(17)) + phase;
-    const azimuth = tau * pick(15) + .32 * Math.cos(precession);
-    const tilt = Math.acos(2 * pick(16) - 1) + .18 * Math.sin(precession);
-    const pole = [Math.sin(tilt) * Math.cos(azimuth), Math.sin(tilt) * Math.sin(azimuth), Math.cos(tilt)];
-    const axis = [-Math.sin(azimuth), Math.cos(azimuth), 0];
     const view = offset.map(n => n / distance);
     const transport = view.map((n, i) => (n + forward[i]) * (distance / divisor));
     const local = v => [dot(v, right) - dot(v, transport) * dot(right, view),
@@ -135,7 +144,8 @@ export function projectHoles(camera, projection, aspect, time, field, universe, 
     field.shadows.set([sx + .5, sy + .5, radius, distance], count * 4);
     field.poles.set([...local(pole), time * (58 / size)], count * 4);
     field.axes.set([...local(axis), phase], count * 4);
-    field.disks.set([pick(25), .55 + .85 * pick(26), .80 + .70 * pick(27), pick(28)], count * 4);
+    field.disks.set([temperature, .55 + .85 * pick(26), .80 + .70 * pick(27), pick(28)], count * 4);
+    system.tile = count;
     ++count;
   }
   return count;

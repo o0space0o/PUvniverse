@@ -269,10 +269,11 @@ async function cleanStaging() {
 }
 
 export class Video {
-  constructor(music,capture,show) {
+  constructor(music,capture,show,busy) {
     this.music=music;
     this.capture=capture;
     this.show=show;
+    this.busy=busy;
     this.preset=1;
     this.electron=true;
     this.opening=false;
@@ -352,6 +353,7 @@ export class Video {
 
   async start(track,config,name,preview) {
     if(this.job || !config) return;
+    if(this.busy()) return this.show("Finish the current export first");
     const job=this.job={track,opening:this.opening,electron:this.electron,label:"Preparing audio",progress:0};
     const small=track.duration*(config.bitrate+audioConfig.bitrate)/8 < 48*1024*1024;
     const staged=!preview && !small && !window.showSaveFilePicker;

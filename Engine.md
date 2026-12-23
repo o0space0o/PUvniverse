@@ -51,7 +51,7 @@ An angle θ from the view center maps to the radius `tan(θ/2) / tan(vertical fi
 
 Stars start with a thermal color calculated from the visible spectrum. [Starlight.hlsl](Shared/Starlight.hlsl) applies the optional **Colored stars** effect to individual stars and binary pairs. The default selection rate is 10%. Each selected star moves around the hue wheel at its own rate. **Color intensity** blends the effect with the thermal color. **Blue balance** shifts the distribution toward blue while retaining every hue. Pausing motion freezes the color phase.
 
-Each star has a Gaussian core, an inner glow and a wider halo. As the distance to an ordinary star or binary increases from 480 to 1,700 world units, the renderer gradually narrows the core and halo and brightens the center. The brightest nearby stars retain their four-vane diffraction patterns. The renderer integrates motion over a simulated 1/120-second shutter interval. A wider field of view reduces the footprint, and higher quality adds progressively fainter stars. **Twinkle** adds a slow shimmer and defaults to zero.
+Each star has a Gaussian core, an inner glow and a wider halo. As the distance to an ordinary star or binary increases from 480 to 1,700 world units, the renderer gradually narrows the core and halo and brightens the center. The brightest nearby stars retain their four-vane diffraction patterns. The renderer integrates motion over a simulated 1/120-second shutter interval. A wider field of view reduces the footprint, and higher quality adds progressively fainter stars. **Twinkle** adds a slow shimmer and defaults to 0.60×.
 
 Each binary uses two ordinary stars below the diffraction threshold. They orbit a common center in a fixed plane. Separation ranges from 44 to 78 world units, and Kepler's third law sets the rate from the separation to the power 1.5 and the inverse square root of a per-system total mass. The more massive member orbits closer to the barycenter and is drawn as the hotter, brighter star, while its companion stays cooler and fainter. Time is compressed to make the motion visible.
 
@@ -73,7 +73,7 @@ The meteor shader keeps a narrow, hot core inside a colored trail and limits the
 
 [Distance.hlsl](Shared/Distance.hlsl) reconstructs a world direction from each pixel using the inverse of the particle camera’s stereographic projection. An environment seed sets the galactic plane, tilt and core direction. The band wraps around the observer. Only the forward half of its own coordinate system contains the central bulge. Turbulent dust lanes attenuate the light of the bulge and the unresolved stellar populations. The point samples use an angular pixel footprint to limit flicker during motion.
 
-Two banks of gas sample density in front of and behind their centers, roughly 3,840 and 13,312 world units away. The nearer layer moves across the field more quickly in flight. Cloud motion drives the drift, while the palette, scattering, filament contrast and absorption shape their light. These are artistic scales in a generated environment.
+Two banks of gas sample density in front of and behind their centers, roughly 3,840 and 13,312 world units away. The nearer layer moves across the field more quickly in flight. The banks and the nearby particles use the same equations for gas bodies, cavities, rims and filaments. Within each bank, the cloud clock shears some smaller folds at different rates while the broad shapes remain anchored. The finest detail fades near the angular resolution limit. The palette, scattering, filament contrast and absorption shape the light. These are artistic scales in a generated environment.
 
 Both renderers generate the same four-channel 64³ noise lattice with one duplicated boundary plane per axis for trilinear filtering. It uses about 1.05 MiB of texel data. The camera wraps in double precision every 131,072 units. Integer harmonics preserve continuity across that boundary. The pass fills the existing full-resolution stellar buffer before additive stars, nearby volume extinction, lensing and post-processing. Setting both Milky Way and Distant clouds to zero skips the pass.
 
@@ -93,6 +93,14 @@ The background uses a local lens approximation. Deflection tapers between four a
 
 Disk colors come from the blackbody locus instead of a false-color palette. Distances and orbital time remain artistic choices for the flight experience.
 
+### Moving gas around systems
+
+[Cloud sites.hlsl](Shared/Cloud%20sites.hlsl) addresses particles by world cell and index. The nearest eight systems within 12,500 apparent units can sample small windows of that same material beyond the camera's normal gas range. Each window follows the system's physical position before the renderer applies viewing distance limits. Overlapping windows divide each site's weight. At Astronomical quality the eight windows add at most 64,000 sites, about 2.93 MiB. Moving a window by two lattice steps preserves the overlapping sites.
+
+[Cloud flow.hlsl](Shared/Cloud%20flow.hlsl) bends passing gas near a black hole. A seeded subset of the material narrows into a stream that winds faster as it approaches the disk. Heated particles emit more light and absorb less. Each visible disk collects the amount and direction of incoming material in one pixel of the beam buffer before the blur pass. The disk responds most strongly on the side where gas arrives. This is a procedural approximation with compressed timescales. The model samples local material over time and does not track permanent depletion or changes in black hole mass.
+
+[Binary orbit.hlsl](Shared/Binary%20orbit.hlsl) supplies both the star positions and their orbital velocity. A wind front reaches more distant gas later, so its curved wake follows earlier orbital positions. Wind strength varies by pair. Free cloud currents use the **Cloud motion** clock. The systems themselves use the orbital clock. Pausing motion freezes both clocks.
+
 ## Clouds and dust
 
 Some dense, illuminated cores carry two extra shades. A shared three-dimensional field selects these pockets so neighboring particles agree about the color. Where dense gas extends through both sides of a pocket, the shades blend farther into the surrounding gas. The moving folds use two channels of the same texture to mix colors at equal luminance. Overlapping particles add their light before dust absorption. This models the appearance of merging clouds without simulating fluid collisions.
@@ -107,7 +115,7 @@ Warped noise produces cloud bodies, cavities and narrow filaments. For cloud bod
 ρ = clamp((C(0.52 + 0.62D) + R(0.26 + 0.58F) + 0.62F)(1 − 0.80B), 0, 1)
 ```
 
-Each sample compares the field toward and away from a fixed light to estimate illumination and self-shadowing. A Henyey–Greenstein scattering term with anisotropy 0.62 brightens wisps facing that light. Nearby gas softens into a thin veil. Each site stores its field position and a fixed world tangent frame; world-anchored drift waves carry the material, and pausing freezes them. The earlier periodic clump mergers were an artistic effect and have been removed. **Dark dust** is a signed fine-tune control from -0.10 to +0.10 in 0.01 steps: 0.00 is the calibrated environment, negative thins the dust opacity and positive thickens it (the shader multiplies dust opacity by 1 + value).
+Each sample compares the field toward and away from a fixed light to estimate illumination and self-shadowing. A Henyey–Greenstein scattering term with anisotropy 0.62 brightens wisps facing that light. Nearby gas softens into a thin veil. Broad currents carry smaller eddies with them. Each site retains its original field position, orientation and pigments. **Dark dust** ranges from −0.10 to +0.10 in 0.01 steps. Both nearby and distant gas multiply the default dust opacity by 1 + value.
 
 Because sites stay fixed in the field, flying past a cloud produces real parallax and a different route reveals different clouds. Shared cells keep the same field coordinates and random seed across a rebuild, while cells entering or leaving the window are always beyond the fade radius.
 

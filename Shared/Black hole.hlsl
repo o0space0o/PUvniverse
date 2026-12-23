@@ -142,7 +142,7 @@ float2 BlackHoleDiskPattern(float phi, float lr, float h, float omega, float age
 }
 
 // Optically thin emissivity of a slim-to-moderate Keplerian accretion disk.
-float BlackHolePlasma(float3 x, float3 U, float3 V, float3 N, float time, float phase, float4 disk)
+float BlackHolePlasma(float3 x, float3 U, float3 V, float3 N, float time, float phase, float4 disk, float3 supply)
 {
     float a = dot(x, U);
     float b = dot(x, V);
@@ -192,6 +192,11 @@ float BlackHolePlasma(float3 x, float3 U, float3 V, float3 N, float time, float 
                 + 0.42 * BlackHoleKnot(phi, rho, 1.40, angleC, 3.6, 0.26);
     density += spots * (0.55 + 0.6 * warp) * (0.40 + 0.52 * disk.z);
 
+    // The brightest contact follows the incoming material's angular moment.
+    // Limit the response so an unusually dense filament preserves the shadow.
+    float contact = max(0.0, dot(float2(a, b), supply.yz) / rho);
+    density *= 1.0 + 0.16 * supply.x + 0.93 * contact * contact;
+
     // A slimmer disk has a shorter vertical column through the same emissivity.
     return radial * vertical * density * 4.0;
 }
@@ -207,6 +212,8 @@ float4 BlackHoleEmission(float2 uv)
     if (distanceToHole > 3.1) return float4(0.0, 0.0, 0.0, 0.0);
 
     float4 disk = disks[index];
+    float3 supply = ReadSupply(index);
+    supply /= 14.0 + supply.x;
     float3 U = axes[index].xyz;
     float3 N = poles[index].xyz;
     float3 V = cross(N, U);
@@ -237,7 +244,7 @@ float4 BlackHoleEmission(float2 uv)
         float radius = sqrt(r2);
         float dl = min(1.9, 0.12 * radius + 0.16 * max(radius - 1.3, 0.0));
 
-        float emissivity = BlackHolePlasma(x + v * (0.5 * dl), U, V, N, time, phase, disk);
+        float emissivity = BlackHolePlasma(x + v * (0.5 * dl), U, V, N, time, phase, disk, supply);
         if (emissivity > 0.0)
         {
             float3 mid = x + v * (0.5 * dl);
@@ -354,46 +361,16 @@ float3 LensSky(float2 uv)
         if (r2 >= 15.6025) continue;
         float r = sqrt(r2);
         float pixel = min(0.4, target.w / hole.z);
-        float2 scale = hole.z / metric;
         float2 tile = q * 0.125 + 0.5;
         float4 beam = ReadBeam(float2((float(j) + tile.x) / 32.0, tile.y));
         // Compress the brightest knots before the scene's exposure and bloom.
         // Optical depth is accumulated separately from radiance.
         float3 raw = max(beam.rgb, 0.0);
         float light = dot(raw, float3(0.2126, 0.7152, 0.0722));
-        float4 flow = disks[j];
-        float contrast = 0.08 + 0.92 * smoothstep(0.18, 1.08 + 0.25 * pixel, r);
+        float contrast = 0.015 + 0.985 * smoothstep(0.38, 1.08 + 0.25 * pixel, r);
         float mapped = contrast * 2.75 * light / (light + 0.85);
         float3 plasma = raw * (mapped / max(light, 1e-6));
         sky = sky * exp(-beam.a * resolved) + plasma * resolved;
-
-        if (r < 3.95)
-        {
-            // Shear the local luminous gas and grains into the flow. A bounded
-            // radial delay keeps filaments coherent over long observation times.
-            float3 pole = poles[j].xyz;
-            float3 diskAxis = axes[j].xyz;
-            float3 tangent = cross(pole, diskAxis);
-            float3 plane = float3(q, -dot(q, pole.xy) * pole.z / (0.06 + pole.z * pole.z));
-            float2 disk = float2(dot(plane, diskAxis), dot(plane, tangent));
-            float radius = max(length(disk), 0.001);
-            float stream = smoothstep(1.10, 1.85, r) * (1.0 - smoothstep(2.05, 3.95, radius))
-                         * (1.0 - smoothstep(3.35, 3.94, r));
-            float delay = log(max(radius, 1.0));
-            float phase = axes[j].w - 0.24 * poles[j].w - (2.4 + 2.4 * flow.w) * delay;
-            float2 spiral = float2(cos(phase), sin(phase));
-            float2 flowDirection = float2(dot(disk, float2(spiral.x, -spiral.y)), dot(disk, spiral.yx)) / radius;
-            float2 feed = (diskAxis.xy * flowDirection.x + tangent.xy * flowDirection.y) * (2.9 + radius);
-            float2 feedUv = center + feed * scale;
-            float2 edge = min(feedUv, 1.0 - feedUv) * target.xy;
-            float2 sweep = float2(-feed.y, feed.x) * float2(target.z, lensY * target.w) * (0.7 / radius);
-            float3 grains = LensFootprint(feedUv, sweep) * smoothstep(0.0, 4.0, min(edge.x, edge.y));
-            float energy = dot(grains, float3(0.21, 0.72, 0.07));
-            float density = 0.5 + 0.5 * sin(12.0 * delay + 2.0 * flowDirection.x + 0.42 * poles[j].w);
-            float3 tint = lerp(float3(0.65, 0.23, 0.09), float3(0.15, 0.39, 0.72), smoothstep(0.45, 0.92, flow.x));
-            float3 matter = (grains + tint * energy) / (0.6 + 4.0 * energy);
-            sky += matter * (stream * (0.11 + 0.48 * density * density)) * resolved;
-        }
     }
     return sky;
 }

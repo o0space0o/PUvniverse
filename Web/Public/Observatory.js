@@ -15,7 +15,7 @@ import { Viewer } from "./Viewer.js";
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId("field");
-const controlOrbits = new ControlOrbits(document.createElement("canvas"));
+const controlOrbits = new ControlOrbits();
 const main = byId("observatory");
 const particleInterface = new ParticleInterface(main);
 const titlebar = byId("titlebar");
@@ -184,7 +184,11 @@ let openingFrame;
 let musicQueued = false;
 
 const flightSwitches = new Map([...document.querySelectorAll(".toggle")].map(b=>[b.dataset.action,b]));
-const movie=new Video(particleInterface.music,()=>({camera,universe,time}),show);
+// Claim a single export slot synchronously, including file pickers and encoder setup.
+function exportBusy() {
+  return renderingStill || !!movie.job || !!guide.clip;
+}
+const movie=new Video(particleInterface.music,()=>({camera,universe,time}),show,exportBusy);
 const library=new Library(particleInterface.music,show);
 function importSettings(body,refresh) {
   choose(".puvsettings",false,async file=>{
@@ -273,7 +277,7 @@ function show(message) {
   toast.hidden = false;
   setLabel(toast.firstElementChild, message);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toast.hidden = true; }, 3600);
+  toastTimer = setTimeout(() => { toast.hidden = true; if (closed) invalidate(); }, 3600);
   invalidate();
 }
 
@@ -312,6 +316,10 @@ function setClosed(value) {
   invalidate();
 }
 
+// A suspended view only repaints on demand, including Resume button feedback.
+for (const event of ["pointerenter", "pointerleave", "pointerdown", "pointerup", "focus", "blur"])
+  byId("closed").querySelector("button").addEventListener(event, invalidate);
+
 function fullscreen() {
   const request = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
   if (request) request.catch(() => show("Full screen is unavailable in this browser."));
@@ -319,7 +327,8 @@ function fullscreen() {
 }
 
 async function save() {
-  if (!renderer || renderingStill || closed) return;
+  if (!renderer || closed) return;
+  if (exportBusy()) return show("Finish the current export first");
   renderingStill = true;
   main.classList.add("exporting");
   show("Rendering 4K still…");
@@ -376,7 +385,7 @@ const guide=new Guide(main,particleInterface,portals,settings,motion,()=>{
     controlOrbits.clear();
     syncVisibility();
   };
-},invalidate,show,()=>!!movie.job || renderingStill || !renderer);
+},invalidate,show,()=>exportBusy() || !renderer);
 
 const actions = {
   guide:()=>guide.toggle(),
@@ -455,7 +464,7 @@ function render(now, clip) {
   const clock = clip ? clip.index * 1000 * dt : undefined;
   controlOrbits.clock = clock;
   particleInterface.chillzone.demoTime = clock;
-  last = now;
+  last = closed ? undefined : now;
   if (!motion.matches) inkTime += dt;
   const move = (...bindings) => Number(bindings.some((key) => keys.has(key)));
   const forward = move("w", "arrowup") - move("s", "arrowdown");
@@ -480,14 +489,15 @@ function render(now, clip) {
     // throttled interface canvas repaint, so its motion stays perfectly smooth.
     particleInterface.frameElectron(motion.matches, clip?.dt);
   }
+  // A still or context restoration may have removed the cached scene while closed.
+  if (closed && !renderingStill && !renderer.targets) renderer.draw(camera, universe, time, settings);
   if (!renderingStill && renderer.targets) {
     const wasMoving = portals.moving;
     const viewing=viewer.active;
     const rows = viewing ? [] : portals.update(dt, motion.matches, chrome.hidden, particleInterface.transition, panels);
     if (viewing || clip || wasMoving || portals.moving || now >= inkingAt || dirty || particleInterface.transition || panels.drag) {
-      controlOrbits.draw(clock ?? now, !settings.hidden && !closed && !motion.matches);
       const { width, height } = canvas;
-      const orbits = controlOrbits.wasVisible ? controlOrbits.canvas : null;
+      const orbits = settings.hidden || closed || motion.matches ? null : controlOrbits;
       const moving = !opening && !settings.paused;
       const flight = {
         looking: Boolean(drag),
@@ -535,7 +545,7 @@ function render(now, clip) {
     }
   }
   dirty = false;
-  if (frame === undefined && !document.hidden) frame = requestAnimationFrame(draw);
+  if (!closed && !renderingStill && frame === undefined && !document.hidden) frame = requestAnimationFrame(draw);
 }
 
 canvas.addEventListener("pointerdown", (event) => {
@@ -687,9 +697,6 @@ window.addEventListener("keydown", (event) => {
 window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
 window.addEventListener("blur", () => { particleInterface.chillzone.maskHints(); keys.clear(); pointerY = -100; releaseDrag(); });
 window.addEventListener("pagehide", () => {releaseDrag();guide.stop(true);particleInterface.select("universe", true);});
-window.addEventListener("pageshow", (event) => {
-  if (event.persisted) location.reload();
-});
 chrome.addEventListener("focusin", () => keys.clear());
 document.addEventListener("fullscreenchange", () => {
   const button = document.querySelector('[data-action="fullscreen"]');
@@ -711,7 +718,7 @@ document.addEventListener("visibilitychange", () => {
   } else invalidate();
 });
 document.body.addEventListener("scroll", invalidate, { passive: true });
-new ResizeObserver(() => { controlOrbits.resize(main.clientWidth, main.clientHeight); invalidate(); }).observe(main);
+new ResizeObserver(() => { controlOrbits.clear(); invalidate(); }).observe(main);
 motion.addEventListener("change", (event) => {
   if (event.matches) {
     quietOpening = true;
@@ -740,7 +747,7 @@ function start() {
     byId("error").hidden = true;
     setSwitch("autoFlight", settings.autoFlight);
     setSwitch("paused", settings.paused);
-    controlOrbits.resize(main.clientWidth, main.clientHeight);
+    controlOrbits.clear();
     invalidate();
   } catch (error) {
     console.error(error);

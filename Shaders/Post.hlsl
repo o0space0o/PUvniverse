@@ -83,6 +83,11 @@ float4 ReadBeam(float2 uv)
     return HoleBlur.SampleLevel(LinearClamp, uv, 0);
 }
 
+float3 ReadSupply(int index)
+{
+    return SourceA.Load(int3(index, 0, 0)).rgb;
+}
+
 #include "../Shared/Black hole.hlsl"
 
 float4 CompositePS(FullscreenVaryings i) : SV_Target

@@ -374,6 +374,7 @@ namespace star
         ClearTargetCacheIfNeeded(rt);
         if(movie_.worker.valid() && movie_.worker.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             auto result=movie_.worker.get();
+            movie_.completed=movie_.total=0;
             ShowToast(result.empty()?L"MP4 saved":result,result.empty());
         }
         BeginFrame(frame, settings);
@@ -1872,7 +1873,8 @@ namespace star
 
     void Interface::BeginMovie(const Settings& settings,const Camera& camera,const Universe& universe,double time,bool preview,bool cpu)
     {
-        if(movie_.worker.valid() || !music_.Count()) return;
+        if(ExportActive()) { ShowToast(L"Finish the current export first",false);return; }
+        if(!music_.Count()) return;
         const int index=movie_.selected>=0 && movie_.selected<music_.Count()?movie_.selected:music_.Index();
         auto track=music_.At(index);
         if(!track.resource && track.path.empty()) { ShowToast(L"Relink the song in Music first",false);return; }

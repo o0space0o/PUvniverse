@@ -137,11 +137,10 @@ namespace star
             }
             factory->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER);
 
-            ComPtr<IDXGISwapChain2> swapChain2;
-            if (SUCCEEDED(swapChain_.As(&swapChain2)))
-            {
-                swapChain2->SetMaximumFrameLatency(1);
-            }
+            // This swap chain is not waitable. Limit the render queue on
+            // the DXGI device so the driver cannot queue several full frames.
+            ComPtr<IDXGIDevice1> queue;
+            if (SUCCEEDED(device_.As(&queue))) queue->SetMaximumFrameLatency(1);
 
             hr = swapChain_->GetBuffer(0, IID_PPV_ARGS(&backBuffer_));
             if (FAILED(hr)) { error = FormatError(L"Back buffer access", hr); return false; }

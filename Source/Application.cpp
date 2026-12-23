@@ -1,5 +1,6 @@
 #include "Application.h"
 
+#include "Memory budget.h"
 #include "Resources.h"
 
 #include <dwmapi.h>
@@ -55,6 +56,24 @@ namespace star
     int Application::Run(HINSTANCE instance, int showCommand, bool cpuRendering)
     {
         instance_ = instance;
+
+        // Keep the handle alive until shutdown, including across simultaneous
+        // launches of the two architectures in the same Windows session.
+        const HANDLE guard = CreateMutexW(nullptr, FALSE, L"Local\\PUvniverse observatory");
+        const DWORD status = GetLastError();
+        if (!guard || status == ERROR_ALREADY_EXISTS)
+        {
+            if (HWND existing = FindWindowW(kWindowClass, nullptr))
+            {
+                if (IsIconic(existing)) ShowWindowAsync(existing, SW_RESTORE);
+                SetForegroundWindow(existing);
+            }
+            else if (!guard)
+                MessageBoxW(nullptr, L"Could not check for another copy of PUvniverse.", kWindowTitle, MB_OK | MB_ICONERROR);
+            if (guard) CloseHandle(guard);
+            return guard ? 0 : 1;
+        }
+        struct Session { HANDLE handle; ~Session() { CloseHandle(handle); } } session{guard};
 
         std::wstring error;
         if (!CreateMainWindow(showCommand, error))
@@ -146,6 +165,11 @@ namespace star
         const uint32_t width = static_cast<uint32_t>(std::max<LONG>(1, client.right - client.left));
         const uint32_t height = static_cast<uint32_t>(std::max<LONG>(1, client.bottom - client.top));
 
+        if (!MemoryAvailable(SurfaceMemory(width, height) + 128 * MiB))
+        {
+            error = L"Close other apps and try again. PUvniverse needs enough memory to leave 2 GiB available.";
+            return false;
+        }
         ApplyDpi(LayoutScale(static_cast<float>(GetDpiForWindow(window_)) / 96.0f, width, height));
 
         if (cpuRendering) settings_.quality = Quality::high;
@@ -194,6 +218,7 @@ namespace star
                 DispatchMessageW(&message);
             }
             if (!running_) break;
+            if (!CheckMemory()) break;
 
             if (IsIconic(window_))
             {
@@ -202,7 +227,7 @@ namespace star
                     MsgWaitForMultipleObjectsEx(0, nullptr, 80, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
                     ui_.UpdateBackgroundMusic();
                 }
-                else WaitMessage();
+                else MsgWaitForMultipleObjectsEx(0, nullptr, 1000, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
                 QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&lastCounter_));
                 continue;
             }
@@ -225,6 +250,35 @@ namespace star
                 ProcessActions(ui_.ConsumeActions());
             }
         }
+    }
+
+    bool Application::CheckMemory(uint64_t extra)
+    {
+        const auto now = GetTickCount64();
+        if (!extra && now < nextMemoryCheck_) return true;
+        nextMemoryCheck_ = now + 250;
+        if (MemoryAvailable(extra)) return true;
+
+        // Stop submission before the modal loop, release the HDR layers and
+        // keep the camera, settings and playlist for a successful retry.
+        systemsReady_ = false;
+        renderer_.ReleaseWindowTargets(graphics_);
+        graphics_.Context()->Flush();
+        const auto required = std::max(extra, SurfaceMemory(graphics_.Width(), graphics_.Height()));
+        do {
+            const int choice = MessageBoxW(window_,
+                L"Rendering paused to keep 2 GiB of RAM available.\n\nClose other apps and choose Retry to continue, or Cancel to exit PUvniverse.",
+                kWindowTitle, MB_RETRYCANCEL | MB_ICONWARNING);
+            if (choice != IDRETRY || !window_)
+            {
+                running_ = false;
+                if (window_) DestroyWindow(window_);
+                return false;
+            }
+        } while (!MemoryAvailable(required));
+        systemsReady_ = true;
+        QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&lastCounter_));
+        return true;
     }
 
     void Application::UpdateSimulation(float deltaTime)
@@ -266,6 +320,7 @@ namespace star
     void Application::RenderOnce()
     {
         if (!systemsReady_ || graphics_.Width() == 0 || graphics_.Height() == 0) return;
+        if (!CheckMemory(renderer_.FrameAllocation(graphics_, settings_))) return;
 
         std::wstring error;
         if (!renderer_.RenderFrame(graphics_, settings_, camera_, universe_, static_cast<float>(universeTime_), error))
@@ -304,10 +359,15 @@ namespace star
 
     void Application::ProcessActions(uint32_t actions)
     {
-        if (actions & uiActionRecordGuide)
-            ui_.BeginGuideClip(settings_,camera_,universe_,universeTime_,graphics_.CpuRendering());
-        if(actions & (uiActionVideo|uiActionPreview))
-            ui_.BeginMovie(settings_,camera_,universe_,universeTime_,(actions & uiActionPreview)!=0,graphics_.CpuRendering());
+        if (actions & (uiActionRecordGuide | uiActionVideo | uiActionPreview))
+        {
+            if (!MemoryAvailable(videoHeadroom))
+                ui_.ShowToast(L"Free more memory before exporting 4K video", false);
+            else if (actions & uiActionRecordGuide)
+                ui_.BeginGuideClip(settings_,camera_,universe_,universeTime_,graphics_.CpuRendering());
+            else
+                ui_.BeginMovie(settings_,camera_,universe_,universeTime_,(actions & uiActionPreview)!=0,graphics_.CpuRendering());
+        }
         if(actions & (uiActionNewSky|uiActionSaveSky|uiActionLoadSky)) {
             struct Sky {DWORD particles,regions;float pairs,holes;};
             Sky sky{DWORD(universe_.ParticleSeed()),universe_.RegionSeed(),universe_.pairs,universe_.holes};
@@ -358,6 +418,8 @@ namespace star
 
     void Application::RequestStill()
     {
+        if (ui_.ExportActive()) return ui_.ShowToast(L"Finish the current export first", false);
+        if (!MemoryAvailable(448 * MiB)) return ui_.ShowToast(L"Free more memory before capturing a 4K image", false);
         std::wstring savedPath;
         std::wstring error;
         if (renderer_.RenderStill(graphics_, settings_, camera_, universe_, static_cast<float>(universeTime_),
@@ -607,6 +669,8 @@ namespace star
         if (!systemsReady_ || width == 0 || height == 0) return;
         ApplyDpi(LayoutScale(static_cast<float>(GetDpiForWindow(window_)) / 96.0f, width, height));
         if (width == graphics_.Width() && height == graphics_.Height()) return;
+        if (!CheckMemory(SurfaceMemory(width, height))) return;
+        renderer_.ReleaseWindowTargets(graphics_);
         ui_.ReleaseTarget();
         if (!graphics_.Resize(width, height))
         {
