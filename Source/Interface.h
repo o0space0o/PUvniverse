@@ -76,7 +76,7 @@ namespace star
         void BeginMovie(const Settings&,const Camera&,const Universe&,double,bool,bool);
         bool MusicPlaying() const { return music_.Playing(); }
         void UpdateBackgroundMusic() { music_.Update(0.08f, false); }
-        bool HandleText(UINT message, WPARAM key, Settings&);
+        bool HandleText(UINT message, WPARAM key, Settings&, bool repeated);
         bool PanelMouse(UINT message, WPARAM keys, LPARAM coordinates);
         void ReleaseTarget();
         void Shutdown();
@@ -134,7 +134,7 @@ namespace star
         static constexpr int kIdBlackHole = 14;
         static constexpr int kIdQuality = 21;
         static constexpr int kQualityCount = int(Quality::adaptive) + 1;
-        static constexpr float kQualityEdge = 40.0f;
+        static constexpr bool IsQuality(int id) { return id >= kIdQuality && id < kIdQuality + kQualityCount; }
         static constexpr int kIdSpeed = 30;
         static constexpr int kIdFieldOfView = 31;
         static constexpr int kIdDensity = 40;
@@ -251,7 +251,6 @@ namespace star
         void DrawSlider(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, int id, float x, float y, float width,
             const wchar_t* label, const std::wstring& valueText, float normalized, bool accentWarm);
         void DrawQuality(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const Settings& settings, float deltaTime);
-        static void CycleQuality(Settings& settings, int step);
         void DrawSegmented(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* const* labels, int count, int selected, float deltaTime, float opacity, bool active=true);
         void DrawToggle(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* label, bool enabled, float deltaTime, float opacity);
         void DrawButton(Graphics& graphics, ID2D1RenderTarget* rt, int id, const D2D1_RECT_F& rect, const wchar_t* label, bool primary, int icon, float opacity);
@@ -280,6 +279,7 @@ namespace star
         void StrokeRounded(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, float radius, const D2D1_COLOR_F& color, float width = 1.0f);
         void DrawSeparator(ID2D1RenderTarget* rt, float x0, float x1, float y);
         void DrawText(ID2D1RenderTarget* rt, const wchar_t* text, IDWriteTextFormat* format, const D2D1_RECT_F& rect, uint32_t rgb, float alpha = 1.0f);
+        void DrawOutlinedText(ID2D1RenderTarget*, IDWriteTextLayout*, D2D1_POINT_2F origin, uint32_t rgb, float alpha, float radius);
         void MeasureText(Graphics& graphics, const wchar_t* text, IDWriteTextFormat* format, float maxWidth, float& width, float& height) const;
 
         // Vector artwork
@@ -318,6 +318,7 @@ namespace star
         Microsoft::WRL::ComPtr<IDWriteTextFormat> ghostFormat_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> toastFormat_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> tooltipFormat_;
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> repeatLabels_[3];
 
         std::vector<Widget> widgets_;
         std::vector<D2D1_RECT_F> chromeRects_;

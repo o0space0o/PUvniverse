@@ -31,7 +31,7 @@ Hold a menu’s grip until arrows appear, then drag to reposition it. Minimize h
 
 ## Rendering
 
-The WebGL 2 renderer follows the [Windows engine](../Engine.md) for stars, gas, dust, meteors, binary stars and black holes. **Adaptive** particle quality adjusts detail with frame times. Use the arrows beside its name for a fixed preset. The separate **Adaptive** palette follows the colors of each sector. The particle menus adjust to bright backgrounds. Frame rate and individual pixels can vary by graphics driver and display.
+The WebGL 2 renderer follows the [Windows engine](../Engine.md) for stars, gas, dust, meteors, binary stars and black holes. **Adaptive** particle quality adjusts detail with frame times. Select **High**, **Ultra** or **Astronomical** directly for a fixed level. The separate **Adaptive** palette follows the colors of each sector. The particle menus adjust to bright backgrounds. Frame rate and individual pixels can vary by graphics driver and display.
 
 The particle interface uses a local copy of [Oxanium](https://github.com/google/fonts/tree/main/ofl/oxanium) by Severin Meyer, distributed with its [SIL Open Font License](Public/Oxanium%20license.txt).
 

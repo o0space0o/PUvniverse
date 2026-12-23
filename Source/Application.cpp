@@ -771,7 +771,7 @@ namespace star
             message == WM_KEYDOWN || message == WM_CHAR || message == WM_CONTEXTMENU)) return 0;
         if (message==WM_KEYDOWN && wParam==VK_F11 && lParam==0x5055) { ToggleFullscreen(); return 0; }
         if (message==WM_KEYDOWN && (lParam & 0x40000000) && wParam=='M') return 0;
-        if (ui_.HandleText(message,wParam,settings_)) return 0;
+        if (ui_.HandleText(message,wParam,settings_,(lParam & 0x40000000) != 0)) return 0;
         if (!lookDragging_ && !uiCaptured_ && (message == WM_MOUSEMOVE || message == WM_LBUTTONDOWN ||
             message == WM_LBUTTONUP || message == WM_MOUSEWHEEL))
         {

@@ -11,6 +11,7 @@ import encounters from "./Shared/Encounters.js";
 import binaryOrbit from "./Shared/Binary%20orbit.js";
 import blackHoleShader from "./Shared/Black%20hole.js";
 import electronShader from "./Shared/Electron.js";
+import interfaceParticles from "./Shared/Interface%20particles.js";
 
 // WebGL 2 port of the desktop particle, atlas, and post-processing shaders.
 
@@ -1411,6 +1412,7 @@ vec4 FinalPS(FullscreenVaryings i)
 ${blackHoleShader}
 ${portalShader}
 ${electronShader}
+${interfaceParticles}
 // The particle composite from Shaders/Interface.hlsl, using the browser's
 // bottom-left texture coordinates and the same premultiplied interface mask.
 vec4 InterfaceAt(vec2 position)
@@ -1435,9 +1437,8 @@ vec3 ParticleInterface(vec3 scene)
     if (all(greaterThanEqual(position, menuBounds.xy)) && all(lessThan(position, menuBounds.zw))) return scene;
     for(int i=0;i<3;++i)
         if(all(greaterThanEqual(position,moving[i].xy)) && all(lessThan(position,moving[i].zw)) && (i!=2 || !pinned(position))) return scene;
-    float pitch = max(1.55, 1.60 * interfaceFrame.x);
-    vec2 cell = floor(position / pitch);
-    vec2 anchor = (cell + 0.5) * pitch;
+    float pitch = clamp(1.72 * interfaceFrame.x, 1.6, 3.2);
+    vec2 anchor = InterfaceAnchor(position, pitch);
     vec4 pixel = InterfaceAt(position);
     vec4 inkSample = InterfaceAt(anchor);
     bool electron = all(greaterThanEqual(position, electronBounds.xy)) && all(lessThan(position, electronBounds.zw));
@@ -1451,16 +1452,14 @@ vec3 ParticleInterface(vec3 scene)
     if (interfaceFrame.y < 0.0 || (pixel.a == 0.0 && inkSample.a == 0.0 && position.y >= 48.0 * interfaceFrame.x)) return scene;
 
     float coverage = smoothstep(0.96, 1.0, pixel.a);
-    float phase = Hash21(cell) * 6.2831853 + interfaceFrame.y * 2.5 * (1.0 - coverage);
-    vec2 offset = vec2(cos(phase), sin(phase)) * pitch * 0.10;
     vec3 backdrop = mix(scene, vec3(0.026, 0.040, 0.075), coverage);
     const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
     float ink = dot(inkSample.rgb, luma) / max(inkSample.a, 0.001);
     float glyph = smoothstep(0.21, 0.54, ink);
     float pixelInk = dot(pixel.rgb, luma) / max(pixel.a, 0.001);
     vec4 darkBed = pixel * (1.0 - smoothstep(0.20, 0.45, pixelInk)) * 0.86;
-    vec2 distanceFromCenter = abs(position - anchor - offset);
-    float footprint = 1.0 - smoothstep(pitch * 0.29, pitch * 0.54, max(distanceFromCenter.x, distanceFromCenter.y));
+    float footprint = InterfaceGrain(position, anchor, pitch, Hash21(anchor),
+        interfaceFrame.y, coverage, max(ink, pixelInk));
     for(int i=0;i<12;i++) {
         vec4 rect=gridRects[i];
         if(rect.z<=0.) break;
@@ -1482,15 +1481,15 @@ vec3 ParticleInterface(vec3 scene)
     float adapt = underGlass * smoothstep(0.002,0.047,light*(0.75+0.45*postParams.y));
     float peak = underGlass * smoothstep(0.14,0.98,glare);
     backdrop /= 1.0 + 1.85*peak + adapt*(0.64+0.82*peak);
+    if (position.y < 48.0 * interfaceFrame.x && pixel.a < 1.0) {
+        float radius = max(0.9, interfaceFrame.x * 0.90);
+        vec2 x = vec2(radius, radius), y = vec2(radius, -radius);
+        vec3 neighbor = max(max(InterfaceAt(position + x).rgb, InterfaceAt(position - x).rgb),
+            max(InterfaceAt(position + y).rgb, InterfaceAt(position - y).rgb));
+        backdrop = TitleBackdrop(backdrop, neighbor, footprint);
+    }
     vec3 background = backdrop * (1.0 - darkBed.a) + darkBed.rgb;
     float brightness = dot(background, luma);
-    if (position.y < 48.0 * interfaceFrame.x && pixel.a < 0.45) {
-        vec3 neighbor = max(max(InterfaceAt(position + vec2(1, 0)).rgb, InterfaceAt(position - vec2(1, 0)).rgb),
-            max(InterfaceAt(position + vec2(0, 1)).rgb, InterfaceAt(position - vec2(0, 1)).rgb));
-        float halo = saturate(dot(neighbor, luma) - dot(pixel.rgb, luma)) * 0.64;
-        vec3 opposite = mix(vec3(0.02, 0.03, 0.07), vec3(0.84, 0.89, 0.99), smoothstep(0.50, 0.75, brightness));
-        background = mix(background, opposite, halo);
-    }
 
     vec3 inkColor = inkSample.rgb / max(inkSample.a, 0.001);
     vec3 readable = mix(inkColor, vec3(0.055, 0.074, 0.13), smoothstep(0.50, 0.75, brightness));
@@ -1502,8 +1501,7 @@ vec3 ParticleInterface(vec3 scene)
     vec3 lightInk = max(pixelColor, vec3(0.65, 0.72, 0.86) + adapt * vec3(0.14, 0.11, 0.08));
     vec3 highContrast = mix(lightInk, vec3(0.055, 0.074, 0.13), smoothstep(0.55, 0.78, brightness));
     vec3 pixelParticle = mix(pixelColor, highContrast, fine * max(0.58 + 0.20 * edge, smoothstep(0.40, 0.68, brightness)));
-    vec3 fineParticles = mix(backdrop, pixelParticle, saturate(pixel.a));
-    vec3 result = mix(particles, fineParticles, saturate(0.24 + 0.39 * fine + 0.29 * edge));
+    vec3 result = InterfaceInk(particles, backdrop, pixelParticle, pixel, fine, edge, footprint);
     if(position.y<48.0*interfaceFrame.x) return result;
     result = PortalLight(result, position/interfaceFrame.x, portalRows[0], interfaceFrame.y, 4.0);
     result = PortalLight(result, position/interfaceFrame.x, portalRows[1], interfaceFrame.y, 5.0);

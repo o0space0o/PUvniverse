@@ -12,7 +12,7 @@ PUV_STEP(Music, 0, none, "Playback", "Use previous, play, next and repeat below 
 PUV_SECTION(Electron)
 PUV_STEP(Video, 0, none, "Frame a music video", "Choose a song, toggle the electron and Big Bang, then choose Low, Medium or High.")
 PUV_STEP(Video, 0, none, "Export locally", "Preview three seconds, check the size and export the song as a 4K MP4. Cancel stops the job.")
-PUV_STEP(Sky, 0, none, "Particle quality", "Adaptive balances detail for smooth flight. Use the arrows or click the name to cycle modes. F12 saves a 4K image.")
+PUV_STEP(Sky, 0, none, "Particle quality", "Choose any of the four modes directly. The checkmark shows your choice. Adaptive adjusts detail for smooth flight.")
 PUV_STEP(Sky, 0, density, "Volumetric density", "Make the cloud layers lighter or denser.")
 PUV_STEP(Sky, 0, stars, "Star richness", "Change the density of stars in the field.")
 PUV_STEP(Colors, 0, palette, "Palette", "Adaptive blends several colors within each cloud field. The regional tint changes as you fly.")

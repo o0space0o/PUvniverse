@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <dwrite_1.h>
 #include <numbers>
 #include <shlwapi.h>
 #include <commdlg.h>
@@ -30,7 +31,7 @@ namespace star
 
         constexpr float kControlOrbitDuration = 0.80f;
         constexpr float kRightWidth = 308.0f;
-        constexpr float kUniversePanelHeight = 452.0f;
+        constexpr float kUniversePanelHeight = 507.0f;
         enum Menu { Home, CameraPage, MusicPage, ElectronPage, VideoPage, ColorsPage, StarsPage, CloudsPage, OpticsPage, UniversePage };
         const wchar_t* const pageNames[] = {L"", L"Camera", L"Music", L"Electron", L"Video", L"Colors", L"Stars", L"Clouds", L"Optics", L"Universe"};
         constexpr int OptionLeaf(int page, int position)
@@ -219,6 +220,18 @@ namespace star
             error = L"DirectWrite text format creation failed.";
             return false;
         }
+        // Shape these short labels once. Their contours reuse the same glyph positions.
+        constexpr const wchar_t* labels[] = {L"Off", L"One", L"All"};
+        for (size_t i = 0; i < std::size(labels); ++i) {
+            ComPtr<IDWriteTextLayout1> layout;
+            if (FAILED(graphics.DWriteFactory()->CreateTextLayout(labels[i], 3, buttonFormat_.Get(),
+                    29.f, 20.f, &repeatLabels_[i])) ||
+                FAILED(repeatLabels_[i].As(&layout)) ||
+                FAILED(layout->SetCharacterSpacing(.45f, .45f, 0.f, {0, 3}))) {
+                error = L"Music repeat label creation failed.";
+                return false;
+            }
+        }
         return true;
     }
 
@@ -248,6 +261,7 @@ namespace star
         smallFormat_.Reset();
         keyFormat_.Reset();
         segmentFormat_.Reset();
+        for (auto& label : repeatLabels_) label.Reset();
         buttonFormat_.Reset();
         ghostFormat_.Reset();
         toastFormat_.Reset();
@@ -304,9 +318,33 @@ namespace star
 
     void Interface::DrawText(ID2D1RenderTarget* rt, const wchar_t* text, IDWriteTextFormat* format, const D2D1_RECT_F& rect, uint32_t rgb, float alpha)
     {
-        ID2D1SolidColorBrush* brush = ColorBrush(rt, rgb, alpha);
-        if (!brush || !format) return;
-        rt->DrawTextW(text, static_cast<UINT32>(wcslen(text)), format, rect, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        if (!format || !text || !*text || alpha <= 0 || rect.right <= rect.left || rect.bottom <= rect.top) return;
+        ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(graphics_->DWriteFactory()->CreateTextLayout(text, static_cast<UINT32>(wcslen(text)), format,
+            rect.right - rect.left, rect.bottom - rect.top, &layout))) return;
+        const float radius = format == brandFormat_.Get() || format == panelTitleFormat_.Get() ? 1.2f : .95f;
+        DrawOutlinedText(rt, layout.Get(), {rect.left, rect.top}, rgb, alpha, radius);
+    }
+
+    void Interface::DrawOutlinedText(ID2D1RenderTarget* rt, IDWriteTextLayout* layout, D2D1_POINT_2F origin,
+        uint32_t rgb, float alpha, float radius)
+    {
+        // Shape once. Offset the same glyphs in the mask so the contour follows
+        // the letters through DPI changes and particle transitions.
+        const auto options = static_cast<D2D1_DRAW_TEXT_OPTIONS>(D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
+        if (auto* black = ColorBrush(rt, 0x000000, alpha * alpha)) {
+            constexpr D2D1_POINT_2F offsets[] = {
+                {-1, 0}, {1, 0}, {0, -1}, {0, 1},
+                {-.707f, -.707f}, {.707f, -.707f}, {-.707f, .707f}, {.707f, .707f}
+            };
+            const int count = radius > 1 ? 8 : 4;
+            for (int i = 0; i < count; ++i) {
+                const auto p = offsets[i];
+                rt->DrawTextLayout({origin.x + radius * p.x, origin.y + radius * p.y}, layout, black, options);
+            }
+        }
+        if (auto* fill = ColorBrush(rt, rgb, alpha))
+            rt->DrawTextLayout(origin, layout, fill, options);
     }
 
     void Interface::MeasureText(Graphics& graphics, const wchar_t* text, IDWriteTextFormat* format, float maxWidth, float& width, float& height) const
@@ -467,11 +505,8 @@ namespace star
             if (!Guiding() && !startingGuide_) DrawTooltip(graphics,rt,settings.overlayOpacity);
 
             if(quick_) DrawQuick(rt,settings);
-            if(const auto* active=FindWidget(keyFocus_)) {
-                if(active->id==kIdQuality)
-                    StrokeRounded(rt,Inset(active->rect,kQualityEdge+2,2),20,Rgba(kCyan,.95f),1.35f);
-                else StrokeRounded(rt,Inset(active->rect,1,1),8,Rgba(kCyan,.85f),1.3f);
-            }
+            if(const auto* active=FindWidget(keyFocus_))
+                StrokeRounded(rt,Inset(active->rect,1,1),8,Rgba(kCyan,.85f),1.3f);
         }
 
         if (chillzone_.Permission() != Chillzone::Device::none) DrawPermission(rt);
@@ -1265,63 +1300,153 @@ namespace star
 
     void Interface::DrawQuality(ID2D1RenderTarget* rt, const D2D1_RECT_F& rect, const Settings& settings, float deltaTime)
     {
-        // A single button changes quality only on release. The inner render tier stays private.
-        AddWidget(kIdQuality, WidgetType::button, rect);
-        constexpr uint32_t accents[kQualityCount] = { 0x85CEFF, 0xC59BFF, 0xFFCF88, 0x68F4E3 };
-        constexpr uint32_t companions[kQualityCount] = { 0x568AFF, 0x8778FF, 0xFF895A, 0xA585FF };
-        const int selected = int(settings.quality);
-        const float position = Animate(kIdQuality, float(selected), deltaTime);
-        const float half = (rect.right - rect.left) * .5f;
-        const float cx = rect.left + half, cy = rect.top + 24;
-        const bool hot = hotId_ == kIdQuality && Contains(rect, pointX_, pointY_);
-        const int direction = pointX_ < rect.left + kQualityEdge ? -1 : pointX_ >= rect.right - kQualityEdge ? 1 : 0;
-        const bool pressed = hot && capturedId_ == kIdQuality;
-        const auto accent = accents[selected];
-        const auto capsule = Inset(rect, .5f, .5f);
-        FillRounded(rt, capsule, 23.5f, Rgba(0x0A1836, .72f * settings.overlayOpacity));
-        StrokeRounded(rt, capsule, 23.5f, Rgba(accent, .4f));
-        if (hot && !direction)
-            FillRounded(rt, Inset(rect, kQualityEdge, 3), 21, Rgba(accent, pressed ? .20f : .09f));
-        DrawText(rt, GetQualityProfile(settings.quality).label, buttonFormat_.Get(),
-            {cx - 50, rect.top + 5, cx + 50, rect.top + 29}, 0xFFFFFF);
-
-        const auto dot = [&](D2D1_POINT_2F point, float radius, uint32_t color, float alpha = 1.0f) {
+        constexpr float gap = 6;
+        constexpr float pi = std::numbers::pi_v<float>, tau = 2 * pi;
+        const float width = (rect.right - rect.left - gap) * .5f;
+        const float height = (rect.bottom - rect.top - gap) * .5f;
+        const auto dot = [&](float x, float y, float radius, uint32_t color, float alpha = 1.f) {
             if (auto* brush = ColorBrush(rt, color, alpha))
-                rt->FillEllipse(D2D1::Ellipse(point, radius, radius), brush);
+                rt->FillEllipse(D2D1::Ellipse({x, y}, radius, radius), brush);
         };
-        for (const float d : {-1.f, 1.f})
-        {
-            const auto tint = d < 0 ? accent : companions[selected];
-            const float x = cx + d * (half - 20);
-            const bool lit = hot && direction == d;
-            dot({x, cy}, 13, tint, lit ? (pressed ? .45f : .27f) : .12f);
-            if (auto* brush = ColorBrush(rt, lit ? 0xFFFFFF : 0xC4E6FF))
-                for (const float offset : {-5.f, 5.f})
-                    rt->DrawLine({x - d * 2.7f, cy + offset}, {x + d * 2.7f, cy}, brush, 1.65f, roundStroke_.Get());
 
-            for (int lane = 0; lane < 2; ++lane)
+        for (int i = 0; i < kQualityCount; ++i)
+        {
+            const int id = kIdQuality + i;
+            const float x = rect.left + (i % 2) * (width + gap);
+            const float y = rect.top + (i / 2) * (height + gap);
+            const D2D1_RECT_F bounds{x, y, x + width, y + height};
+            AddWidget(id, WidgetType::button, bounds);
+            const bool active = settings.quality == Quality(i);
+            const bool hot = hotId_ == id && Contains(bounds, pointX_, pointY_);
+            const bool pressed = hot && capturedId_ == id;
+            const float light = Animate(id, active ? 1.f : 0.f, deltaTime);
+            const float bloom = active ? 1.f - light : 0.f;
+            constexpr uint32_t accents[kQualityCount] = {0x80DFFF, 0xBD8DFF, 0xFFCA78, 0x65F6EE};
+            const auto accent = accents[i];
+            const auto tile = Inset(bounds, .6f, .6f);
+            FillRounded(rt, tile, 10, Rgba(0x08142E, .76f * settings.overlayOpacity));
+            if (hot) FillRounded(rt, tile, 10, Rgba(accent, pressed ? .19f : .09f));
+            if (active) FillRounded(rt, tile, 10, Rgba(0x0F9B9B, .20f + .18f * bloom));
+            StrokeRounded(rt, tile, 10, active ? Rgba(0x60FFF2, .95f) : Rgba(0xA8BDF5, hot ? .72f : .45f));
+
+            const float cx = x + (i == int(Quality::astronomical) ? 20 : 22);
+            const float cy = y + height * .5f;
+            const float t = particleTime_;
+            const auto glint = [&](float px, float py, uint32_t color) {
+                dot(px, py, 3.3f, color, .22f);
+                dot(px, py, 2.1f, color, .48f);
+                dot(px, py, 1.4f, 0xFFFFFF);
+            };
+            if (i == int(Quality::astronomical))
             {
-                const auto orbit = [&](float u, float arc) {
-                    return D2D1::Point2F(cx + d * (50 + u * (half - 90)),
-                        cy + d * ((lane ? -7.f : 7.f) * arc + (u - .5f) * 8));
-                };
-                for (int j = 0; j < 28; ++j)
+                // A fixed Fibonacci sphere keeps every fleck attached to its orbit.
+                constexpr int count = 110;
+                const float c = std::cos(t * .29f), s = std::sin(t * .29f);
+                for (int j = 0; j < count; ++j)
                 {
-                    const float u = j / 27.f, arc = std::sin(u * std::numbers::pi_v<float>);
-                    dot(orbit(u, arc), .7f, tint, .24f + .38f * arc);
+                    const float v = (j * 2 + 1) / float(count) - 1;
+                    const float radius = std::sqrt(1 - v * v);
+                    const float angle = j * 2.39996323f;
+                    const float u = radius * std::cos(angle), z = radius * std::sin(angle);
+                    const float depth = .5f + .5f * (z * c - u * s);
+                    const float px = cx + 15 * (u * c + z * s), py = cy + 15 * v;
+                    dot(px, py, .47f + .37f * depth, accent, .30f + .67f * depth);
+                    if (j % 29 == 8) {
+                        dot(px, py, 2.6f, accent, .24f * depth);
+                        dot(px, py, 1.1f, 0xFFF2DA, .66f + .34f * depth);
+                    }
                 }
-                const float u = .5f + .46f * std::sin(particleTime_ * 1.35f + lane * 2 + d * .8f + position * .7f);
-                const auto light = orbit(u, std::sin(u * std::numbers::pi_v<float>));
-                dot(light, 3.3f, tint, .28f);
-                dot(light, 1.3f, kInk);
+            }
+            else
+            {
+                const bool ultra = i == int(Quality::ultra), adaptive = i == int(Quality::adaptive);
+                const int lanes = adaptive ? 3 : ultra ? 2 : 1;
+                const float rx = ultra ? 17.f : adaptive ? 16.5f : 16.f;
+                const float ry = ultra ? 5.4f : adaptive ? 6.2f : 5.f;
+                for (int lane = 0; lane < lanes; ++lane)
+                {
+                    const float direction = lane == 1 ? -1.f : 1.f;
+                    const float tilt = lane == 2 ? pi / 2 : direction * (adaptive ? .5f : ultra ? .44f : .35f);
+                    const float phase = direction * t * (.95f + .24f * lane) + lane * 2.1f + .9f;
+                    const uint32_t color = adaptive && lane ? (lane == 1 ? 0x58D7FF : 0x648FFF) : accent;
+                    const float c = std::cos(tilt), s = std::sin(tilt);
+                    const auto orbit = [&](float angle) {
+                        const float u = rx * std::cos(angle), v = ry * std::sin(angle);
+                        return D2D1::Point2F(cx + u * c - v * s, cy + u * s + v * c);
+                    };
+                    for (int j = 0; j < 48; ++j)
+                    {
+                        const float angle = tau * j / 48;
+                        const float shine = .5f + .5f * std::cos(angle - phase);
+                        const auto p = orbit(angle);
+                        dot(p.x, p.y, .6f + .25f * shine, color, .32f + .64f * shine);
+                    }
+                    const auto head = orbit(phase);
+                    glint(head.x, head.y, color);
+                }
+                dot(cx, cy, 5 + 2 * bloom, accent, adaptive ? .22f : .11f);
+                glint(cx, cy, adaptive ? 0x939CFF : accent);
+            }
+            DrawText(rt, GetQualityProfile(Quality(i)).label, segmentFormat_.Get(),
+                {x + 38, y, bounds.right - 4, bounds.bottom}, 0xFFFFFF);
+            if (!active) continue;
+
+            // Trace the upper and right edges, then mirror them for the second half lap.
+            constexpr uint32_t mint = 0x60FFF2;
+            constexpr float radius = 10, corner = pi * radius * .5f;
+            const float wide = tile.right - tile.left - 2 * radius;
+            const float tall = tile.bottom - tile.top - 2 * radius;
+            const float half = wide + tall + 2 * corner;
+            const auto rim = [&](float distance) {
+                const bool opposite = distance >= half;
+                float d = opposite ? distance - half : distance;
+                float px, py;
+                if (d < wide) {
+                    px = tile.left + radius + d;
+                    py = tile.top;
+                } else if (d < wide + corner) {
+                    const float a = (d - wide) / radius;
+                    px = tile.right - radius + radius * std::sin(a);
+                    py = tile.top + radius - radius * std::cos(a);
+                } else if (d < wide + corner + tall) {
+                    px = tile.right;
+                    py = tile.top + radius + d - wide - corner;
+                } else {
+                    const float a = (d - wide - corner - tall) / radius;
+                    px = tile.right - radius + radius * std::cos(a);
+                    py = tile.bottom - radius + radius * std::sin(a);
+                }
+                return D2D1::Point2F(opposite ? tile.left + tile.right - px : px,
+                                    opposite ? tile.top + tile.bottom - py : py);
+            };
+            StrokeRounded(rt, Inset(tile, 1, 1), 9, Rgba(mint, .13f + .29f * bloom), 2 + 3 * bloom);
+            for (int j = 0; j < 136; ++j)
+            {
+                const auto p = rim(2 * half * j / 136);
+                const float flicker = .5f + .5f * std::sin(j * 7.3f + t * 2.4f);
+                dot(p.x, p.y, .45f + .4f * flicker, 0xDAFFFD, .32f + .6f * flicker);
+            }
+            const float length = 2 * half;
+            const float progress = std::fmod(t * .21f, 1.f) * length;
+            for (int j = 12; j > 0; --j)
+            {
+                float distance = progress - j * 1.65f;
+                const auto p = rim(distance < 0 ? distance + length : distance);
+                const float fade = 1 - j / 13.f;
+                dot(p.x, p.y, .55f + fade, mint, fade);
+            }
+            const auto head = rim(progress);
+            glint(head.x, head.y, mint);
+            const float checkX = bounds.right - 10, checkY = y + 10;
+            dot(checkX, checkY, 5.8f, 0x067E83);
+            if (auto* ring = ColorBrush(rt, mint, .92f))
+                rt->DrawEllipse(D2D1::Ellipse({checkX, checkY}, 5.8f, 5.8f), ring, .9f);
+            if (auto* white = ColorBrush(rt, 0xFFFFFF)) {
+                const D2D1_POINT_2F join{checkX - .65f, checkY + 1.95f};
+                rt->DrawLine({checkX - 2.9f, checkY - .1f}, join, white, 1.45f, roundStroke_.Get());
+                rt->DrawLine(join, {checkX + 2.9f, checkY - 2.1f}, white, 1.45f, roundStroke_.Get());
             }
         }
-        const auto indicator = [&](float i) { return D2D1::Point2F(cx + (i - 1.5f) * 15, rect.top + 34.5f); };
-        for (int i = 0; i < kQualityCount; ++i) dot(indicator(float(i)), 1.6f, 0xC4E6FF, .6f);
-        const auto current = indicator(position);
-        dot(current, 5, accent, .2f);
-        dot(current, 3, accent);
-        dot(current, 1.45f, 0xFFFFFF);
     }
 
     void Interface::DrawSegmented(Graphics& graphics, ID2D1RenderTarget* rt, int id, float x, float y, float width, const wchar_t* const* labels, int count, int selected, float deltaTime, float opacity, bool active)
@@ -1813,7 +1938,7 @@ namespace star
         controlOrbit_.age=kControlOrbitDuration;
     }
 
-    bool Interface::HandleText(UINT message,WPARAM key,Settings& s)
+    bool Interface::HandleText(UINT message,WPARAM key,Settings& s,bool repeated)
     {
         if(message==WM_KILLFOCUS) {quick_=false;keyFocus_=0;}
         if(startingGuide_ && message==WM_KEYDOWN && key==VK_ESCAPE) {EndGuide(s);return true;}
@@ -1822,6 +1947,9 @@ namespace star
            GetKeyState(VK_MENU)>=0 && chillzone_.Key(key)) return true;
         if(message==WM_KEYDOWN && !Guiding()) {
             if(Viewing()) {chillzone_.Key(key);return true;}
+            // Holding an arrow must not keep reallocating the two neighboring presets.
+            if (repeated && !quick_ && editing_<0 && IsQuality(keyFocus_) && key>=VK_LEFT && key<=VK_DOWN)
+                return true;
             if(editing_<0 && NavigateKey(key,s)) return true;
         }
         if(Guiding() && message==WM_KEYDOWN && key!=VK_F11) {
@@ -2381,21 +2509,20 @@ namespace star
     void Interface::DrawUniversePanel(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, float deltaTime)
     {
         const auto& content=docks_[1].content;
-        const float top=content.top-19,innerX=content.left,innerWidth=content.right-innerX;
+        const float top=content.top,innerX=content.left,innerWidth=content.right-innerX;
         // Quality.
-        DrawText(rt, L"Particle quality", labelFormat_.Get(), D2D1::RectF(innerX, top + 19.0f, innerX + innerWidth, top + 38.0f), kInkSoft, 0.94f);
-        DrawQuality(rt, {innerX, content.top + 24, content.right, content.top + 72}, settings, deltaTime);
-        DrawSeparator(rt, innerX, content.right, content.top + 85);
+        DrawText(rt, L"Particle quality", labelFormat_.Get(), D2D1::RectF(innerX, top, content.right, top + 19), kInkSoft, 0.94f);
+        DrawQuality(rt, {innerX, top + 29, content.right, top + 127}, settings, deltaTime);
+        DrawSeparator(rt, innerX, content.right, top + 140);
 
-        // Look and exposure controls.
-        const float sliderTop = top + 132.0f;
+        const float sliderTop = top + 168;
         DrawSlider(graphics, rt, settings, kIdDensity, innerX, sliderTop, innerWidth, L"Volumetric density",
             FormatNumber(L"%.2f×", settings.density), GetSliderNormalized(kIdDensity, settings), false);
         DrawSlider(graphics, rt, settings, kIdStars, innerX, sliderTop + 75.0f, innerWidth, L"Star richness",
             FormatNumber(L"%.2f×", settings.starRichness), GetSliderNormalized(kIdStars, settings), false);
 
         // Primary capture action.
-        const D2D1_RECT_F stillRect = D2D1::RectF(innerX, top + 272.0f, innerX + innerWidth, top + 314.0f);
+        const D2D1_RECT_F stillRect = D2D1::RectF(innerX, top + 308, content.right, top + 350);
         DrawButton(graphics, rt, kIdRenderStill, stillRect, kGenerateImageLabel, true, 1, settings.overlayOpacity);
     }
 
@@ -2504,6 +2631,10 @@ namespace star
             return;
         }
         if(clip_.Active()) return;
+        if (IsQuality(id)) {
+            settings.quality = Quality(id - kIdQuality);
+            return;
+        }
         if(id>=pageId && id<pageId+10) {
             int side=(id-pageId)/5,index=(id-pageId)%5;
             auto& nav=navigation_[side];
@@ -2574,11 +2705,6 @@ namespace star
         if (id == kIdAutoFlight) settings.autoFlight = !settings.autoFlight;
         else if (id == kIdPause) settings.paused = !settings.paused;
         else if (IsOption(id,&Settings::telescope)) settings.telescope = settings.telescope>=.5f ? 0.f : 1.f;
-    }
-
-    void Interface::CycleQuality(Settings& settings, int step)
-    {
-        settings.quality = Quality((int(settings.quality) + step + kQualityCount) % kQualityCount);
     }
 
     int Interface::SegmentIndex(float x, const D2D1_RECT_F& rect, int count)
@@ -2781,8 +2907,7 @@ namespace star
         hotId_ = HitTestWidget(x, y);
         if (inside && widget)
         {
-            if (id == kIdQuality) CycleQuality(settings, x < widget->rect.left + kQualityEdge ? -1 : 1);
-            else if (widget->type == WidgetType::toggle) ActivateToggle(id, settings);
+            if (widget->type == WidgetType::toggle) ActivateToggle(id, settings);
             else if (widget->type == WidgetType::button || widget->type == WidgetType::primaryButton)
                 ActivateButton(id, settings);
         }

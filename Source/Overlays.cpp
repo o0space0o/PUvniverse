@@ -426,10 +426,12 @@ namespace star
             MoveSlider(*w,GetSliderNormalized(id,settings)+step*(dx-dy),settings);
             return true;
         }
-        if(id==kIdQuality && (dx || dy || key==VK_HOME || key==VK_END || key==VK_RETURN || key==VK_SPACE)){
-            if(key==VK_HOME) settings.quality=Quality::high;
-            else if(key==VK_END) settings.quality=Quality::adaptive;
-            else CycleQuality(settings,dx || dy ? dx+dy : 1);
+        if(IsQuality(id) && (dx || dy || key==VK_HOME || key==VK_END)){
+            // In a two-by-two grid either direction wraps to the opposite column or row.
+            const int index = id - kIdQuality;
+            const int target = key==VK_HOME ? 0 : key==VK_END ? kQualityCount-1 : index ^ (dx ? 1 : 2);
+            keyFocus_=kIdQuality+target;
+            ActivateButton(keyFocus_,settings);
             return true;
         }
         if(w->type==WidgetType::segmented && (dx || dy || key==VK_HOME || key==VK_END || key==VK_RETURN || key==VK_SPACE)){

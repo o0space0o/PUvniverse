@@ -51,7 +51,7 @@ Keep dragging upward to fly upside down and complete a full loop. Release the mo
 
 Use the **Hold to drag** grip to move a menu on its side of the screen. Choose **Search** to find a setting or **Return** to go back.
 
-Particle quality starts on **Adaptive**. It raises detail during smooth flight and lowers it under pressure. Windows checks available RAM and the graphics driver's memory budget. The browser tracks frame times and limits the size of its own buffers. Use the arrows beside the mode name to choose **High**, **Ultra** or **Astronomical** for a fixed level.
+Particle quality starts on **Adaptive**. It raises detail during smooth flight and lowers it under pressure. Windows checks available RAM and the graphics driver's memory budget. The browser tracks frame times and limits the size of its own buffers. Select **High**, **Ultra** or **Astronomical** directly for a fixed level. A checkmark and a moving rim show the selected mode.
 
 ### Explore the environment
 

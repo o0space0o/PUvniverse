@@ -62,12 +62,29 @@ function font(ctx, size, weight = 500) {
   ctx.font = weight + " " + size + 'px Oxanium,"Segoe UI Variable Text","Segoe UI",sans-serif';
 }
 
+// Paint the contour in the same particle mask as the glyphs. Both passes
+// must use the same canvas overload so long labels compress identically.
+export function outlinedText(ctx, text, x, y, maxWidth, thickness = 2) {
+  ctx.save();
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth = thickness;
+  ctx.lineJoin = ctx.lineCap = "round";
+  if (maxWidth == null) {
+    ctx.strokeText(text, x, y);
+    ctx.fillText(text, x, y);
+  } else {
+    ctx.strokeText(text, x, y, maxWidth);
+    ctx.fillText(text, x, y, maxWidth);
+  }
+  ctx.restore();
+}
+
 function label(ctx, text, x, y, color = white, size = 14, align = "left", weight = 500, width = 320) {
   font(ctx, size, weight);
   ctx.fillStyle = color;
   ctx.textAlign = align;
   ctx.textBaseline = "middle";
-  ctx.fillText(text, x, y, width);
+  outlinedText(ctx, text, x, y, width, size >= 16 ? 2.4 : 2);
 }
 
 function surface(ctx, x, y, width, height, radius, fill, border, opacity = 1) {

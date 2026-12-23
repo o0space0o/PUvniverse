@@ -129,8 +129,8 @@ namespace star
         stroke(rx + 4.0f, y + 3.0f, rx - 4.0f, y + 3.0f, repeatInk);
         stroke(rx - 2.0f, y + 5.0f, rx - 4.0f, y + 3.0f, repeatInk);
         stroke(rx - 4.0f, y + 3.0f, rx - 2.0f, y + 1.0f, repeatInk);
-        const wchar_t* modeLabel = mode == Music::Repeat::one ? L"One" : mode == Music::Repeat::all ? L"All" : L"Off";
-        DrawText(rt, modeLabel, segmentFormat_.Get(), D2D1::RectF(repeat - 5.0f, y - 10.0f, repeat + 24.0f, y + 10.0f), repeatInk);
+        DrawOutlinedText(rt, repeatLabels_[static_cast<size_t>(mode)].Get(),
+            {repeat - 5.f, y - 10.f}, repeatInk, 1.f, 1.5f);
 
         const float volume = button(kIdMusicMute, 143.0f, 28.0f);
         const uint32_t volumeInk = music_.Muted() ? 0xFFAA9B : soft;
@@ -182,8 +182,6 @@ namespace star
         if (status)
         {
             const auto textRect = D2D1::RectF(left, y - 29.0f, left + kLeftWidth, y - 12.0f);
-            DrawText(rt, status, tooltipFormat_.Get(), D2D1::RectF(textRect.left, textRect.top + 1.0f,
-                textRect.right, textRect.bottom + 1.0f), 0x030916);
             DrawText(rt, status, tooltipFormat_.Get(), textRect, ink);
         }
         return D2D1::RectF(center - size * 0.5f, top, center + size * 0.5f, top + size);

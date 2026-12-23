@@ -10,8 +10,8 @@ for (const name of ["Chillzone.js", "Realtime.js"]) {
   cpSync(new URL("Modules/" + name, import.meta.url), new URL(name, publicShared));
 }
 
-// Keep the opening's particle trajectories and timing identical in both renderers.
-for (const name of ["Expansion", "Black hole", "Binary orbit", "Cloud colors", "Cloud shapes", "Cloud sites", "Cloud flow", "Starlight", "Spectrum", "Distance", "Encounters", "Electron", "Portals", "Transfer"]) {
+// Share the particle rendering formulas between Windows and WebGL.
+for (const name of ["Expansion", "Black hole", "Binary orbit", "Cloud colors", "Cloud shapes", "Cloud sites", "Cloud flow", "Starlight", "Spectrum", "Distance", "Encounters", "Electron", "Portals", "Transfer", "Interface particles"]) {
   const folder = name === "Electron" ? "Modules/" : "../Shared/";
   const source = readFileSync(new URL(folder + name + ".hlsl", import.meta.url), "utf8");
   writeFileSync(new URL("Public/Shared/" + name + ".js", import.meta.url),

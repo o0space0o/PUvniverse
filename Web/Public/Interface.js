@@ -1,5 +1,5 @@
 import { bounds as box, resizeCanvas } from "./Layout.js";
-import { Chillzone, arc, makeShade } from "./Shared/Chillzone.js";
+import { Chillzone, arc, makeShade, outlinedText } from "./Shared/Chillzone.js";
 import { Music } from "./Music.js";
 import { drawTarget } from "./Targets.js";
 import { smoke } from "./Smoke.js";
@@ -52,7 +52,7 @@ function separator(ctx, x, y, width) {
   ctx.fillRect(x, y - .5, width, 1);
 }
 
-function text(ctx, node, color) {
+function text(ctx, node, color, thickness = 2) {
   const bounds = box(node);
   if (!bounds.width || !bounds.height) return;
   const style = getComputedStyle(node);
@@ -63,11 +63,7 @@ function text(ctx, node, color) {
   const right = bounds.right - parseFloat(style.paddingRight);
   ctx.textAlign = style.textAlign === "center" || style.textAlign === "right" ? style.textAlign : "left";
   const x = ctx.textAlign === "center" ? (left + right) * .5 : ctx.textAlign === "right" ? right : left;
-  ctx.shadowColor="#020814";
-  ctx.shadowBlur=2;
-  ctx.fillText(node.textContent, x, bounds.y + bounds.height * .5, right - left + 2);
-  ctx.shadowBlur=0;
-  ctx.shadowColor="transparent";
+  outlinedText(ctx, node.textContent, x, bounds.y + bounds.height * .5, right - left + 2, thickness);
 }
 
 export function drawMark(ctx, { x, y, width }, time, accent = "#9cdcff") {
@@ -222,12 +218,12 @@ function shortcuts(ctx, menu, time, opacity) {
     ctx.fillStyle=hot ? ink : "#d9e8ff";
     ctx.font='560 12.5px Oxanium, "Segoe UI", sans-serif';
     const shortcut=button.dataset.key;
-    ctx.fillText(button.textContent,r.x+33,y+.5,r.width-(shortcut?71:40));
+    outlinedText(ctx,button.textContent,r.x+33,y+.5,r.width-(shortcut?71:40));
     if (shortcut) {
       ctx.font='600 11px Oxanium, "Segoe UI", sans-serif';
       ctx.textAlign="right";
       ctx.fillStyle=hot ? cyan : soft;
-      ctx.fillText(shortcut,r.right-10,y+.5);
+      outlinedText(ctx,shortcut,r.right-10,y+.5);
     }
   }
   ctx.restore();
@@ -289,52 +285,144 @@ function panelBackground(ctx, panel, opacity, time) {
   separator(ctx, quality.left, quality.bottom + 13, quality.width);
 }
 
-const qualityColors = [
-  ["#85ceff", "#568aff"], ["#c59bff", "#8778ff"],
-  ["#ffcf88", "#ff895a"], ["#68f4e3", "#a585ff"],
-];
+const qualityColors = ["#80dfff", "#bd8dff", "#ffca78", "#65f6ee"];
+const mint = "#60fff2";
 
-function qualityOrbit(ctx, row, position, time, opacity) {
-  const { x, y, width, height } = box(row);
-  const [previous, current, next] = row.children;
-  const colors = qualityColors[Number(row.dataset.mode)];
-  const cx = x + width / 2, cy = y + height / 2;
-  ctx.save();
-  rounded(ctx, x + .5, y + .5, width - 1, height - 1, 24, "#0a1836", colors[0] + "66", .72 * opacity);
-  if (current.matches(":hover,:active"))
-    rounded(ctx, x + 40, y + 3, width - 80, height - 6, 21, colors[0] + (current.matches(":active") ? "32" : "17"), null);
-  for (const d of [-1, 1]) {
-    const color = colors[d < 0 ? 0 : 1];
-    const arrow = d < 0 ? previous : next;
-    const ax = cx + d * (width / 2 - 20);
-    const hot = arrow.matches(":hover,:focus-visible");
-    dot(ctx, ax, cy, 13, color + (arrow.matches(":active") ? "73" : hot ? "45" : "1f"));
-    line(ctx, hot ? "#ffffff" : "#c4e6ff", 1.65,
-      [ax - d * 2.7, cy - 5], [ax + d * 2.7, cy], [ax - d * 2.7, cy + 5]);
-    for (let lane = 0; lane < 2; lane++) {
-      const orbit = (u, radius, fill) => dot(ctx, cx + d * (50 + u * (width / 2 - 90)),
-        cy + d * ((lane ? -7 : 7) * Math.sin(u * Math.PI) + (u - .5) * 8), radius, fill);
-      for (let j = 0; j < 28; j++) {
-        ctx.globalAlpha = .24 + .38 * Math.sin(Math.PI * j / 27);
-        orbit(j / 27, .7, color);
+// Cache the orbit samples and equal-area sphere. Only their light and rotation change.
+const orbitSamples = Array.from({length: 48}, (_, j) => {
+  const angle = 2 * Math.PI * j / 48;
+  return {x: Math.cos(angle), y: Math.sin(angle)};
+});
+const sphereSamples = Array.from({length: 110}, (_, j) => {
+  const y = (2 * j + 1) / 110 - 1, r = Math.sqrt(1 - y * y), angle = j * 2.39996323;
+  return {x: r * Math.cos(angle), y, z: r * Math.sin(angle), bright: j % 29 === 8};
+});
+
+function glint(ctx, x, y, color) {
+  dot(ctx, x, y, 3.3, color + "38");
+  dot(ctx, x, y, 2.1, color + "7a");
+  dot(ctx, x, y, 1.4, "#fff");
+}
+
+function qualityIcon(ctx, i, cx, cy, time, bloom) {
+  const accent = qualityColors[i];
+  if (i === 2) {
+    const c = Math.cos(time * .29), s = Math.sin(time * .29);
+    for (const p of sphereSamples) {
+      const depth = .5 + .5 * (p.z * c - p.x * s);
+      const x = cx + 15 * (p.x * c + p.z * s), y = cy + 15 * p.y;
+      ctx.globalAlpha = .30 + .67 * depth;
+      dot(ctx, x, y, .47 + .37 * depth, accent);
+      if (p.bright) {
+        ctx.globalAlpha = .24 * depth;
+        dot(ctx, x, y, 2.6, accent);
+        ctx.globalAlpha = .66 + .34 * depth;
+        dot(ctx, x, y, 1.1, "#fff2da");
       }
-      ctx.globalAlpha = 1;
-      const u = .5 + .46 * Math.sin(time * 1.35 + lane * 2 + d * .8 + position * .7);
-      orbit(u, 3.3, color + "47");
-      orbit(u, 1.3, ink);
     }
+    ctx.globalAlpha = 1;
+    return;
   }
-  ctx.font = "600 12.5px Oxanium, sans-serif";
+
+  const adaptive = i === 3, ultra = i === 1;
+  const rx = adaptive ? 16.5 : ultra ? 17 : 16, ry = adaptive ? 6.2 : ultra ? 5.4 : 5;
+  const lanes = adaptive ? 3 : ultra ? 2 : 1;
+  for (let lane = 0; lane < lanes; lane++) {
+    const direction = lane === 1 ? -1 : 1;
+    const tilt = lane === 2 ? Math.PI / 2 : direction * (adaptive ? .5 : ultra ? .44 : .35);
+    const phase = direction * time * (.95 + .24 * lane) + lane * 2.1 + .9;
+    const color = adaptive && lane ? (lane === 1 ? "#58d7ff" : "#648fff") : accent;
+    const c = Math.cos(phase), s = Math.sin(phase);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(tilt);
+    for (const p of orbitSamples) {
+      const shine = .5 + .5 * (p.x * c + p.y * s);
+      ctx.globalAlpha = .32 + .64 * shine;
+      dot(ctx, rx * p.x, ry * p.y, .6 + .25 * shine, color);
+    }
+    ctx.globalAlpha = 1;
+    glint(ctx, rx * c, ry * s, color);
+    ctx.restore();
+  }
+  dot(ctx, cx, cy, 5 + 2 * bloom, accent + (adaptive ? "38" : "1c"));
+  glint(ctx, cx, cy, adaptive ? "#939cff" : accent);
+}
+
+// Parameterize the rim by arc length so the bead keeps its speed through corners.
+function qualityRim(ctx, x, y, w, h, time, bloom) {
+  const radius = 10, corner = Math.PI * radius / 2;
+  const wide = w - 2 * radius, tall = h - 2 * radius;
+  const half = wide + tall + 2 * corner, length = 2 * half;
+  function particle(distance, size, color, alpha) {
+    const opposite = distance >= half;
+    const d = opposite ? distance - half : distance;
+    let px, py;
+    if (d < wide) {
+      px = radius + d;
+      py = 0;
+    } else if (d < wide + corner) {
+      const angle = (d - wide) / radius;
+      px = w - radius + radius * Math.sin(angle);
+      py = radius - radius * Math.cos(angle);
+    } else if (d < wide + corner + tall) {
+      px = w;
+      py = radius + d - wide - corner;
+    } else {
+      const angle = (d - wide - corner - tall) / radius;
+      px = w - radius + radius * Math.cos(angle);
+      py = h - radius + radius * Math.sin(angle);
+    }
+    const u = x + (opposite ? w - px : px), v = y + (opposite ? h - py : py);
+    ctx.globalAlpha = alpha;
+    if (size) dot(ctx, u, v, size, color);
+    else glint(ctx, u, v, color);
+  }
+  ctx.beginPath();
+  ctx.roundRect(x + 1, y + 1, w - 2, h - 2, radius - 1);
+  ctx.strokeStyle = mint;
+  ctx.globalAlpha = .13 + .29 * bloom;
+  ctx.lineWidth = 2 + 3 * bloom;
+  ctx.stroke();
+  for (let j = 0; j < 136; j++) {
+    const flicker = .5 + .5 * Math.sin(j * 7.3 + time * 2.4);
+    particle(length * j / 136, .45 + .4 * flicker, "#dafffd", .32 + .6 * flicker);
+  }
+  const progress = (time * .21 % 1) * length;
+  for (let j = 12; j > 0; j--) {
+    const fade = 1 - j / 13;
+    particle((progress - j * 1.65 + length) % length, .55 + fade, mint, fade);
+  }
+  particle(progress, 0, mint, 1);
+}
+
+function qualityTile(ctx, button, i, active, light, time, opacity) {
+  const {x, y, width, height} = box(button);
+  const left = x + .6, top = y + .6, w = width - 1.2, h = height - 1.2;
+  const hot = button.matches(":hover"), pressed = button.matches(":active");
+  const bloom = active ? 1 - light : 0;
+  ctx.save();
+  rounded(ctx, left, top, w, h, 10, "#08142e", null, .76 * opacity);
+  if (hot || pressed) rounded(ctx, left, top, w, h, 10, qualityColors[i], null, pressed ? .19 : .09);
+  if (active) rounded(ctx, left, top, w, h, 10, "#0f9b9b", null, .20 + .18 * bloom);
+  rounded(ctx, left, top, w, h, 10, null, active ? "#60fff2f2" : hot ? "#a8bdf5b8" : "#a8bdf573");
+  qualityIcon(ctx, i, x + (i === 2 ? 20 : 22), y + height / 2, time, bloom);
+  ctx.font = "600 11.8px Oxanium, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#fff";
-  ctx.fillText(current.textContent, cx, y + 17, 96);
-  for (let i = 0; i < 4; i++) dot(ctx, cx + (i - 1.5) * 15, y + 34.5, 1.6, "#c4e6ff99");
-  const at = cx + (position - 1.5) * 15;
-  dot(ctx, at, y + 34.5, 5, colors[0] + "33");
-  dot(ctx, at, y + 34.5, 3, colors[0]);
-  dot(ctx, at, y + 34.5, 1.45, "#fff");
-  for (const button of row.children) focus(ctx, button, 20, 2);
+  outlinedText(ctx, button.textContent, x + width / 2 + 17, y + height / 2, width - 42);
+  if (active) {
+    qualityRim(ctx, left, top, w, h, time, bloom);
+    const px = x + width - 10, py = y + 10;
+    dot(ctx, px, py, 5.8, "#067e83");
+    ctx.strokeStyle = "#60fff2eb";
+    ctx.lineWidth = .9;
+    ctx.stroke();
+    ctx.lineCap = ctx.lineJoin = "round";
+    line(ctx, "#fff", 1.45, [px - 2.9, py - .1], [px - .65, py + 1.95], [px + 2.9, py - 2.1]);
+  }
+  focus(ctx, button, 8, 2);
   ctx.restore();
 }
 
@@ -546,7 +634,7 @@ export class ParticleInterface {
     }
     if (visible(this.title)) {
       drawMark(ctx, box(this.title.querySelector("#mark")), time);
-      for (const node of this.title.querySelectorAll("h1 [data-particles], .links [data-particles]")) text(ctx, node);
+      for (const node of this.title.querySelectorAll("h1 [data-particles], .links [data-particles]")) text(ctx, node, null, 2.4);
       for (const button of this.title.querySelectorAll(".action")) {
         const { x, y, width, height } = box(button);
         const hot = button.matches(":hover");
@@ -626,7 +714,7 @@ export class ParticleInterface {
       rounded(ctx,b.x,b.y,b.width,height,16,"#071426f5",null,Math.min(.99,opacity+.38));
       smoke(ctx,b.x,b.y,b.width,height,reduced?0:time,143);
       rounded(ctx,b.x,b.y,b.width,height,16,null,"#92e9ff70");
-      text(ctx,card.firstChild,cyan);
+      text(ctx,card.firstChild,cyan,2.4);
       const help=card.children[1], area=box(help);
       ctx.font='540 12px Oxanium,"Segoe UI",sans-serif';
       ctx.textAlign="left";ctx.textBaseline="middle";
@@ -634,11 +722,11 @@ export class ParticleInterface {
       let y=area.y+8, line="";
       for(const word of help.textContent.split(" ")) {
         if(ctx.measureText(line+word).width>area.width) {
-          ctx.fillText(line,area.x,y);line="";y+=16;
+          outlinedText(ctx,line,area.x,y);line="";y+=16;
         }
         line+=word+" ";
       }
-      ctx.fillText(line,area.x,y);
+      outlinedText(ctx,line,area.x,y);
       rounded(ctx,rail.x,rail.y,rail.width,rail.height,1,"#a4b3ce44");
       const fill=rail.width*this.tour.progress;
       if(fill>1) rounded(ctx,rail.x,rail.y,fill,rail.height,1,cyan);
@@ -689,14 +777,11 @@ export class ParticleInterface {
         ctx.font = "600 12.5px Oxanium, sans-serif";
         ctx.letterSpacing = "0.9px";
         ctx.textBaseline = "middle";
-        ctx.textAlign = "left";
+        ctx.textAlign = "center";
         const mode = ["Off", "One", "All"][music.repeat];
-        ctx.strokeStyle = "#030916dd";
-        ctx.lineWidth = 2.5;
-        ctx.lineJoin = "round";
-        ctx.strokeText(mode, 12, 0);
+        const labelX = bounds.x + 37.5 - x;
         ctx.fillStyle = active ? ink : color;
-        ctx.fillText(mode, 12, 0);
+        outlinedText(ctx, mode, labelX, 0, null, 3);
       }
       if (active) {
         dot(ctx, -3, 9, .8, cyan);
@@ -725,11 +810,8 @@ export class ParticleInterface {
       ctx.font = "600 11.5px Oxanium, monospace";
       ctx.textBaseline = "middle";
       ctx.textAlign = "center";
-      ctx.strokeStyle = "#030916";
-      ctx.lineWidth = 3;
-      ctx.strokeText(status, cx, orbit.bottom - 9);
       ctx.fillStyle = ink;
-      ctx.fillText(status, cx, orbit.bottom - 9);
+      outlinedText(ctx, status, cx, orbit.bottom - 9, null, 3);
     }
   }
 
@@ -757,7 +839,7 @@ export class ParticleInterface {
         ctx.fillRect(cursor,-9,ctx.measureText(content.slice(position,field.selectionEnd)).width,18);
         ctx.fillStyle=cyan;
       } else if(active) ctx.fillRect(cursor,-7,1/scale,14);
-      ctx.fillText(content,0,0);
+      outlinedText(ctx,content,0,0);
       ctx.restore();
     }
     for (const wheel of panel.querySelectorAll("canvas")) {
@@ -780,8 +862,10 @@ export class ParticleInterface {
       dot(ctx, thumb, y + height / 2, 8, eased > .5 ? "#fff" : "#e4ecfa");
       if (control.matches(":focus-visible")) rounded(ctx,x-2.5,y-2.5,width+5,height+5,15,null,cyan);
     }
-    const quality = panel.querySelector("#qualities");
-    if (quality) qualityOrbit(ctx, quality, this.move(quality, Number(quality.dataset.mode), dt), time, opacity);
+    panel.querySelectorAll("#qualities button").forEach((button, i) => {
+      const active = button.getAttribute("aria-pressed") === "true";
+      qualityTile(ctx, button, i, active, this.move(button, Number(active), dt), time, opacity);
+    });
     for (const row of panel.querySelectorAll(".segment-row")) {
       const { x, y, width, height } = box(row);
       const buttons = Array.from(row.children);

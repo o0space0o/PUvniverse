@@ -1,5 +1,6 @@
 import { bounds } from "./Layout.js";
 import { smoke } from "./Smoke.js";
+import { outlinedText } from "./Shared/Chillzone.js";
 
 // Reuse the room's decoder and subscriptions. Enlarging a view never
 // publishes a device, switches pages or changes which cameras are pinned.
@@ -207,11 +208,11 @@ export class Viewer {
       if (node===control) {
         ctx.textAlign="center";
         ctx.fillStyle=node===this.master?"#8cefff":node===this.stop?"#ffbda9":hot?"#90efff":"#f2f6ff";
-        ctx.fillText(node.textContent,b.x+b.width/2,cy+.5,b.width-12);
+        outlinedText(ctx,node.textContent,b.x+b.width/2,cy+.5,b.width-12,2.4);
       } else {
         const r=bounds(control);
         ctx.textAlign="left";ctx.fillStyle="#d8efff";
-        ctx.fillText(node.firstChild.data+" "+control.value+"%",b.x+8,cy+.5,r.x-b.x-14);
+        outlinedText(ctx,node.firstChild.data+" "+control.value+"%",b.x+8,cy+.5,r.x-b.x-14,2.4);
         const x=r.left+6,ratio=(control.valueAsNumber-Number(control.min))/(Number(control.max)-Number(control.min));
         const n=ratio*(r.width-12);
         ctx.fillStyle="#46557a";ctx.fillRect(x,cy-1.5,r.width-12,3);

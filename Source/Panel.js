@@ -1,4 +1,4 @@
-import { Chillzone } from "./Chillzone.js";
+import { Chillzone, outlinedText } from "./Chillzone.js";
 import { smoke } from "./Smoke.js";
 import { Viewer } from "./Viewer.js";
 
@@ -198,7 +198,7 @@ function grip(opacity,time) {
     ctx.font='600 11.5px Oxanium, "Segoe UI", sans-serif';
     ctx.textBaseline="middle";
     ctx.textAlign="center";
-    ctx.fillText(active ? "Moving" : "Hold to drag",66,16.5,68);
+    outlinedText(ctx, active ? "Moving" : "Hold to drag", 66, 16.5, 68);
     ctx.restore();
 }
 

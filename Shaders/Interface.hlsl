@@ -32,6 +32,7 @@ cbuffer InterfaceFrame : register(b3)
 #include "../Shared/Portals.hlsl"
 #include "../Shared/Transfer.hlsl"
 #include "../Shared/Electron.hlsl"
+#include "../Shared/Interface particles.hlsl"
 
 struct Vertex
 {
@@ -73,9 +74,8 @@ float4 ParticleInterfacePS(Vertex vertex) : SV_Target
         (all(vertex.position.xy >= moving[1].xy) && all(vertex.position.xy < moving[1].zw)) ||
         (all(vertex.position.xy >= moving[2].xy) && all(vertex.position.xy < moving[2].zw) && !Pinned(vertex.position.xy)))
         return float4(scene, 1.0);
-    const float pitch = max(1.55, 1.60 * surface.z);
-    const float2 cell = floor(vertex.position.xy / pitch);
-    const float2 anchor = (cell + 0.5) * pitch;
+    const float pitch = clamp(1.72 * surface.z, 1.6, 3.2);
+    const float2 anchor = InterfaceAnchor(vertex.position.xy, pitch);
     const float4 pixel = InterfaceMask.SampleLevel(LinearClamp, vertex.uv, 0);
     const float4 sample = InterfaceMask.SampleLevel(LinearClamp, anchor / surface.xy, 0);
     if (all(vertex.position.xy >= electronBounds.xy) && all(vertex.position.xy < electronBounds.zw))
@@ -86,22 +86,19 @@ float4 ParticleInterfacePS(Vertex vertex) : SV_Target
         const float4 field = ElectronField(q, 2.0 / orbitSize, electronDrive, electronTone, electronState, electronStyle);
         scene = saturate(scene * (1.0 - 0.82 * field.a) + field.rgb);
     }
-    // Keep title halos and electron overlays. Skip all ink and grid work over open sky.
+    // Keep title contours and electron overlays. Skip ink work over open space.
     if (pixel.a == 0.0 && sample.a == 0.0 && vertex.position.y >= 48.0 * surface.z)
         return float4(scene, 1.0);
     // Opaque surfaces keep their grain and ink steady while the scene moves.
     const float coverage = smoothstep(0.96, 1.0, pixel.a);
-    const float phase = RandomCell(cell) * 6.2831853 + surface.w * 2.5 * (1.0 - coverage);
-    const float2 offset = float2(cos(phase), sin(phase)) * pitch * 0.10;
     const float3 luma = float3(0.2126, 0.7152, 0.0722);
     const float ink = dot(sample.rgb, luma) / max(sample.a, 0.001);
     const float glyph = smoothstep(0.21, 0.54, ink);
     // A dense dark particle bed gives small labels a steady local background.
     const float pixelInk = dot(pixel.rgb, luma) / max(pixel.a, 0.001);
     const float4 darkBed = pixel * (1.0 - smoothstep(0.20, 0.45, pixelInk)) * 0.86;
-    const float2 center = anchor + offset;
-    const float distance = max(abs(vertex.position.x - center.x), abs(vertex.position.y - center.y));
-    const float footprint = 1.0 - smoothstep(pitch * 0.29, pitch * 0.54, distance);
+    const float footprint = InterfaceGrain(vertex.position.xy, anchor, pitch, RandomCell(anchor),
+        surface.w, coverage, max(ink, pixelInk));
     [loop] for (int tileIndex=0;tileIndex<12;tileIndex++)
     {
         float4 tile=gridRects[tileIndex];
@@ -130,30 +127,27 @@ float4 ParticleInterfacePS(Vertex vertex) : SV_Target
     const float adapt = underGlass * smoothstep(0.002, 0.047, light * menuLightGain);
     const float peak = underGlass * smoothstep(0.14, 0.98, glare);
     backdrop /= 1.0 + 1.85 * peak + adapt * (0.64 + 0.82 * peak);
-    float3 background = backdrop * (1.0 - darkBed.a) + darkBed.rgb;
-    const float brightness = dot(background, luma);
-    if (vertex.position.y < 48.0 * surface.z && pixel.a < 0.45)
+    if (vertex.position.y < 48.0 * surface.z && pixel.a < 1.0)
     {
-        const float2 texel = 1.0 / surface.xy;
-        const float2 x = float2(texel.x, 0.0);
-        const float2 y = float2(0.0, texel.y);
+        // Four diagonal taps cover both diagonal and axis-aligned strokes.
+        const float2 x = max(0.9, surface.z * 0.90) / surface.xy;
+        const float2 y = float2(x.x, -x.y);
         const float3 neighbor = max(
             max(InterfaceMask.SampleLevel(LinearClamp, vertex.uv + x, 0).rgb,
                 InterfaceMask.SampleLevel(LinearClamp, vertex.uv - x, 0).rgb),
             max(InterfaceMask.SampleLevel(LinearClamp, vertex.uv + y, 0).rgb,
                 InterfaceMask.SampleLevel(LinearClamp, vertex.uv - y, 0).rgb));
-        const float halo = saturate(dot(neighbor, luma) - dot(pixel.rgb, luma)) * 0.64;
-        const float3 opposite = lerp(float3(0.02, 0.03, 0.07), float3(0.84, 0.89, 0.99), smoothstep(0.50, 0.75, brightness));
-        background = lerp(background, opposite, halo);
+        backdrop = TitleBackdrop(backdrop, neighbor, footprint);
     }
+    const float3 background = backdrop * (1.0 - darkBed.a) + darkBed.rgb;
+    const float brightness = dot(background, luma);
     const float3 inkColor = sample.rgb / max(sample.a, 0.001);
     const float3 readable = lerp(inkColor, float3(0.055, 0.074, 0.13), smoothstep(0.50, 0.75, brightness));
     const float3 spark = lerp(inkColor, readable, glyph);
     const float alpha = saturate(sample.a * footprint);
     const float3 particles = lerp(background, spark, alpha);
 
-    // Sample thin strokes at the native pixel grid too. Their smaller particles
-    // overlap just enough to retain one-pixel stems and low-contrast labels.
+    // Retain full-resolution coverage at fine edges.
     const float edge = saturate(length(sample.rgb - pixel.rgb) * 2.8);
     const float fine = smoothstep(0.25, 0.55, pixelInk);
     const float3 pixelColor = pixel.rgb / max(pixel.a, 0.001);
@@ -161,8 +155,7 @@ float4 ParticleInterfacePS(Vertex vertex) : SV_Target
     const float3 highContrast = lerp(lightInk, float3(0.055, 0.074, 0.13), smoothstep(0.55, 0.78, brightness));
     const float3 pixelParticle = lerp(pixelColor, highContrast,
         fine * max(0.58 + 0.20 * edge, smoothstep(0.40, 0.68, brightness)));
-    const float3 fineParticles = lerp(backdrop, pixelParticle, saturate(pixel.a));
-    float3 result = lerp(particles, fineParticles, saturate(0.24 + 0.39 * fine + 0.29 * edge));
+    float3 result = InterfaceInk(particles, backdrop, pixelParticle, pixel, fine, edge, footprint);
     if (vertex.position.y < 48.0 * surface.z) return float4(result, 1.0);
     result = PortalLight(result, vertex.position.xy / surface.z, portalRows[0], surface.w, 4.0);
     result = PortalLight(result, vertex.position.xy / surface.z, portalRows[1], surface.w, 5.0);

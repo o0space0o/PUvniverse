@@ -1,4 +1,5 @@
 import { bounds } from "./Layout.js";
+import { outlinedText } from "./Shared/Chillzone.js";
 
 // Drag offsets are relative to the center of each panel's side of the stage.
 const hold = 350;
@@ -252,7 +253,7 @@ export class Panels {
     ctx.font='600 11.5px Oxanium, "Segoe UI", sans-serif';
     ctx.textBaseline="middle";
     ctx.textAlign="center";
-    ctx.fillText(active ? "Moving" : "Hold to drag",66,16.5,68);
+    outlinedText(ctx, active ? "Moving" : "Hold to drag", 66, 16.5, 68);
     ctx.restore();
   }
 }

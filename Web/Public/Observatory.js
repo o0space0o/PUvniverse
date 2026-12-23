@@ -48,34 +48,36 @@ function dotLabel(text) {
 
 const refreshBase=[];
 {
-  const row = byId("qualities");
-  const [previous, current, next] = row.children;
-  const count = qualityNames.length;
-  const name = i => qualityNames[(i + count) % count];
-  const refresh = () => {
-    const index = settings.quality;
-    row.dataset.mode = index;
-    current.textContent = name(index);
-    current.ariaLabel = name(index) + " · " + (index + 1) + " of " + count + " · cycle particle quality";
-    previous.title = "Previous · " + name(index - 1);
-    next.title = "Next · " + name(index + 1);
-    current.title = index === adaptiveQuality ? "Adaptive · adjusts detail for smooth flight" : next.title;
-  };
-  const select = index => {
-    settings.quality = (index + count) % count;
-    refresh();
-    invalidate();
-  };
+  const grid = byId("qualities");
+  const buttons = qualityNames.map((name, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = name;
+    if (index === adaptiveQuality) button.setAttribute("aria-description", "Adjusts detail for smooth flight");
+    button.addEventListener("click", () => {
+      if (settings.quality === index) return;
+      settings.quality = index;
+      refresh();
+      invalidate();
+    });
+    grid.append(button);
+    return button;
+  });
+  const refresh = () => buttons.forEach((button, index) =>
+    button.setAttribute("aria-pressed", String(settings.quality === index)));
   refresh();
   refreshBase.push(refresh);
-  previous.addEventListener("click", () => select(settings.quality - 1));
-  for (const button of [current, next]) button.addEventListener("click", () => select(settings.quality + 1));
-  row.addEventListener("keydown", event => {
-    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+  grid.addEventListener("keydown", event => {
+    // Both directions wrap to the opposite column or row in this 2 × 2 grid.
+    const index = buttons.indexOf(event.target);
+    const horizontal = event.key === "ArrowLeft" || event.key === "ArrowRight";
+    const vertical = event.key === "ArrowUp" || event.key === "ArrowDown";
+    if (index < 0 || !(horizontal || vertical || event.key === "Home" || event.key === "End")) return;
     event.preventDefault();
-    const step = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
-    select(event.key === "Home" ? 0 : event.key === "End" ? count - 1 : settings.quality + step);
-    current.focus({preventScroll:true});
+    if (event.repeat) return;
+    const target = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : index ^ (horizontal ? 1 : 2);
+    buttons[target].focus({preventScroll:true});
+    buttons[target].click();
   });
 }
 
@@ -503,7 +505,7 @@ function render(now, clip) {
     const observing = renderer.updateScope(settings, dt, !motion.matches);
     const flying = live && (settings.motionSpeed > 0 || settings.autoFlight || keys.size || wasMoving);
     const sampling = settings.quality === adaptiveQuality && flying && !opening && !guide.restore && !exportBusy();
-    const changed = adaptive.observe(sampling ? measured : 0);
+    const changed = adaptive.observe(sampling ? measured : 0, settings.quality);
     if (clip || changed || dirty || blending || observing || (!held && (turning || hadShutterMotion)) || flying) {
       renderer.draw(camera, universe, time, settings, false, clip);
     }

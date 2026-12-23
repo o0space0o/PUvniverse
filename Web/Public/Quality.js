@@ -16,7 +16,12 @@ export class AdaptiveQuality {
     this.ceiling = deviceMemory <= 2 ? 1 : deviceMemory <= 4 ? 2 : 3;
     this.devicePixels = deviceMemory <= 2 ? 1920 * 1080 :
       deviceMemory <= 4 || !deviceMemory ? 2560 * 1440 : 3840 * 2160;
-    this.level = 1;
+    this.reset();
+  }
+
+  reset() {
+    // Re-enter Adaptive at High, respecting any lower ceiling after a graphics failure.
+    this.level = Math.min(1, this.ceiling);
     this.upgradeDelay = 8000;
     this.resetTiming();
   }
@@ -29,7 +34,11 @@ export class AdaptiveQuality {
     this.fast = 0;
   }
 
-  observe(milliseconds) {
+  observe(milliseconds, quality = adaptiveQuality) {
+    if (quality !== adaptiveQuality) {
+      this.reset();
+      return false;
+    }
     if (milliseconds <= 0) {
       this.resetTiming();
       return false;
