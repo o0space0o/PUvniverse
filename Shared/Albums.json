@@ -1,0 +1,333 @@
+{
+  "version": 1,
+  "albums": [
+    {
+      "title": "22.12.26",
+      "file": "22.12.26.zip",
+      "release": "music-2026.12",
+      "size": 34062265,
+      "digest": "977e93c47edcd041ffab1d0992a0bccc43afb1eef41b8334569d6f5dcd852cab",
+      "adult": false,
+      "songs": [
+        {
+          "title": "Lost in Space",
+          "size": 4420471,
+          "ms": 179544,
+          "digest": "d90589b1ccfa8a0132d919d9d899c063ae46994f019044f654827d84b73f2f27",
+          "offset": 47
+        },
+        {
+          "title": "Dit is Gecirkeld",
+          "size": 4519335,
+          "ms": 179880,
+          "digest": "942ef4f13103722536a5fa3aeea1e204a444141bc7a0472ab9be321b7822c138",
+          "offset": 4420568
+        },
+        {
+          "title": "Tweemaan",
+          "size": 4464146,
+          "ms": 179880,
+          "digest": "b81d76c50a6ecca2495c2508a63731f6fcc03927ef4acdb4824b66e0f6910bbf",
+          "offset": 8939945
+        },
+        {
+          "title": "Vanbinnomheen",
+          "size": 4417540,
+          "ms": 179664,
+          "digest": "d2d70469938ae7385829836fd672d481c114b8424827344ca4898011b1ca79e0",
+          "offset": 13404138
+        },
+        {
+          "title": "Verergens",
+          "size": 3858390,
+          "ms": 162840,
+          "digest": "756bc62fc48d9b5f7f43dc39e6e8cda9b64fe7aaec90bf0fbfa81503f51bd331",
+          "offset": 17821721
+        },
+        {
+          "title": "Return to My Name",
+          "size": 4234464,
+          "ms": 179592,
+          "digest": "d97ae58bb13d4f8418568679c843e718c1ee9758cb12a16a15ef10d848b8eec6",
+          "offset": 21680162,
+          "autoplay": true,
+          "key": "song0",
+          "chunks": [
+            "bfbafb0f5950c02c4ac3262cf6365e8236f25ea058e86038bd237ebca11e082a",
+            "fa349cd9c41f39d6301950d99bfefbd13ded43d625bb69a0e4c20adfb870c4db",
+            "e5556755b2480fbaf3dd596192235aa05f2311b689298aec647b664f3a96875d",
+            "7b44323beb6557cc40a5c94cd0e59f8a8ff8bd362eb2cba50e3f34a3b5596f0a",
+            "8a7fc1df9f2da58441380229c50c7528c163ed01b7db35b2e4420a4736645abf",
+            "18ea1d66fe5d335663e579b2e11018b930ee155dbf99fd32b7c787cade56dad2",
+            "373d5cf481ca7632088d58f2b6c2f9b5e80ad105895524733a74f9302f9fc1d6",
+            "3510d67bae19690df228ebe46a87b85ca99b10323fcd4ebb4bb8122e45ce0723",
+            "4428afa9c3ae31ef715e74372531f0ab9a59214e3d951263b2df586cb5d448fc",
+            "1a7936786205e38629ee7b413cf94fd53a9770add2bfdd743733acb8d9b2ab3e",
+            "9c2c9cbd7fbd449ef618a0923a5960abef1befe906d68993c8038aee016e3b35",
+            "72da48f546854bd0285b0b56667bb7d7379a79809c415d63dc1ec0399f756ef0",
+            "2c5b1e30d9ad0fe667e2b0c500f0d69645f31b52cecbfac5ec0534f2ce31e945",
+            "9fa595b301565994bca346eecb3d0ca5b9af8adae1b62fd9888be7e87fa2f35a",
+            "5fcd50fe83881731d1d2652d822ba0e33e01c390634cc2f21cd0a397aa3c3adb",
+            "5ead9af0e9a44a16fdd46b32f8147bf3ae019b7fd02d11314a5abdddf7c0460a",
+            "8f18bfa068d8c1411f9c3708e6aa9484eeaadf2230bb58bdd6de9232959dcb15"
+          ]
+        },
+        {
+          "title": "Uiter kracht",
+          "size": 4028677,
+          "ms": 164400,
+          "digest": "28fc4f87d53ada2340d55eb6d7128fb42214c41f5b481ac1d7fa09d00f428356",
+          "offset": 25914672,
+          "autoplay": true,
+          "key": "song3",
+          "chunks": [
+            "11e542d6a4279c7f82bab5a6c0fc58c324e20cc67d399c953f651990016e24cd",
+            "2249d052fb20d74bb438c07562b074152cbd2789b1f5ef0d07a0b552615fb1ca",
+            "9816052cacff9a160965c1752f032eb746226a996a13ee99993dee768fece157",
+            "67427d2f9dbd540ccbc739b66714cf2c1cd461e6b081e176bdb8420616494abc",
+            "3017cd1f69f4e62333cdccfb6491f68444ab1bad4b31ef1b796cd02e6ca9b75f",
+            "b36fcf8e5985fc6c6c8f2d546b3de0a3262517330613a327f544804efdf26d31",
+            "7c84f45153ca66ea9be3eb2440cf39a8244930e3d8fd6cceb141326db1b8f046",
+            "6516c496b56533a844cf09778ef3d1cce48096240daa3c7aa3bdf1a1c9235109",
+            "32454277b86907307861f70c29ee42b053a8e0ba3a86f1e34f284c7d25a47cc2",
+            "2f042ba45dc0fca44b9906ad5fbc11ee8aef58d054325e4a501a2448a01cc71c",
+            "42d76c56fedef54e92c29b391400772ea00490d04d509d65058174cb095ab6bb",
+            "9a69b62adec66f4fe2951126ba4013731970577976fe56564f25ee872b66d04c",
+            "5294c2ae980262c0392f90214d1f2b73c30195a949fc6e45d66b881076f67c81",
+            "696c2a4eb6c2fd32d2b7452483ae30951d74e456d4eede4d8b21bcfd6faff81f",
+            "f616e965686e53e9b54f75a351376d3ae20b2d54725275e22405b63c55da1a4c",
+            "1c12a65e7141db1cdd925792d6141f010562940b233ae2b5f46a649470abef78"
+          ]
+        },
+        {
+          "title": "Verdwaald in de Ruimte",
+          "size": 4118328,
+          "ms": 179544,
+          "digest": "480aafbe9c68927106a474d991f6b97eec6f561262e0abe4bec3ecd840bab618",
+          "offset": 29943405,
+          "autoplay": true,
+          "key": "song4",
+          "chunks": [
+            "465b4c071ec95c84782e8f828e63c36f1151df676818bcb1ce70608c417c415a",
+            "16c958f55ea639faaac8466d6af82b116d32ee1fd8e4d103cd89da7c30700d30",
+            "69c2bd1ed9e350170a3deef2d953735686bcf615a9d5bc29de3ddd0d78cd6f47",
+            "fd2cd64187803b9a41d8c3790d2dce696e5b10e88638f5843983be74b89fde4d",
+            "b4922f99219faf3ecf1cb46d65ea21e6fb38cbbebd08cf0a8d618e5169800b6e",
+            "530966e6df234d7f2c190e72bd5867c2b1ccbde4ed463b79c8a3542c983042fd",
+            "67ed877cde58a72669741e823fd48ad36c168342c98cd52d5ed2518af5b010b4",
+            "6839e8b195096f2fc329f78c3cb4d9f7c5b05f0ed52c106bf0dae8e601cfb61f",
+            "a9a428d52a0adfb761e104cdcfa4b648bca320251d1b5e0b042874629e9de200",
+            "bc0f241ddf3a3743c2b11832c64659133803cf2d20542e3735a19f81cb4e5f3a",
+            "88eae005df49945a27220162636e3201fa9a637455cac9ee88716aa7f358f70a",
+            "6353488d0b6606dd749d9ac198af365b4c6ed31ed8d9455ae17076f18ef31dea",
+            "8974fcb63031dfdaf7a59678f69aab3747b8592b43fc0c2403aa437c2a36e545",
+            "ab4aaa6d91bed5f6f60d23a9fe949f873b478980aa0e66c9fd9747b71aa122c1",
+            "a971920df4549b4f3df9d559c058278e52c57652aab759ccd5e54a83fc19d828",
+            "25096d9bffccc9cdfd65fd4d43e8e90ac4d8914213aa7eddb0f74a4fd80c3370"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "23.12.26",
+      "file": "23.12.26.zip",
+      "release": "music-2026.12",
+      "size": 32653975,
+      "digest": "b522b55e70da7e5b25965c049bd402f7114470ceda93d6c61bc69417da983053",
+      "adult": false,
+      "songs": [
+        {
+          "title": "The Voice You've Searched For",
+          "size": 5956586,
+          "ms": 244824,
+          "digest": "bffb3e58eca8947d6af880cc395cd6f33f86300322dba3e0869d03ef89cbab80",
+          "offset": 63
+        },
+        {
+          "title": "La Voix de l'Inconnu",
+          "size": 4590883,
+          "ms": 191880,
+          "digest": "e21c3a04e32f85621d0eae15bdec5af89d4cdcd8b083cb190962d7e9cc8bd24f",
+          "offset": 5956703
+        },
+        {
+          "title": "Réveil du vieux gramophone",
+          "size": 5899011,
+          "ms": 251232,
+          "digest": "ec5ad3b313cc78e660df79afef1eaa9a7c93cf721b0a19ec41d377b3945c8137",
+          "offset": 10547647
+        },
+        {
+          "title": "Rhythm of the Stars",
+          "size": 4573033,
+          "ms": 193992,
+          "digest": "a64d5c61947865a793e0cc64486590c79f270c6372aa21a7add6fa4992c6a6d2",
+          "offset": 16446711,
+          "autoplay": true,
+          "key": "song13",
+          "chunks": [
+            "e52f81ceaa40c33a13d788f751e741543b26c4e49be6716e00225ebe386352bf",
+            "fba73e38f15edd3abf57870865ffd6b6ac149be9f30bbb6d2e07646dbb13e6df",
+            "625aa201b584c8b3b5954b1fbb6f75ab02d8133fb961ff4e498e4ea1e780f890",
+            "da2d47515bbd624d2a09c9dcb9bcd91b01a51df17b6568409902f5f076747d95",
+            "cc0d163f95bac979b8550f17bb49c90ad76ce48bdc60ab3fe84af056c9b7e730",
+            "26b6885140a2252cd11159f658f0e591715807571200a128514ace647fa964d4",
+            "e22604d13f628fd97e3951be90f4149e6ca24610f703951aa2bb1570de2663d9",
+            "b201bede3662ca559ff91905ceb185d3b67ad5cd2838fa20ff2c002ce2f51b20",
+            "da23b5a00c6216815e3aabb9848b788e8d1e2ff4c4887b1205118117e8dd2a60",
+            "984273a36d23c0cb09ac826bb1c8f2098a36d8fd677237fe246381d896f0694e",
+            "610650bc422b6f8073989f7ee1a0a67c964e748c484b463c7a478c6e4c536396",
+            "5ce71270df15f1f4556a2e7a5408693a9ede36ac8ce9bf9aa124b83d48a48d39",
+            "da550d01ed5cd77560d2f456e7fdc5c04e810e5eed723a0c0f68ac71833a1478",
+            "ffbf628a105d056775af5e979bcb68bd9648706874261e5e683e3e0e0ed47342",
+            "e24eb47c2f92c8db327d7bd12ffca0675791952c1328f8cc25143a1a4ae6d346",
+            "e5d407f0adbba43e3005e6e1886a187663e3223da4889dfee5ff43d8135d859b",
+            "349167ceaf9aa5254ac75c6d12c4ab1bbe74d6356b45c626e69defc78b9c7851",
+            "0b9a26b5c2837315cc548497c3720491066feb80cd8279487bda826889f391a5"
+          ]
+        },
+        {
+          "title": "The Echo You Imagined",
+          "size": 2517172,
+          "ms": 117624,
+          "digest": "cdc10a21245066e47403d8b6ef11f8a2f683caafff33f2c3e8412f3286560593",
+          "offset": 21019799,
+          "autoplay": true,
+          "key": "song14",
+          "chunks": [
+            "52ef63e53649392d4be5f010a3c08062bebadefce3330f2f898511833d43afa3",
+            "528a81827111c566392bbe1a03508298a635f467081f725852f61dabebfca650",
+            "6b56cc7afd335bfc904d0ee56f94668e663adead10363781e551187da592a81f",
+            "c2cd772ba8c3951df7ad614e91ef17388dadf287095535f35300142e3bd34999",
+            "4fff981130e67f80a56baa04f96fca65821151956683a5e763172549ec860420",
+            "39cc7f54d1e852a11bccfecc4667e3032b3123ecb41002c371358909992e428a",
+            "be87313b78a314666d8105b60e0a914c577dcc35eaf418fb558e4cc638d40145",
+            "961ab02b8b06310ce472b7b26cbfa3e36dda55f7c6f5aa4f6c59a106751f73ec",
+            "6121481ddb9dc1f2e1164c47698508adbbcdff2d5ff8d453789db014947b9985",
+            "ef9df5f37e6d6bfcb68698ed2c4e761cba79f65c655eb1337ea1886e1c5e68be"
+          ]
+        },
+        {
+          "title": "Imagine One",
+          "size": 4273361,
+          "ms": 174024,
+          "digest": "4933c2c8dedf56839c74fb11c8aae245cf46967e2217792daef8f31645f50ca4",
+          "offset": 23537016,
+          "autoplay": true,
+          "key": "song11",
+          "chunks": [
+            "b7565962b96ee5043d861441a179cdc83413b524c6acc827a3f467ac802e0b4b",
+            "9c7d0fa09e2ff3c21719d31751f0233b3789e04716169186f6717963b1edc586",
+            "a8a3f047dab955462cc93d0bbbfed255021553815f3ecfb09a3311156316aa5d",
+            "2d1717f54fafb522049001e853d4b059150aead0c99075089a7faa20597fd3e6",
+            "901738d5c1da3ee1086f59f6dc2d1774509af471a274f404e1a1d0be931b32b6",
+            "b25bd34a7576a4696855e9d0f23b461af520f7bc03efc5e5b73752485138470c",
+            "7bf8602cc4561db7cdcd226bad803f46bd9ff415edeea56ff8c1912ae327d6d4",
+            "3d4c0716284708dd404156a2c6673ec5a03af04b2956a5a36709acafa9dc37a2",
+            "4782763667e48b4b5cd521841d8fe008fb8c7c66b44016761c39cabfba78cc8b",
+            "dba58720c46b80bc07f88ac3f190db5aac89b15f34a9b003fc302522f13db428",
+            "87073193d1803d7711873e85dcd2f1ce84d3a6bf9a8782f99c01b9b97685d6c4",
+            "cd3573e4c9e4e4886f17c26600f317c314711455b0b857f07958cf0e44731ec1",
+            "93949ebaefe86f14541f0d7f51ccf99f0fc0cbee3d0a5f1791b35dd7b491b2f2",
+            "3642c9ef292b3a5f0a75cefad2b3838c5cf1e3540b84f9f7819a38a01d2015f8",
+            "342faad54a2901167f4798d862603b0b87fb2d10192699eb195098ffe9eaf807",
+            "59bc7255895c91d1f31f44b1406c77a720f6df3093f0025bbc0f6047be46d86d",
+            "8a879afe170b43939ea178eb82acdcf087a0e2137c6bcf4b9c549c57e2581802"
+          ]
+        },
+        {
+          "title": "Pew-Pew",
+          "size": 4843051,
+          "ms": 202224,
+          "digest": "fd936b174973222f5d547b945daad86ac271e33f6a8d00578dec07dc655da64b",
+          "offset": 27810418,
+          "autoplay": true,
+          "key": "song12",
+          "chunks": [
+            "8e1ee8a268fa8ee3c7ea35a94ce42447aec3f70c7bbc75496a5587b8a238708c",
+            "108da0e392a2f1df3d4971616909f3601ec2f27bf56fe162993279d5af982bbb",
+            "0c0e7e136b7d039b7a4faef2ebbf6a9cce7b52e041f531a0026c9641691cbf4d",
+            "5a8c18feba79bd42f5fbb11c48d5291d544a5f6ff41a65f47442e7bc09959a98",
+            "e7145400c7cc5dc2aa7e3fee6d77a1168a94f804d635e1fa0fe9f58c0bdd9c38",
+            "652b60c854a7f65d8c10a020f91f0ac7f5e7a6a109b82aa5e7d67dda4b580cbd",
+            "966860cbcec8b3d168a5261ddc0db4a97e1402d4b130707c38cde8b659e650f0",
+            "98910b5545032ea055d2b24fb5ad5ac802d1dffe14654f3901e70c4bafbc651e",
+            "512b5f601eb18d78d43ba4f34faeda661340a31d5498be9bbe00f24d802034d9",
+            "a7454cceedd4419b9be008a7cb4c06d432e3d65a3a8c71dcd772f5cf0f784786",
+            "290760c96abc4f726df6171a1e4ffad7a1ae466c257a21abcc3b4621b2dcdea7",
+            "9df1b3ada7cf0cd8ef266804578ffe1838467dcac5ffb25a70b7a78a66381206",
+            "20d2400ea5c37923af11006b8db415d8d615d906a815d97a978ff6c0551f733f",
+            "f0582a8f6bf736dd7465648f65a6b2dfd52fc7d8cb37d1f47cc49ef90be17070",
+            "6bfcc0d6b73ff50cc03b74052f04fc696136f2bec1ccd05d384838cd0e654a5c",
+            "4a3ad89008e346c238755830eaf8ff7d45370dda51b103da3d59ae6145c5cc7a",
+            "e90cc7ffed3dde1d36967bade0f946bedbf1827acc83773874432b83677810d1",
+            "797ef3eac69894e2e17e78738c3544316e9b68e6868e25b8325939c464e1a8db",
+            "2ed864258e51a66828d4723e7b8ee24b43c4ee299481244d62f76172c5e0e56d"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "24.12.26",
+      "file": "24.12.26.zip",
+      "release": "music-2026.12",
+      "size": 24154010,
+      "digest": "e155858eda88c566063ef1a1f60e0ddd730c370a2979df3cca0dbe81cfbd94bc",
+      "adult": true,
+      "songs": [
+        {
+          "title": "Calm in My Own Company",
+          "size": 5833166,
+          "ms": 249240,
+          "digest": "d92188e2da9474fe733cba9fa3adea296184eea45b40f4416df0c55ac7e7dc1b",
+          "offset": 56
+        },
+        {
+          "title": "Calm in My Own Company ( v2. )",
+          "size": 5460348,
+          "ms": 232104,
+          "digest": "2c1541a5dad0721ad566ff101b2eafc89c2ab52bd38ffe9cf805c5aa6ae4cb1e",
+          "offset": 5833286
+        },
+        {
+          "title": "Deep Field Solitude",
+          "size": 5070146,
+          "ms": 214392,
+          "digest": "12fc473c2b530122bafc0442f83f9c56613b3ad94271c63139d29cd203246371",
+          "offset": 11293687
+        },
+        {
+          "title": "Forgetting Distant Stars",
+          "size": 3400690,
+          "ms": 147240,
+          "digest": "3f8ccf98b815762218c21cf613f99bf81694910248e275a0a225746909c03e49",
+          "offset": 16363891
+        },
+        {
+          "title": "I Trust It Now",
+          "size": 4389000,
+          "ms": 195240,
+          "digest": "8a40e8710e9a226a442508f47b31e8a46c7c288453b4d5037bbb77ffa53684e6",
+          "offset": 19764629
+        }
+      ]
+    },
+    {
+      "title": "Friends",
+      "file": "Friends.zip",
+      "release": "music-2026.12",
+      "size": 2909578,
+      "digest": "3ba80ebf1b347d67545abbd1c8b634556dba32ce45c031a9c4ee1acc2a31f1c6",
+      "adult": false,
+      "songs": [
+        {
+          "title": "Tony",
+          "size": 2909464,
+          "ms": 120504,
+          "digest": "2bc8e4bb7daf8e854ef8f66a3606d55611c6683ee166a54be072a5cbb73e8c1f",
+          "offset": 38
+        }
+      ]
+    }
+  ]
+}
