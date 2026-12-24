@@ -1,4 +1,5 @@
 import {Camera,Universe} from "./Universe.js";
+import { Muxer, StreamTarget, ArrayBufferTarget } from "./Muxer.js";
 import { Renderer } from "./Renderer.js";
 import { Music } from "./Music.js";
 import { readPart, streamFor } from "./Music%20stream.js";
@@ -34,9 +35,7 @@ export class GuideClip {
   }
 
   async prepare() {
-    const [config, { Muxer, ArrayBufferTarget }] = await Promise.all([
-      probe(1, false), import("./Muxer.js")
-    ]);
+    const config = await probe(1, false);
     if (this.closed) return;
     this.target = new ArrayBufferTarget();
     this.muxer = new Muxer({
@@ -102,7 +101,6 @@ function pcm(audio,start,count) {
 // The live view never changes size. The detached surface has an empty interface
 // mask and receives only the captured sky, camera and the selected audio.
 async function render(job,config,source,scene,file,preview) {
-  const {Muxer,StreamTarget,ArrayBufferTarget}=await import("./Muxer.js");
   const camera=copy(scene.camera),universe=copy(scene.universe);
   const settings=universe.options;
   const length=Math.min(source.duration,preview?3:Infinity);

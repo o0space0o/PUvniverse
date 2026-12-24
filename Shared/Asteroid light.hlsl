@@ -71,7 +71,7 @@ vec2 ImpactOffset(vec2 pixel)
     return weight*(impactLens.xy-delta*(impactLens.z+pulse/max(1.0,d)));
 }
 uniform float3 rockSource; // Normalized launch point and contact time.
-uniform float2 rockEmission; // Material sample and previous simulation time.
+uniform float3 rockEmission; // Material, previous time and current speed fraction.
 float3 InspectRock(float3 scene, float2 pixel, float2 offsetLens)
 #else
 float3 InspectRock(float3 scene, float2 pixel)
@@ -126,6 +126,11 @@ float3 InspectRock(float3 scene, float2 pixel)
         field = loose.rgb + field*(1.0-loose.a);
         coverage += (1.0-coverage)*loose.a;
     }
+#ifdef GAME_OVERLAY
+    // Coverage comes from the same five surface taps and free grains as
+    // the colour. A shaded face still occludes the native environment.
+    Cover(rockSpin.z * coverage);
+#endif
     if (t >= 0.0 && !inTransit)
 #else
     if (t >= 0.0 && t < 3.6)
@@ -149,7 +154,7 @@ float3 InspectRock(float3 scene, float2 pixel)
         // deep-field flyby. The mix is latched at launch, including on pause.
         float material = rockEmission.x;
         float3 hue = playing ? MeteorMaterial(material) : lerp(MeteorMaterial(material),MeteorMaterial(fract(material+.42)),.055);
-        float speed = t <= rockSource.z ? 1.0 : rockTravel.z;
+        float speed = rockEmission.z;
         float distanceZ = max(.1,4.8-head.z);
         float perspective = 4.8/distanceZ;
         float projected = length(heading)*perspective/distanceZ;
@@ -170,15 +175,17 @@ float3 InspectRock(float3 scene, float2 pixel)
             span = max(3.0*px,min(.13*length(rockBounds.zw)*px,travel));
             width = max(width,px*(.75+.23*smoothstep(.20,1.55,rockTravel.w)));
         }
-        bool outside = incoming || (StrikeThrough() && t >= exitTime);
-        if (outside && head.z<4.77 && side < width*5.0+px && abs(behind) < span+width*5.0+px)
+        // A short wake follows the head down the opening. The actual
+        // bonded-grain depth occludes it wherever stone remains.
+        bool penetrating = !incoming && t < exitTime;
+        if (penetrating) span = min(span,max(2.0*px,.075*perspective));
+        if ((incoming || penetrating || StrikeThrough()) && head.z<4.77 && side < width*5.0+px && abs(behind) < span+width*5.0+px)
         {
             float strength = 1.58*sqrt(speed)*(.8+.20*rockTravel.w);
             float3 color = MeteorSample(float2(behind,side)/px,hue,
                 float3(strength,width/px,span/px),float4(.62,t,.058,.33),
                 float2(1.0,1.0),-2.0);
-            float dim = incoming && StrikeAimed() ? 1.0 : 1.0-coverage;
-            if (!playing) dim = InspectionVisible(q,extent,head.z,px);
+            float dim = playing && incoming ? 1.0 : InspectionVisible(q,extent,head.z,px);
             float halo = exp(-dot(offset,offset)/max(.000001,12.0*width*width));
             field += (color+.16*strength*halo*hue)*dim;
         }
@@ -202,8 +209,7 @@ float3 InspectRock(float3 scene, float2 pixel)
         field += float3(.59,.83,1.0)*light*fade*smoothstep(.0,.055,t);
 
 #endif
-        // Only the contact flashes are fixed at the two intersections.
-        // Subsequent light belongs to moving particles in the depth layer.
+        // Flash at the entry and, only on breakthrough, the exit.
 #ifdef GL_ES
         if (t>.65+exitTime && rockEmission.y>.65+exitTime) return lerp(scene,field,rockSpin.z);
 #endif
@@ -237,7 +243,7 @@ float3 InspectRock(float3 scene, float2 pixel)
             float spark = exp(-r2/.0018);
             float visibility = i==0 ? 1.0 : 1.0-.85*coverage;
 #ifdef GL_ES
-            if (!playing) visibility = InspectionVisible(q,extent,hit.z,px);
+            visibility = InspectionVisible(q,extent,hit.z,px);
             float3 ion = lerp(hue,float3(1.0,.52,.24),.32);
             field += (ion*bloom*.65+lerp(hue,float3(1.0,.98,.92),.69)*(spark*2.8+beam))
                    * flash*visibility;

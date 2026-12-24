@@ -3,7 +3,7 @@ import { impactLens } from "./Impact timing.js";
 import { Asteroid, strikeUniforms } from "./Asteroid.js";
 import { travelVertex, travelFragment } from "./Menu%20travel.js";
 import { diskOrientation, projectHoles, systemSlots } from "./Universe.js";
-import { adaptiveQuality, profiles, tiers } from "./Quality.js";
+import { qualityLevel, tiers } from "./Quality.js";
 import { resizeCanvas } from "./Layout.js";
 import expansion from "./Shared/Expansion.js";
 import controls from "./Shared/Controls.js";
@@ -95,17 +95,21 @@ function releaseLayer(gl, layer) {
   gl.deleteTexture(layer.texture);
 }
 
+function bindLayerTexture(gl,texture) {
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
+
 function target(gl, width, height, hdr = true) {
   const texture = gl.createTexture();
   const buffer = gl.createFramebuffer();
   try {
     if (!texture || !buffer) throw new GraphicsMemoryError("Graphics memory unavailable.");
-    gl.bindTexture(gl.TEXTURE_2D, texture);
+    bindLayerTexture(gl, texture);
     gl.texStorage2D(gl.TEXTURE_2D, 1, hdr ? gl.RGBA16F : gl.RGBA8, width, height);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
@@ -124,12 +128,17 @@ function target(gl, width, height, hdr = true) {
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
-    this.gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false });
+    this.overlay = Boolean(globalThis.puvDesktop);
+    this.gl = canvas.getContext("webgl2", { alpha: this.overlay, premultipliedAlpha: true, antialias: false, depth: false });
     const gl = this.gl;
     if (!gl?.getExtension("EXT_color_buffer_float")) throw Error("PUvniverse needs WebGL 2 with floating-point render targets.");
     this.maxSide = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
       ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
-    const programs = {
+    // The Windows flight remains live underneath this transparent WebView.
+    // Only the website owns the environment programs and flight targets.
+    const programs = this.overlay ? {
+      final: program(gl, "Games overlay", shader.fullscreenVertex, shader.finalFragment),
+    } : {
       distance: program(gl, "Distant light", shader.fullscreenVertex, shader.distanceFragment),
       stars: program(gl, "Stars", shader.starVertex, shader.starFragment),
       gas: program(gl, "Gas", shader.gasVertex, shader.gasFragment),
@@ -145,6 +154,23 @@ export class Renderer {
       final: program(gl, "Scene grading", shader.fullscreenVertex, shader.finalFragment),
     };
     this.programs = Object.fromEntries(Object.entries(programs).map(([key, p]) => [key, finishProgram(gl, p)]));
+    this.empty = gl.createVertexArray();
+    this.interfaceMask = gl.createTexture();
+    if (!this.interfaceMask) throw new GraphicsMemoryError("Interface texture unavailable.");
+    bindLayerTexture(gl, this.interfaceMask);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    this.feedback = gl.createTransformFeedback();
+    this.detail = new Float32Array(4);
+    this.detailStart = new Float32Array(4);
+    this.detailTarget = -1;
+    this.detailProgress = 1;
+    if (this.overlay) {
+      this.incident = { texture: gl.createTexture() };
+      if (!this.incident.texture) throw new GraphicsMemoryError("Game lighting unavailable.");
+      bindLayerTexture(gl, this.incident.texture);
+      this.setIncidentLight(1,1,new Uint8Array(4));
+      return;
+    }
     this.lattice = densityLattice(gl);
     this.starPalette = new Float32Array(16);
     this.starOffsets = new Float32Array(12);
@@ -162,26 +188,48 @@ export class Renderer {
     this.flowAxis = new Float32Array(flowSlots * 4);
     this.holes = { shadows: new Float32Array(systemSlots * 4), poles: new Float32Array(systemSlots * 4),
       axes: new Float32Array(systemSlots * 4), disks: new Float32Array(systemSlots * 4) };
-    this.empty = gl.createVertexArray();
     this.atlas = target(gl, 512, 512, false);
-    this.interfaceMask = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.interfaceMask);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    this.feedback = gl.createTransformFeedback();
-    this.detail = new Float32Array(4);
-    this.detailStart = new Float32Array(4);
-    this.detailTarget = -1;
-    this.detailProgress = 1;
     this.detailLight = new Float32Array(4);
     this.cloud = this.cloudBuffer();
     this.resetClouds();
     this.pass(this.programs.atlas, this.atlas);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  // The host sends a small top-down sRGB light map. Approximate the
+  // browser's prefiltered linear irradiance, without importing a sky
+  // image or paying for its full-resolution render and bloom chain.
+  setIncidentLight(width,height,rgba) {
+    const light = this.incident;
+    if (!light || !Number.isInteger(width) || !Number.isInteger(height) ||
+        Math.min(width,height)<1 || Math.max(width,height)>this.maxSide ||
+        rgba?.length !== width*height*4) return;
+    const gl = this.gl;
+    const linear = light.linear ??= Float32Array.from({ length: 256 }, (_,i) => {
+      const s = i / 255;
+      return .26 * (s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4);
+    });
+    const resize = width !== light.width || height !== light.height;
+    if (resize) light.data = new Float32Array(rgba.length);
+    const data = light.data;
+    for (let y=0;y<height;y++) {
+      let dst = (height-1-y)*width*4;
+      for (let src=y*width*4;src<(y+1)*width*4;src+=4) {
+        data[dst++]=linear[rgba[src]];
+        data[dst++]=linear[rgba[src+1]];
+        data[dst++]=linear[rgba[src+2]];
+        data[dst++]=1;
+      }
+    }
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D,light.texture);
+    if (resize) {
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,width,height,0,gl.RGBA,gl.FLOAT,data);
+      light.width=width;
+      light.height=height;
+    } else gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,gl.RGBA,gl.FLOAT,data);
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   cloudBuffer() {
@@ -225,6 +273,11 @@ export class Renderer {
     };
     try {
       const stars = allocate(width, height);
+      if (this.overlay) {
+        // The asteroid renderer uses the stars slot for its HDR debris.
+        // Keep only that surface and the persistent incident-light input.
+        return { width, height, scale, stars, up: { 3: this.incident }, layers };
+      }
       const gas = allocate(volumeSize(width, scale), volumeSize(height, scale));
       const scene = allocate(width, height);
       const holeA = allocate(systemSlots * holeTile, holeTile);
@@ -259,7 +312,7 @@ export class Renderer {
     const height = clip?.height ?? Math.max(8, Math.round(clientHeight * ratio));
     const previous = this.targets;
     if (previous?.width === width && previous.height === height) {
-      if (previous.scale === scale) return;
+      if (this.overlay || previous.scale === scale) return;
       // Only gas depends on particle quality. Keep every other target alive.
       const gas = target(this.gl, volumeSize(width, scale), volumeSize(height, scale));
       previous.layers[previous.layers.indexOf(previous.gas)] = gas;
@@ -291,6 +344,7 @@ export class Renderer {
   }
 
   updateScope(settings, elapsed, animated) {
+    if (this.overlay) return false;
     const amount = animated && this.scopeReady ? 1 - Math.exp(-7 * elapsed) : 1;
     let changed = false;
     for (let i = 0; i < 4; ++i) {
@@ -307,13 +361,16 @@ export class Renderer {
   updateDetail(settings, elapsed, animated) {
     // Keep only the larger catalogue during a switch. If the user changes
     // their mind mid-flight, start from the intensities currently on screen.
-    const target = settings.quality === adaptiveQuality ? (this.adaptive?.level ?? 1) : settings.quality + 1;
+    const ceiling = this.budget?.maxLevel ?? tiers.length - 1;
+    const target = Math.min(qualityLevel(settings.quality), ceiling);
     if (target !== this.detailTarget) {
       this.detailStart.set(this.detail);
       this.detailProgress = this.detailTarget < 0 ? 1 : 0;
       this.detailTarget = target;
     } else if (this.detailProgress === 1) return false;
-    this.detailProgress = animated ? Math.min(1, this.detailProgress + Math.max(0, Math.min(.1, elapsed)) / .8) : 1;
+    const exceedsBudget = ceiling < tiers.length - 1 && this.detail[ceiling + 1] > 0;
+    this.detailProgress = animated && !exceedsBudget
+      ? Math.min(1, this.detailProgress + Math.max(0, Math.min(.1, elapsed)) / .8) : 1;
     const p = this.detailProgress, t = p * p * (3 - 2 * p);
     this.resident = target;
     for (let i = 0; i < 4; ++i) {
@@ -466,11 +523,15 @@ export class Renderer {
 
   draw(camera, universe, time, settings, still = false, clip = null) {
     const gl = this.gl;
+    if (this.overlay) {
+      if (this.detailTarget < 0) this.updateDetail(settings,0,false);
+      this.resize(1,null,this.budget?.pixelLimit);
+      return;
+    }
     if (!this.scopeReady) this.updateScope(settings, 0, false);
-    const adaptive = !still && !clip && settings.quality === adaptiveQuality ? this.adaptive : null;
     const live = !still && !clip;
     if (live && this.detailTarget < 0) this.updateDetail(settings, 0, false);
-    const profile = live ? tiers[this.resident] : profiles[settings.quality === adaptiveQuality ? 0 : settings.quality];
+    const profile = live ? tiers[this.resident] : tiers[qualityLevel(settings.quality)];
     // Conserve integrated cloud light as the sample count and sprite area
     // change. Captures use their full fixed budget without disturbing flight.
     let population = 0, radius = 0, upper = 0;
@@ -484,7 +545,7 @@ export class Renderer {
     }
     this.gasRadius = radius;
     this.gasWeight = .62 * 3.70 * 256 * 16 / (population * radius * radius);
-    if (!still) this.resize(clip ? 1 : profile.scale, clip, adaptive?.pixelLimit);
+    if (!still) this.resize(clip ? 1 : profile.scale, clip, this.budget?.pixelLimit);
     if (clip && (gl.drawingBufferWidth !== clip.width || gl.drawingBufferHeight !== clip.height))
       throw Error("4K drawing surface unavailable");
     const targets = this.targets;
@@ -626,6 +687,11 @@ export class Renderer {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   }
 
+  prepareInterface() {
+    this.prepareInspection();
+    this.travel = finishProgram(this.gl, program(this.gl, "Menu travel", travelVertex, travelFragment));
+  }
+
   prepareOpening() {
     const gl = this.gl;
     const field = program(gl, "Big Bang", "#version 300 es\n#define EXPANSION_FIELD\n" + expansion,
@@ -636,13 +702,14 @@ export class Renderer {
     this.grains = finishProgram(gl, grains);
   }
 
-  drawOpening(progress, quiet = false) {
+  drawOpening(progress, quiet = false, chargeTime = 0) {
     const gl = this.gl;
     const { width, height, stars } = this.targets;
     const spacing = Math.max(2, Math.ceil(Math.sqrt(width * height / 380000)));
     this.pass(this.burst, null, [stars]);
     gl.uniform4f(this.burst.uniform.opening, width, height, progress, spacing);
     gl.uniform1i(this.burst.uniform.quietOpening, quiet);
+    gl.uniform1f(this.burst.uniform.chargeTime, chargeTime);
     gl.disable(gl.BLEND);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (!quiet && progress > 0.097 && progress < 0.78125) {
@@ -667,6 +734,43 @@ export class Renderer {
     return this.inspection ??= new Asteroid(this.gl, program, finishProgram);
   }
 
+  // A submitted draw is not evidence that the GPU has finished it. Yield
+  // between polls, including in the hidden Windows view where rAF can stop.
+  async waitForGPU() {
+    const gl = this.gl;
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!fence) throw Error("Could not check graphics readiness.");
+    gl.flush();
+    const deadline = performance.now() + 30000;
+    try {
+      for (;;) {
+        const status = gl.clientWaitSync(fence, 0, 0);
+        if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) return;
+        if (status === gl.WAIT_FAILED || gl.isContextLost() || performance.now() >= deadline)
+          throw Error("The graphics device did not finish preparing.");
+        await new Promise(resolve => setTimeout(resolve, 12));
+      }
+    } finally { gl.deleteSync(fence); }
+  }
+
+  async preload(models) {
+    const gl = this.gl;
+    const inspection = this.prepareInspection();
+    const deadline = performance.now() + 60000;
+    while (!inspection.ready(gl)) {
+      if (gl.isContextLost() || performance.now() >= deadline) throw Error("Asteroid programs did not finish linking.");
+      await new Promise(resolve => setTimeout(resolve, 24));
+    }
+    try {
+      await inspection.preload(this, target, models, () => this.waitForGPU());
+    } catch (error) {
+      // The reported device tier is only a starting budget. If the driver
+      // rejects extra storage, keep a single full-resolution body.
+      if (models <= 1 || gl.isContextLost() || !/storage|memory|unavailable/i.test(error.message)) throw error;
+      await inspection.preload(this, target, 1, () => this.waitForGPU());
+    }
+  }
+
   present(time, settings, destination = null, scale = 0, inkTime = 0, travel = null, video = null, electron = null, electronFrame = null, portals = [], tiles = [], capture = null) {
     const gl = this.gl;
     const { final } = this.programs;
@@ -688,7 +792,7 @@ export class Renderer {
       if (!this.play) this.inspection?.release(gl);
       this.asteroidError = null;
     }
-    this.pass(final, destination, [scene, up[0]]);
+    this.pass(final, destination, this.overlay ? [this.incident] : [scene, up[0]]);
     if (play) {
       gl.uniform4fv(final.uniform.aimDot,play.aim);
       gl.uniform4fv(final.uniform.flyshots,play.traces);
@@ -719,7 +823,8 @@ export class Renderer {
       gl.uniform4f(final.uniform.rockBounds, pose[12]*scale, pose[13]*scale, pose[14]*scale, pose[15]*scale);
       gl.uniform1f(final.uniform.rockCorner, pose[11]*scale);
       gl.uniform1f(final.uniform.rockExtent, this.inspection.extent);
-      gl.uniform2f(final.uniform.rockEmission, pose[17] ?? .63, pose[18] ?? this.inspection.time);
+      gl.uniform3f(final.uniform.rockEmission, pose[17] ?? .63, pose[18] ?? this.inspection.time,
+        this.inspection.path?.emissionFrame?.speed ?? 1);
       gl.uniform4f(final.uniform.rockView, pose[0]*scale, pose[1]*scale, pose[2]*scale, pose[3]);
       gl.uniform4f(final.uniform.rockSpin, pose[4], pose[5], pose[6], this.inspection.time);
       const source = this.inspection.path?.source;
@@ -735,28 +840,36 @@ export class Renderer {
       this.inspection?.time,pose,scale);
     gl.uniform4f(final.uniform.target, width, height, 1 / width, 1 / height);
     gl.uniform4f(final.uniform.postParams, settings.exposure, settings.bloom, .34*(settings.sharpen??1), .28*(settings.vignette??1));
-    gl.uniform4f(final.uniform.grade,settings.grain??1,settings.halation??1,0,0);
-    gl.uniform4f(final.uniform.extras, time, 0.10, 1.60, 1);
-    // Reuse the 1/16-resolution light field, including when visible bloom is off.
+    // Both the native light map and the browser bloom level are sampled
+    // by the same particle backing and rock illumination.
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, up[3].texture);
     gl.uniform1i(final.uniform.MenuLight, 4);
-    gl.activeTexture(gl.TEXTURE3);
-    gl.bindTexture(gl.TEXTURE_2D, up[1].texture);
-    gl.uniform1i(final.uniform.BloomWide, 3);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, this.interfaceMask);
     gl.uniform1i(final.uniform.InterfaceMask, 2);
     gl.uniform2f(final.uniform.interfaceFrame, scale, inkTime);
-    if (video) {
-      gl.uniform4fv(final.uniform.videoBounds, video.bounds);
-      gl.uniform2fv(final.uniform.videoRadii, video.radii);
-    } else gl.uniform4f(final.uniform.videoBounds, 0, 0, 0, 0);
-    if (electron) gl.uniform4f(final.uniform.electronBounds, electron.left * scale, electron.top * scale,
-      electron.right * scale, electron.bottom * scale);
-    else gl.uniform4fv(final.uniform.electronBounds, zero);
-    for (const [index, key] of ["drive", "tone", "state", "style"].entries())
-      gl.uniform4fv(final.uniform[["electronDrive", "electronTone", "electronState","electronStyle"][index]], electronFrame?.[key] ?? zero);
+    gl.uniform1f(final.uniform.layerGain, this.layerGain ?? 1);
+    if (!this.overlay) {
+      gl.uniform4f(final.uniform.grade,settings.grain??1,settings.halation??1,0,0);
+      gl.uniform4f(final.uniform.extras, time, 0.10, 1.60, 1);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, up[1].texture);
+      gl.uniform1i(final.uniform.BloomWide, 3);
+      if (video) {
+        gl.uniform4fv(final.uniform.videoBounds, video.bounds);
+        gl.uniform2fv(final.uniform.videoRadii, video.radii);
+      } else gl.uniform4f(final.uniform.videoBounds, 0, 0, 0, 0);
+      if (electron) gl.uniform4f(final.uniform.electronBounds, electron.left * scale, electron.top * scale,
+        electron.right * scale, electron.bottom * scale);
+      else gl.uniform4fv(final.uniform.electronBounds, zero);
+      for (const [index, key] of ["drive", "tone", "state", "style"].entries())
+        gl.uniform4fv(final.uniform[["electronDrive", "electronTone", "electronState","electronStyle"][index]], electronFrame?.[key] ?? zero);
+      const grid=this.videoTiles??=new Float32Array(48);
+      grid.fill(0);
+      tiles.forEach((rect,i)=>grid.set(rect,i*4));
+      gl.uniform4fv(final.uniform.gridRects,grid);
+    }
     const omit = capture?.cancelBounds ?? travel;
     if (omit) {
       gl.uniform4f(final.uniform.menuBounds, scale * omit.x, scale * omit.y,
@@ -774,19 +887,28 @@ export class Renderer {
       if (p.list) { pages.set(p.list.row,8); counts[2]=p.list.count; }
       if (p.progress) moving.set([p.x*scale,p.y*scale,(p.x+p.width)*scale,(p.y+p.height)*scale],i*4);
     });
-    const grid=this.videoTiles??=new Float32Array(48);
-    grid.fill(0);
-    tiles.forEach((rect,i)=>grid.set(rect,i*4));
-    gl.uniform4fv(final.uniform.gridRects,grid);
     const fixed=this.fixedViews??=new Float32Array(48);
     fixed.fill(0);
     portals[2]?.fixed?.forEach((rect,i)=>fixed.set(rect,i*4));
     gl.uniform4fv(final.uniform.fixedViews,fixed);
-    gl.uniform4fv(final.uniform.pageRows,pages);
-    gl.uniform3fv(final.uniform.pageCounts,counts);
+    if (!this.overlay) {
+      gl.uniform4fv(final.uniform.pageRows,pages);
+      gl.uniform3fv(final.uniform.pageCounts,counts);
+    }
     gl.uniform4fv(final.uniform.portalRows, rows);
     gl.uniform4fv(final.uniform.moving, moving);
+    // A settled inspector occupies a fraction of the window. Keep the rest
+    // transparent and shade the whole viewport only for motion outside it.
+    const panel = this.overlay && !play && !travel && !debris && !trailing && this.panelBounds;
+    if (panel) {
+      gl.clearColor(0,0,0,0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(Math.floor((panel.left-32)*scale), Math.floor(height-(panel.bottom+32)*scale),
+        Math.ceil((panel.width+64)*scale)+1, Math.ceil((panel.height+64)*scale)+1);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (panel) gl.disable(gl.SCISSOR_TEST);
     // Capture before adding the local cancel button. Only this small part of
     // the preview needs a second pass. Guide pages settle before recording.
     if (capture) {
@@ -804,10 +926,10 @@ export class Renderer {
 
   drawTravel(menu, scale) {
     const gl = this.gl;
-    this.travel ??= finishProgram(gl, program(gl, "Menu travel", travelVertex, travelFragment));
     const { object, uniform } = this.travel;
     gl.useProgram(object);
     gl.uniform1i(uniform.mask, 2);
+    gl.uniform1f(uniform.layerGain, this.layerGain ?? 1);
     gl.uniform4fv(uniform.fixedViews,this.fixedViews);
     gl.uniform4f(uniform.surface, this.canvas.width, this.canvas.height, scale, menu.progress);
     const step = Math.max(1, scale);

@@ -1106,6 +1106,7 @@ export class Chillzone {
     const rowH=tight+spread*Math.min(64,maxH-tight);
     const blockH=rows*(rowH+gap)-gap;
     const top=(options.gridY??0)+Math.max(gap,(usable-blockH-pager)/2);
+    this.gridArea={x:origin-3,y:top-3,width:width+6,height:blockH+pager+6};
     if(this.hasGridPages) this.gridPager(ctx,origin,top,width,blockH,opacity,this.gridScale);
     const slots=this.slots(), bounds=(i,video)=>{
       const large=mixed && i<4;
@@ -1284,7 +1285,7 @@ export class Chillzone {
   render(ctx, frame, time, opacity, options) {
     const {scale,h,left,height,grid,progress,trip,turn,settings,preview,portrait,ratio,reserved,voice,hasDrawer,streams,watching}=frame;
     this.videoPreview = null;
-    this.gridPortal=null;
+    this.gridPortal=this.gridArea=null;
     this.hasGridPages=false;
     if(!grid) this.slide=null;
     this.gridLeft=left;

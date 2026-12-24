@@ -1,8 +1,8 @@
 import controls from "./Shared/Controls.js";
-import { adaptiveQuality } from "./Quality.js";
+import { mediumQuality } from "./Quality.js";
 
 const format = "PUvniverse settings";
-const version = 4;
+const version = 5;
 const introduced = {
   telescope: 2, spectrum: 2, spectralMix: 2, flybyMatch: 2,
   milkyWay: 3, coreLight: 3, farDust: 3,
@@ -14,7 +14,7 @@ const ranges = [
   ["fov", 80, 120],
   ["density", 0.45, 1.55],
   ["stars", 0.35, 1.65],
-  ["quality", 0, adaptiveQuality, true],
+  ["quality", 0, mediumQuality, true],
   ["palette", 0, 7, true],
   ...controls.filter(([page]) => pages.has(page))
     .map(([, id, , min, max]) => [id, min, max, id === "telescope" || id === "spectrum"]),
@@ -51,8 +51,9 @@ function snapshot(settings) {
 // Files require the complete schema, whereas the running application has additional state.
 function parseValues(values, fileVersion) {
   if (!record(values)) throw Error("Invalid settings");
-  if (fileVersion < 4 && values.quality === adaptiveQuality) throw Error("Invalid setting · quality");
-  if (fileVersion < version) {
+  // A v4 file's automatic preset now selects Medium.
+  if (fileVersion < 4 && values.quality === mediumQuality) throw Error("Invalid setting · quality");
+  if (fileVersion < 3) {
     for (const [, id, , , , initial] of controls) {
       if ((introduced[id] ?? 1) <= fileVersion) continue;
       if (Object.hasOwn(values, id)) throw Error("Unexpected setting · " + id);
@@ -77,7 +78,7 @@ export function formatSettings(settings) {
   const values = snapshot(settings);
   // Store the multiplier at the same precision as the Windows controls.
   values.dust = Math.round((1 + values.dust) * 100) / 100;
-  return JSON.stringify({ format, version: values.quality === adaptiveQuality ? version : 3, settings: values }, null, 2) + "\n";
+  return JSON.stringify({ format, version: values.quality === mediumQuality ? version : 3, settings: values }, null, 2) + "\n";
 }
 
 export function parseSettings(text) {

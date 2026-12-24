@@ -60,7 +60,7 @@ namespace star
             const wchar_t* help;
             float Settings::*member;
             float low, high;
-            enum Effect { none, autoFlight, palette, spread, moveMenu } effect;
+            enum Effect { none, autoFlight, palette, spread, moveMenu, games } effect;
         };
         constexpr int HomePage=Home,SkyPage=10,RoomPage=11;
         const auto tour=[] {
@@ -75,6 +75,8 @@ namespace star
                     sequence.push_back({page,OptionLeaf(page,i++),item.name,text,item.member,item.low,item.high,Lesson::none});
                 }
             };
+#define STEP_games nullptr,0,0,Lesson::games
+#define PUV_WINDOWS PUV_STEP
 #define STEP_moveMenu nullptr,0,0,Lesson::moveMenu
 #define STEP_spread nullptr,0,0,Lesson::spread
 #define STEP_none nullptr,0,0,Lesson::none
@@ -98,6 +100,8 @@ namespace star
 #undef STEP_none
 #undef STEP_spread
 #undef STEP_moveMenu
+#undef PUV_WINDOWS
+#undef STEP_games
             return sequence;
         }();
         constexpr float kSliderRowStride = 64.0f;
@@ -396,7 +400,7 @@ namespace star
         viewHeight_ = static_cast<float>(frame.pixelHeight) / dpiScale_;
         fullscreen_ = frame.fullscreen;
         maximized_ = frame.maximized;
-        titleBarVisible_ = !settings.hideInterface || !frame.fullscreen || (pointY_ >= 0.0f && pointY_ < 92.0f);
+        titleBarVisible_ = !gamesPlaying_ && (!settings.hideInterface || !frame.fullscreen || (pointY_ >= 0.0f && pointY_ < 92.0f));
         widgets_.clear();
         chromeRects_.clear();
         tooltipActive_ = false;
@@ -420,11 +424,25 @@ namespace star
             movie_.completed=movie_.total=0;
             ShowToast(result.empty()?L"MP4 saved":result,result.empty());
         }
+        MusicPacks::Result packResult;
+        if (musicPacks_.Finish(packResult)) {
+            if (!packResult.tracks.empty()) {
+                const bool added = music_.AddVerifiedTracks(std::move(packResult.tracks));
+                ShowToast(added ? L"Album added to the queue" : L"The playlist is full", added);
+            } else ShowToast(packResult.message, packResult.success);
+        }
+        buttonStep_ = std::clamp(deltaTime, 0.f, .05f);
         if (Inspecting()) UpdateInspection(settings, deltaTime);
         BeginFrame(frame, settings);
         aimTime_=std::max(0.f,aimTime_-deltaTime);
         if (clip_.Active()) clip_.Tick(*this);
         if (!recordingScene_) music_.Update(deltaTime, !settings.hideInterface && particleMotion_, capturedId_ == kIdMusicSeek);
+        if (gamesPlaying_ || gamesOpacity_ <= 0.f) {
+            // The game draws its own HUD over the live scene. Keep the native clocks running.
+            orbit_.Advance(deltaTime,music_,particleMotion_,settings);
+            if (particleMotion_) particleTime_ = std::fmod(particleTime_ + deltaTime, 4096.0f);
+            return;
+        }
 
         rt->BeginDraw();
         rt->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
@@ -436,7 +454,7 @@ namespace star
         if (settings.hideInterface)
         {
             wantRoom_ = showingRoom_ = false;
-            menuPhase_ = 0;
+            menuPhase_ = gamesOverlay_ ? 1.f : 0.f;
             asteroid_.shown = asteroid_.open;
             asteroid_.transferring = false;
             controlOrbit_.age = kControlOrbitDuration;
@@ -453,19 +471,20 @@ namespace star
             if(chillzone_.Draw(rt,{0,0,viewWidth_,viewHeight_},dpiScale_,settings.overlayOpacity,settings.portalSpeed,fullscreen_))
                 chillzone_.Decorate(menu);
         } else if (!settings.hideInterface) {
-            const float pace = asteroid_.transferring ? settings.portalSpeed : 1.f;
+            const float pace = settings.portalSpeed;
             const float step = particleMotion_ && pace>0 ? deltaTime * pace / .44f : 1.f;
-            const bool departing = !Guiding() && (wantRoom_ != showingRoom_ || asteroid_.open != asteroid_.shown);
-            if (departing) {
+            const bool departing = !Guiding() && (gamesOverlay_ || wantRoom_ != showingRoom_ || asteroid_.open != asteroid_.shown);
+            if (departing && !(gamesOverlay_ && menuPhase_ >= 1.f)) {
                 menuPhase_ = std::min(1.f, menuPhase_ + step);
                 if (menuPhase_ >= 1.f) {
                     showingRoom_ = wantRoom_;
                     asteroid_.shown = asteroid_.open;
-                    if (asteroid_.transferring && (!particleMotion_ || !pace)) menuPhase_ = 0;
+                    if (!gamesOverlay_ && (!particleMotion_ || !pace)) menuPhase_ = 0;
                     if (!showingRoom_) chillzone_.Close();
                 }
             }
-            const bool roomActive=Guiding()?demoRoom_>=-1:showingRoom_;
+            const bool folded = gamesOverlay_ && menuPhase_ >= 1.f;
+            const bool roomActive=Guiding()?demoRoom_>=-1:showingRoom_ && !folded;
             auto& panel=Guiding()?lesson_:chillzone_;
             const float gx=GutterX(), gy=GutterY();
             const float roomWidth=std::min(434.f,viewWidth_/2-gx-152);
@@ -488,17 +507,17 @@ namespace star
                     DrawText(rt,waiting?L"Opening Chillzone…":L"Chillzone requires WebView2",
                         panelTitleFormat_.Get(),{room.right-gx-290,gy+80,room.right-gx,gy+120},kCyan);
                 }
-            } else if (!Guiding() || tour[tourStep_].page>=ColorsPage) {
+            } else if (!folded && (!Guiding() || tour[tourStep_].page>=ColorsPage)) {
                 const size_t count=widgets_.size();
                 if (asteroid_.shown && !Guiding()) DrawInspection(rt,menu,settings,deltaTime);
                 else DrawPage(graphics,rt,settings,frame,deltaTime,1,menu);
                 if (menuPhase_>0 && (departing || menuPhase_>step)) widgets_.resize(count);
             }
             if (!departing && !waiting) menuPhase_ = std::max(0.f, menuPhase_ - step);
-            if (!Guiding() && menuPhase_>0 && !waiting) {
+            if (!Guiding() && !folded && menuPhase_>0 && !waiting) {
                 const auto* icon=FindWidget(asteroid_.transferring?kIdMiniGames:showingRoom_?kIdChillzone:kIdUniverse);
                 const auto bounds=showingRoom_?panel.Bounds():docks_[1].bounds;
-                const float anchor=(icon->rect.left+icon->rect.right)*.5f;
+                const float anchor=icon ? (icon->rect.left+icon->rect.right)*.5f : (bounds.left+bounds.right)*.5f;
                 menu.portals[1]=menu.portals[2]={};
                 menu.pages[1]={};
                 if (asteroid_.transferring) {
@@ -513,9 +532,21 @@ namespace star
                     menu.icon={anchor,32};
                     menu.progress=menuPhase_;
                     menu.chillzone=showingRoom_;
+                    // A detached camera grid travels to the same icon without
+                    // sweeping the empty space or the flight deck into it.
+                    const auto area=panel.GridBounds();
+                    if (grid && area.right>area.left && area.bottom>area.top) {
+                        auto& field=menu.portals[2];
+                        field.bounds=area;
+                        field.well=anchor;
+                        field.wellY=32;
+                        field.phase=menuPhase_;
+                        field.direction=.5f;
+                        std::fill_n(menu.fixedViews,12,D2D1_RECT_F{});
+                    }
                 }
             }
-            if (!menuPhase_) asteroid_.transferring=false;
+            if (!gamesOverlay_ && !menuPhase_) asteroid_.transferring=false;
             orbit_.Advance(deltaTime,music_,particleMotion_,settings);
             electron=DrawMusic(rt,deltaTime);
         }
@@ -548,7 +579,7 @@ namespace star
         if (SUCCEEDED(hr))
         {
             if (particleMotion_) particleTime_ = std::fmod(particleTime_ + deltaTime, 4096.0f);
-            graphics.DrawParticleInterface(dpiScale_, particleTime_, menu, electron, orbit_.electronFrame_);
+            graphics.DrawParticleInterface(dpiScale_, particleTime_, menu, electron, orbit_.electronFrame_, gamesOpacity_);
         }
     }
 
@@ -671,7 +702,7 @@ namespace star
     {
         const auto& step=tour[tourStep_];
         const auto& saved=*beforeTour_;
-        guideWave_=step.member || step.effect!=Lesson::none ? wave : 0.f;
+        guideWave_=step.member || (step.effect!=Lesson::none && step.effect!=Lesson::games) ? wave : 0.f;
         if (step.effect==Lesson::moveMenu) demoMove_=wave;
         if (step.effect==Lesson::spread) lesson_.Spread(wave>.24f);
         // Discrete choices bypass the slider path. Restore the complete preset on early exit.
@@ -706,6 +737,7 @@ namespace star
         if (!Guiding() && !startingGuide_ && !transferPhase_) return;
         const float pace=particleMotion_ && s.portalSpeed>0 ? std::max(1.f,s.portalSpeed) : 0.f;
         if (startingGuide_) {
+            if (gamesOverlay_) return;
             transferPhase_=pace ? Clamp01(transferPhase_+dt*pace/.34f) : 1.f;
             if (transferPhase_>=1) {
                 startingGuide_=false;
@@ -1137,7 +1169,7 @@ namespace star
         drawLink(kIdGitHub, 515.0f, L"GitHub", L"Windows app on GitHub");
         drawLink(kIdSupport, 456.0f, L"Support", L"Email support");
         const auto storeStatus = titleRect(controlsRight - 445.0f, controlsRight - 370.0f);
-        DrawText(rt, L"Store pending", tooltipFormat_.Get(), storeStatus, kInkSoft, 0.95f);
+        DrawText(rt, L"Store", tooltipFormat_.Get(), storeStatus, kInkSoft, 0.95f);
         const D2D1_RECT_F eyeRect = titleRect(controlsRight - 186.0f, controlsRight - 150.0f);
         const D2D1_RECT_F stillRect = titleRect(controlsRight - 354.0f, controlsRight - 318.0f);
         rt->FillRectangle(D2D1::RectF(controlsRight - 366.0f, centerY - 9.0f,
@@ -1145,10 +1177,22 @@ namespace star
         {
             const auto games = titleRect(controlsRight - 312.0f, controlsRight - 276.0f);
             AddWidget(kIdMiniGames, WidgetType::button, {games.left, games.top-2, games.right, games.bottom});
-            const float hover = drawContour(kIdMiniGames, games, asteroid_.open);
+            const bool active = gamesLoading_ || gamesOverlay_ || asteroid_.open ||
+                (Guiding() && tour[tourStep_].effect==Lesson::games);
+            const float hover = drawContour(kIdMiniGames, games, active);
             DrawGamepad(rt, controlsRight - 294, centerY,
-                Rgba(asteroid_.open || hover ? kCyan : kInk, asteroid_.open ? 1.f : .8f + .2f * hover));
-            markHot(kIdMiniGames, games, L"Games");
+                Rgba(active || hover ? kCyan : kInk, active ? 1.f : .8f + .2f * hover));
+            markHot(kIdMiniGames, games, gamesLoading_ ? L"Cancel opening Games" : gamesOverlay_ ? L"Close Games" : L"Games");
+            if (gamesLoading_) {
+                const float phase = particleMotion_ ? float(GetTickCount64() % 1600) * .003927f : 0.f;
+                const float start = brandTextX + 92.f;
+                for (int i = 0; i < 10; ++i) {
+                    const auto point = Polar(start, centerY, 6.f, phase - i * .48f);
+                    rt->FillEllipse({point, 1.f, 1.f}, ColorBrush(rt, kCyan, 1.f - i * .085f));
+                }
+                DrawText(rt, L"Opening Games · Esc to cancel", tooltipFormat_.Get(),
+                    titleRect(start + 10.f, start + 164.f), kInk, 1.f);
+            }
         }
         for (int id : { kIdChillzone, kIdUniverse })
         {
@@ -1157,7 +1201,7 @@ namespace star
             const auto rect = titleRect(x - 18, x + 18);
             AddWidget(id, WidgetType::button, rect);
             const float hover = drawContour(id, rect);
-            const bool selected = !asteroid_.open && (wantRoom_ == room) && !settings.hideInterface;
+            const bool selected = !gamesOverlay_ && !asteroid_.open && (wantRoom_ == room) && !settings.hideInterface;
             const auto color = Rgba(selected ? (room ? kCyan : kViolet) : kInk, selected ? 1 : .76f + .24f * hover);
             const auto pen = Brush(rt, color);
             markHot(id, rect, room ? L"Chillzone" : L"Universe settings");
@@ -1354,12 +1398,13 @@ namespace star
             const float y = rect.top + (i / 2) * (height + gap);
             const D2D1_RECT_F bounds{x, y, x + width, y + height};
             AddWidget(id, WidgetType::button, bounds);
-            const bool active = settings.quality == Quality(i);
+            const Quality quality = qualityTiers[i];
+            const bool active = settings.quality == quality;
             const bool hot = hotId_ == id && Contains(bounds, pointX_, pointY_);
             const bool pressed = hot && capturedId_ == id;
             const float light = Animate(id, active ? 1.f : 0.f, deltaTime);
             const float bloom = active ? 1.f - light : 0.f;
-            constexpr uint32_t accents[kQualityCount] = {0x80DFFF, 0xBD8DFF, 0xFFCA78, 0x65F6EE};
+            constexpr uint32_t accents[kQualityCount] = {0x9AE7BA, 0x80DFFF, 0xBD8DFF, 0xFFCA78};
             const auto accent = accents[i];
             const auto tile = Inset(bounds, .6f, .6f);
             FillRounded(rt, tile, 10, Rgba(0x08142E, .76f * settings.overlayOpacity));
@@ -1367,7 +1412,7 @@ namespace star
             if (active) FillRounded(rt, tile, 10, Rgba(0x0F9B9B, .20f + .18f * bloom));
             StrokeRounded(rt, tile, 10, active ? Rgba(0x60FFF2, .95f) : Rgba(0xA8BDF5, hot ? .72f : .45f));
 
-            const float cx = x + (i == int(Quality::astronomical) ? 20 : 22);
+            const float cx = x + (quality == Quality::astronomical ? 20 : 22);
             const float cy = y + height * .5f;
             const float t = particleTime_;
             const auto glint = [&](float px, float py, uint32_t color) {
@@ -1375,7 +1420,7 @@ namespace star
                 dot(px, py, 2.1f, color, .48f);
                 dot(px, py, 1.4f, 0xFFFFFF);
             };
-            if (i == int(Quality::astronomical))
+            if (quality == Quality::astronomical)
             {
                 // A fixed Fibonacci sphere keeps every fleck attached to its orbit.
                 constexpr int count = 110;
@@ -1397,16 +1442,16 @@ namespace star
             }
             else
             {
-                const bool ultra = i == int(Quality::ultra), adaptive = i == int(Quality::adaptive);
-                const int lanes = adaptive ? 3 : ultra ? 2 : 1;
-                const float rx = ultra ? 17.f : adaptive ? 16.5f : 16.f;
-                const float ry = ultra ? 5.4f : adaptive ? 6.2f : 5.f;
+                const bool ultra = quality == Quality::ultra;
+                const bool medium = quality == Quality::medium;
+                const int lanes = ultra ? 2 : 1;
+                const float rx = medium ? 11.f : ultra ? 17.f : 16.f;
+                const float ry = medium ? 11.f : ultra ? 5.4f : 5.f;
                 for (int lane = 0; lane < lanes; ++lane)
                 {
                     const float direction = lane == 1 ? -1.f : 1.f;
-                    const float tilt = lane == 2 ? pi / 2 : direction * (adaptive ? .5f : ultra ? .44f : .35f);
+                    const float tilt = direction * (ultra ? .44f : .35f);
                     const float phase = direction * t * (.95f + .24f * lane) + lane * 2.1f + .9f;
-                    const uint32_t color = adaptive && lane ? (lane == 1 ? 0x58D7FF : 0x648FFF) : accent;
                     const float c = std::cos(tilt), s = std::sin(tilt);
                     const auto orbit = [&](float angle) {
                         const float u = rx * std::cos(angle), v = ry * std::sin(angle);
@@ -1417,15 +1462,15 @@ namespace star
                         const float angle = tau * j / 48;
                         const float shine = .5f + .5f * std::cos(angle - phase);
                         const auto p = orbit(angle);
-                        dot(p.x, p.y, .6f + .25f * shine, color, .32f + .64f * shine);
+                        dot(p.x, p.y, .6f + .25f * shine, accent, .32f + .64f * shine);
                     }
                     const auto head = orbit(phase);
-                    glint(head.x, head.y, color);
+                    glint(head.x, head.y, accent);
                 }
-                dot(cx, cy, 5 + 2 * bloom, accent, adaptive ? .22f : .11f);
-                glint(cx, cy, adaptive ? 0x939CFF : accent);
+                dot(cx, cy, 5 + 2 * bloom, accent, .11f);
+                glint(cx, cy, accent);
             }
-            DrawText(rt, GetQualityProfile(Quality(i)).label, segmentFormat_.Get(),
+            DrawText(rt, GetQualityProfile(quality).label, segmentFormat_.Get(),
                 {x + 38, y, bounds.right - 4, bounds.bottom}, 0xFFFFFF);
             if (!active) continue;
 
@@ -1602,7 +1647,7 @@ namespace star
     void Interface::DrawButton(Graphics& graphics, ID2D1RenderTarget* rt, int id, const D2D1_RECT_F& rect, const wchar_t* label, bool primary, int icon, float opacity)
     {
         AddWidget(id, primary ? WidgetType::primaryButton : WidgetType::button, rect);
-        const float hover = HoverAmount(id);
+        const float hover = Animate(id, hotId_ == id || keyFocus_ == id || capturedId_ == id ? 1.f : 0.f, buttonStep_);
         const bool pressed = capturedId_ == id && hotId_ == id;
         const float offsetY = pressed ? 1.0f : 0.0f;
         const D2D1_RECT_F shifted = D2D1::RectF(rect.left, rect.top + offsetY, rect.right, rect.bottom + offsetY);
@@ -1655,15 +1700,19 @@ namespace star
         }
         else
         {
-            FillRounded(rt, shifted, 10.0f, Rgba(0xFFFFFF, (0.040f + 0.055f * hover + (pressed ? 0.025f : 0.0f)) * opacity));
-            StrokeRounded(rt, Inset(shifted, 0.5f, 0.5f), 10.0f, Rgba(0xFFFFFF, 0.085f + 0.10f * hover), 1.0f);
+            FillRounded(rt, shifted, 10.f, Rgba(0x739AD9, (.055f + .12f * hover + (pressed ? .065f : 0.f)) * opacity));
+            StrokeRounded(rt, Inset(shifted, .5f, .5f), 10.f, Rgba(hover > .35f ? kCyan : 0x9CC0E2, .14f + .13f * hover), 1.f);
+            DrawButtonParticles(rt, shifted, id, hover, opacity);
+
             auto textRect = shifted;
-            if (icon)
-            {
-                textRect.left += 24.0f;
-                DrawActionIcon(rt, icon, cx - textWidth * 0.5f - 4.0f, cy + offsetY, Rgba(kInkSoft, 0.78f + 0.20f * hover));
+            const auto glyph = ButtonGlyph(id);
+            if (glyph != MenuGlyph::none && textWidth + 26.f <= rect.right - rect.left) {
+                constexpr float iconSpace = 19.f;
+                const float start = cx - (textWidth + iconSpace) * .5f;
+                DrawMenuGlyph(rt, glyph, start + 5.5f, cy + offsetY, hover, id);
+                textRect.left += iconSpace;
             }
-            DrawText(rt, label, format, textRect, kInk, 0.86f + 0.12f * hover);
+            DrawText(rt, label, format, textRect, kInk, .91f + .08f * hover);
         }
     }
 
@@ -1817,6 +1866,7 @@ namespace star
                 match(L"Keyboard guide",CameraPage,1);
                 match(L"Playlist",MusicPage);
                 match(L"Saved playlists",MusicPage,2);
+                match(L"Music packs",MusicPage,1,L"Albums");
                 match(L"Play next",MusicPage);
                 for (auto text:{L"Rename",L"Duplicate",L"Shuffle",L"Add tracks",L"Save",L"Import",L"Export",L"Restore songs"}) match(text,MusicPage,1);
                 for (auto text:{L"Song",L"Quality",L"Export MP4",L"Preview",L"4K",L"Big Bang"}) match(text,VideoPage);
@@ -2007,6 +2057,16 @@ namespace star
     bool Interface::HandleText(UINT message,WPARAM key,Settings& s,bool repeated)
     {
         if(message==WM_KILLFOCUS) {quick_=false;keyFocus_=0;}
+        if (gamesPlaying_) return false;
+        // The game gets first refusal. Swallow residual presses while its controls
+        // replace ours, but let button-up messages release any Windows capture.
+        if (gamesOpacity_ < 1.f && (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK ||
+            message == WM_MOUSEWHEEL || message == WM_CONTEXTMENU || message == WM_CHAR ||
+            (message == WM_KEYDOWN && key != VK_F11 && key != VK_F12))) return true;
+        if (gamesOverlay_ && message == WM_KEYDOWN && key == VK_ESCAPE && editing_ < 0 && !quick_ && drag_.side < 0) {
+            if (!repeated) pendingActions_ |= uiActionGames;
+            return true;
+        }
         if (message==WM_KEYDOWN && repeated && (key==VK_RETURN || key==VK_SPACE) &&
             editing_<0 && !quick_ && (keyFocus_==kIdMiniGames || IsGameControl(keyFocus_))) return true;
         if (Inspecting() && message==WM_KEYDOWN && editing_<0 && !quick_ && drag_.side<0 &&
@@ -2161,6 +2221,13 @@ namespace star
         catch(...) { ShowToast(L"Could not start video export",false); }
     }
 
+    void Interface::OpenMusicPacks()
+    {
+        musicPacks_.Refresh();
+        showingMusicPacks_ = true;
+        Navigate(0,MusicPage,1);
+    }
+
     void Interface::ReadPlaylists()
     {
         lists_.clear();
@@ -2205,6 +2272,38 @@ namespace star
                 button(430+i,lists_[savedStart_+i].c_str(),0,1,y+32+i*38);
             return;
         }
+        if (leaf==1 && showingMusicPacks_ && !Guiding()) {
+            const bool preview = musicPacks_.Preview();
+            title(preview ? L"Music pack preview · no charge" : L"Music packs", y);
+            if (musicPacks_.Available()) {
+                for (int i = 0; i < MusicPacks::Count; ++i) {
+                    const float top = y + 30.f + i * 62.f;
+                    DrawMenuGlyph(rt, MenuGlyph::archive, x + 7.f, top + 11.f, 0.f, packPrimary + i);
+                    const std::wstring name = std::wstring(MusicPacks::Title(i)) + L" · 5 songs";
+                    DrawText(rt, name.c_str(), labelFormat_.Get(), {x + 21, top, x + width, top + 22}, kInk);
+                    if (musicPacks_.Busy()) {
+                        if (musicPacks_.Active() == i) {
+                            const int progress = musicPacks_.Progress();
+                            const std::wstring status = progress == 0 ? L"Preparing album…" :
+                                progress == 100 ? L"Verifying tracks…" : std::to_wstring(progress) + L"% downloaded";
+                            title(status, top + 24);
+                            const D2D1_RECT_F track{x, top + 48, x + width * progress / 100.f, top + 55};
+                            if (progress) DrawButtonParticles(rt, track, packPrimary + i, 1.f, opacity);
+                        }
+                        continue;
+                    }
+                    const bool ready = musicPacks_.Ready(i);
+                    button(packPrimary + i, ready ? L"Add to queue" : preview ? L"Test download" : L"Get album",
+                        0, ready || preview ? 1 : 2, top + 23);
+                    if (!ready && !preview) button(restorePack + i, L"Restore", 1, 2, top + 23);
+                }
+            } else {
+                title(L"Open the Microsoft Store edition", y + 38);
+                title(L"to purchase or restore albums.", y + 61);
+            }
+            button(backToPlaylist, L"Back to playlists", 0, 1, y + 230);
+            return;
+        }
         if (leaf) {
             title(L"Playlist name",y);
             button(420,(listName_+(editing_==3?L"|":L"")).c_str(),0,1,y+28);
@@ -2214,7 +2313,7 @@ namespace star
             button(421,L"Duplicate",0,2,y+195);
             if(!savedName_.empty()) button(422,L"Rename",1,2,y+195);
             else button(423,L"Saved lists",1,2,y+195);
-            title(L"Local files stay on this device",y+238);
+            if (!Guiding()) button(openMusicPacks,L"Music packs",0,1,y+238);
             return;
         }
         auto shortName=[&](const std::wstring& title,float limit){
@@ -2239,7 +2338,7 @@ namespace star
         for (int i=0;i<5 && listStart_+i<music_.Count();++i) {
             int index=i+listStart_;
             auto& item=music_.At(index);
-            auto text=shortName(item.title,width-58-(item.duration>0?54:0)-(!item.resource && item.path.empty()?55:0));
+            auto text=shortName(item.title,width-75-(item.duration>0?54:0)-(!item.resource && item.path.empty()?55:0));
             if(!item.resource && item.path.empty()) text=L"Locate · "+text;
             if(index==music_.Index()) FillRounded(rt,{x,y+38+i*38,x+width-39,y+69+i*38},10,Rgba(0x438cff,.32f*opacity));
             const float top=y+38+i*38;
@@ -2253,7 +2352,7 @@ namespace star
             if(index!=music_.Index() && index!=music_.Index()+1 && (item.resource || !item.path.empty()))
                 DrawButton(g,rt,440+i,D2D1::RectF(x+width-34,top,x+width,top+31),L"+1",false,0,opacity);
         }
-        button(406,L"Move ↑",0,4,y+228);button(407,L"Move ↓",1,4,y+228);
+        button(406,L"Up",0,4,y+228);button(407,L"Down",1,4,y+228);
         button(408,L"Remove",2,4,y+228);button(410,L"Add",3,4,y+228);
     }
 
@@ -2355,6 +2454,10 @@ namespace star
                 int n=nav.resultOffset*5+command-3;
                 if (n<int(nav.matches.size())) {
                     auto& item=nav.matches[n];
+                    if (!side && item.destination == MusicPage && item.label == L"Music · Music packs") {
+                        musicPacks_.Refresh();
+                        showingMusicPacks_ = true;
+                    }
                     Navigate(side,item.destination,item.sheet);
                 }
             }
@@ -2394,6 +2497,18 @@ namespace star
             music_.Edit(id==406?-1:id==407?1:id==408?2:3);
             listStart_=music_.Index()/5*5;
         }
+        if (id == openMusicPacks) {
+            musicPacks_.Refresh();
+            showingMusicPacks_ = true;
+        }
+        if (id == backToPlaylist) showingMusicPacks_ = false;
+        if (id >= packPrimary && id < packPrimary + MusicPacks::Count) {
+            const int index = id - packPrimary;
+            const auto action = musicPacks_.Ready(index) ? MusicPacks::Action::add : MusicPacks::Action::acquire;
+            musicPacks_.Start(window_, index, action);
+        }
+        if (id >= restorePack && id < restorePack + MusicPacks::Count)
+            musicPacks_.Start(window_, id - restorePack, MusicPacks::Action::restore);
         if (id==410) {
             const auto paths=ChooseTracks(window_);
             if(paths.empty()) return;
@@ -2720,10 +2835,12 @@ namespace star
             AsteroidAction(id,settings);
             return;
         }
-        if (Inspecting() && (id==kIdGuide || id==kIdChillzone || id==kIdUniverse))
-            CloseInspection(id==kIdGuide);
+        if (id==kIdGuide || id==kIdChillzone || id==kIdUniverse) {
+            if (gamesOverlay_ || gamesLoading_) pendingActions_ |= uiActionGames;
+            if (Inspecting()) CloseInspection(id==kIdGuide);
+        }
         if (IsQuality(id)) {
-            settings.quality = Quality(id - kIdQuality);
+            settings.quality = qualityTiers[id - kIdQuality];
             return;
         }
         if(id>=pageId && id<pageId+10) {
@@ -2739,6 +2856,13 @@ namespace star
         }
         if (id==kIdGuide || id==653) {
             if(Guiding() || startingGuide_) EndGuide(settings);
+            else if (gamesOverlay_) {
+                // Games is already moving out. Bring in the first lesson
+                // directly when the host regains the right side.
+                startingGuide_=true;
+                transferSides_=0;
+                transferPhase_=1;
+            }
             else if (particleMotion_ && settings.portalSpeed>0 && !settings.hideInterface && menuPhase_==0) {
                 startingGuide_=true;
                 transferSides_=2;
@@ -2779,6 +2903,7 @@ namespace star
         case kIdChillzone:
             settings.hideInterface = false;
             controlOrbit_.age = kControlOrbitDuration;
+            if (startingGuide_) EndGuide(settings);
             wantRoom_ = id == kIdChillzone;
             if (wantRoom_) chillzone_.Open(window_);
             else if (!showingRoom_) chillzone_.Close();
@@ -2899,7 +3024,7 @@ namespace star
 
     bool Interface::PanelMouse(UINT message, WPARAM keys, LPARAM coordinates)
     {
-        if (quick_ || Inspecting() || Guiding() || !showingRoom_ || menuPhase_ > 0) return false;
+        if (quick_ || gamesOverlay_ || Inspecting() || Guiding() || !showingRoom_ || menuPhase_ > 0) return false;
         if (!chillzone_.Mouse(message, keys, coordinates)) return false;
         OnMouseLeave();
         return true;

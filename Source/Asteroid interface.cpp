@@ -53,6 +53,44 @@ namespace star
         return false;
     }
 
+    void Interface::SetGamesOverlay(bool visible, bool playing)
+    {
+        gamesLoading_ = false;
+        if (!visible || !gamesOverlay_) gamesOpacity_ = 1.f;
+        playing = visible && playing;
+        if (gamesOverlay_ == visible && gamesPlaying_ == playing) return;
+
+        if (visible != gamesOverlay_) {
+            // Fold only the native right deck. The Games surface owns its own arrival.
+            // Games owns its own icon. Native decks keep their original docks.
+            asteroid_.transferring = false;
+            if (visible) {
+                chillzone_.Retract();
+                wantRoom_ = false;
+                if (!showingRoom_ || menuPhase_ >= 1.f) {
+                    showingRoom_ = false;
+                    chillzone_.Close();
+                }
+            } else if (menuPhase_ >= 1.f) {
+                showingRoom_ = wantRoom_;
+            }
+        }
+        gamesOverlay_ = visible;
+        gamesPlaying_ = playing;
+        controlOrbit_.age = 1.f;
+        if (playing) {
+            menuPhase_ = 1.f;
+            wantRoom_ = showingRoom_ = gridShown_ = false;
+            chillzone_.Close();
+            CancelCapture();
+            quick_ = titleBarVisible_ = false;
+            keyFocus_ = 0;
+            editing_ = -1;
+            widgets_.clear();
+            chromeRects_.clear();
+        }
+    }
+
     void Interface::CloseInspection(bool immediate)
     {
         auto& a = asteroid_;
@@ -74,6 +112,10 @@ namespace star
     void Interface::AsteroidAction(int id, Settings& s)
     {
         auto& a = asteroid_;
+        if (id == kIdMiniGames && (gamesOverlay_ || gamesLoading_)) {
+            pendingActions_ |= uiActionGames;
+            return;
+        }
         if (id == kAsteroidReturn || (id == kIdMiniGames && a.open)) {
             s.hideInterface = false;
             CloseInspection();
@@ -81,20 +123,10 @@ namespace star
         }
         if (id == kIdMiniGames) {
             if (!CanInspect()) return;
-            chillzone_.Retract();
-            wantRoom_ = false;
             s.hideInterface = false;
-            if (!a.shown) {
-                a.page = a.nextPage = 1;
-                a.focus = 0;
-                a.travel = 1;
-                a.query.clear();
-            }
-            a.open = a.transferring = true;
             quick_ = false;
             editing_ = -1;
-            controlOrbit_.age = 1;
-            transferPhase_ = 0;
+            pendingActions_ |= uiActionGames;
             return;
         }
         if (!a.open || !a.shown || menuPhase_ || a.travel < 1) return;

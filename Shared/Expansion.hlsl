@@ -9,12 +9,14 @@ precision highp sampler2D;
 #define lerp mix
 #define frac fract
 uniform vec4 opening;
+uniform float chargeTime;
 uniform sampler2D SourceA;
 vec3 FrameColor(vec2 uv) { return textureLod(SourceA, vec2(uv.x, 1.0 - uv.y), 0.0).rgb; }
 #else
 cbuffer ExpansionFrame : register(b3)
 {
     float4 opening; // dimensions, progress, spacing in pixels (negative for reduced motion)
+    float chargeTime;
 };
 Texture2D<float4> PageFrame : register(t0);
 SamplerState LinearClamp : register(s0);
@@ -106,12 +108,30 @@ float3 ShockLight(float2 pos, float2 aspect, float t, float3 charge)
     // Start with a round, pixel-sized light before any grain can leave the center.
     float pixel = 1.0 / min(opening.x, opening.y);
     float radiusOfLight = pixel * (1.3 + 1.2 * ignition) + 1.15 * reach * rise * rise * rise * cooling;
+    // A separate clock keeps the confined grains alive while both renderers
+    // finish loading. They collapse into the same source before ejection.
+    float confinement = smoothstep(0.018, 0.077, t) * (1.0 - smoothstep(0.082, 0.097, t));
+    float phase = chargeTime * 3.7;
+    radiusOfLight *= 1.0 + 0.14 * confinement * sin(phase);
     float spot = distanceFromCore / radiusOfLight;
     float residual = 1.0 - smoothstep(0.44, 0.70, t);
     float core = ignition * residual * (6.0 + 26.0 * rise) * exp(-spot * spot);
     float width = pixel + radiusOfLight * 1.8 + 0.012 * smoothstep(0.097, 0.17, t);
     float3 halo = exp(-distanceFromCore / (width * float3(1.10, 0.84, 1.32)));
     float3 light = charge * (core + halo * ignition * residual * (1.4 + 3.8 * rise));
+    if (chargeTime > 0.0 && confinement > 0.0 && distanceFromCore < pixel * 22.0)
+    {
+        float2 sensor = pos / pixel;
+        for (int i = 0; i < 12; ++i)
+        {
+            float seed = float(i);
+            float a = phase * (0.44 + 0.07 * seed) + seed * 2.4;
+            float b = seed * 1.7 + 0.27 * phase;
+            float2 orbit = float2(cos(b), sin(b)) * cos(a) + float2(-sin(b), cos(b)) * (0.42 * sin(a));
+            float2 delta = sensor - orbit * confinement * (9.0 + 5.0 * sin(seed + phase * 0.67));
+            light += (charge + float3(0.09, 0.16, 0.28)) * (confinement * 2.1 * exp(-dot(delta, delta) * 1.55));
+        }
+    }
     float streak = smoothstep(0.21, 0.302, t) * exp(-9.0 * max(0.0, t - 0.313)) * residual;
     light += charge * (14.0 * streak) * exp(-abs(pos.x) / (0.25 + 0.95 * streak)
         - abs(pos.y) / (0.0014 + 0.024 * streak * streak));

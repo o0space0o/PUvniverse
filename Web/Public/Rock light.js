@@ -12,9 +12,9 @@ uniform highp sampler2D incidentField;
 uniform vec4 lightFootprint;
 uniform vec4 headLight;
 uniform vec4 glintLight;
-uniform vec3 lightGrade;
+uniform vec4 lightGrade;
 
-vec3 reflectedStar(vec4 lamp, float material, vec3 point, vec3 n, vec3 v, float detached) {
+vec3 reflectedStar(vec4 lamp, float material, vec3 point, vec3 n, vec3 v, float detached, float embedded) {
     vec3 delta = lamp.xyz-point;
     float r2 = dot(delta,delta);
     if (r2>6.25 || lamp.w<=0.) return vec3(0.);
@@ -23,7 +23,11 @@ vec3 reflectedStar(vec4 lamp, float material, vec3 point, vec3 n, vec3 v, float 
     // The local horizon shields the opposite hemisphere. Suspended dust
     // also scatters incident light into the camera on its unlit side.
     float limb = smoothstep(-.40,.08,dot(L,point));
+    // Inside the channel illuminate the freshly exposed mineral and the
+    // nearby spray, without backlighting the far side of the asteroid.
     float visibility = mix(limb*diffuse,.25+.75*diffuse,detached);
+    float local = 1.-smoothstep(.0064,.0529,r2);
+    visibility = mix(visibility,local*(.16+.84*diffuse),embedded);
     float specular = pow(max(0.,dot(reflect(-L,n),v)),18.);
     float flux = lamp.w*(1.-smoothstep(3.,6.25,r2))/(.056+r2);
     vec3 line = MeteorMaterial(material);
@@ -43,8 +47,8 @@ vec3 illuminate(RockVertex grain,vec3 mineral) {
     vec3 reflected=ambient/(ambient+.012);
     vec3 gain=(.17+.84*rim*rim)*reflected;
     float freeGrain=rockCanvas.y>1.5 ? 1. : 0.;
-    if(headLight.w>0.) gain+=reflectedStar(headLight,lightGrade.x,p,n,v,freeGrain);
-    if(glintLight.w>0.) gain+=reflectedStar(glintLight,lightGrade.y,p,n,v,freeGrain);
+    if(headLight.w>0.) gain+=reflectedStar(headLight,lightGrade.x,p,n,v,freeGrain,lightGrade.w);
+    if(glintLight.w>0.) gain+=reflectedStar(glintLight,lightGrade.y,p,n,v,freeGrain,0.);
     vec3 light=(.065+mineral)*gain;
     // Soft shoulder retains the fine mineral seams during the flash.
     return (color+light/(1.+.87*light))*lightGrade.z;
@@ -58,7 +62,7 @@ export const reach = [1.12,1.29,1.20,1.18,1.20];
 function direct(path,t,pose,scale) {
   if (!path || t<0) return null;
   const {contact,endTime,strength,through} = path;
-  const {origin,ray} = path.arrivalFrame ?? path;
+  const {origin,ray,speed} = path.emissionFrame;
   const dt=t-contact;
   let power=.25*Math.sqrt(strength);
   if (dt<0 && path.source) {
@@ -70,15 +74,9 @@ function direct(path,t,pose,scale) {
     return [dx*ratio*shrink+origin[0]*(1-ratio)*adjust,
             dy*ratio*shrink+origin[1]*(1-ratio)*adjust,z,power];
   }
-  let distance=path.position;
-  if (dt>=0 && (!through || t<endTime)) {
-    if (dt>.22) return null;
-    distance=path.entry-.11;
-    power*=Math.sqrt(path.power)*2.1*Math.exp(-dt*20);
-  } else if (t>=endTime) {
-    power*=path.remaining/path.initial;
-    if (distance-path.exit>3) return null;
-  }
+  const distance=path.position;
+  if (t>=endTime && (!through || distance-path.exit>3)) return null;
+  power*=speed;
   return [...origin.map((v,i)=>v+distance*ray[i]),power];
 }
 
@@ -122,5 +120,6 @@ export function lights(gl,u,pose,path,time,play,targets,exposure,pixelRatio) {
   gl.uniform4f(u.headLight,...(lamp ?? [0,0,0,0]));
   if (pass) gl.uniform4f(u.glintLight,pass[0],pass[1],pass[2],pass[3]);
   else gl.uniform4f(u.glintLight,0,0,0,0);
-  gl.uniform3f(u.lightGrade,pose[17]??.63,pass?.[4]??0,Math.pow(2,.39*(exposure-.65)));
+  gl.uniform4f(u.lightGrade,pose[17]??.63,pass?.[4]??0,Math.pow(2,.39*(exposure-.65)),
+    path && time>=path.contact && time<path.endTime ? 1 : 0);
 }

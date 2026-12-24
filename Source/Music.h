@@ -28,10 +28,14 @@ namespace star
         void Edit(int command);
         void PlayNext(int index);
         bool AddLocal(const std::wstring& path,const std::wstring& expected={});
+        bool AddVerifiedTracks(std::vector<Entry> tracks);
+        static std::wstring Fingerprint(const std::wstring& path);
         bool LoadList(const std::wstring& path);
         bool SaveList(const std::wstring& path) const;
         void Restore();
         ~Music();
+        void Preload() { if (Count()) Prepare(); }
+        bool Preparing() const { return loading_.valid(); }
         void Play();
         void Update(float delta, bool visualize, bool scrubbing = false);
         void Shutdown();

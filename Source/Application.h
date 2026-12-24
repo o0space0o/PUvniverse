@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Camera.h"
+#include "Desktop game.h"
 #include "Graphics.h"
 #include "Interface.h"
 #include "Renderer.h"
@@ -26,8 +27,12 @@ namespace star
         void Loop();
         void UpdateSimulation(float deltaTime);
         bool CheckMemory(uint64_t extra = 0);
-        void UpdateAdaptiveQuality(float elapsed, bool measure);
+        void UpdateQualityCeiling();
         void RenderOnce();
+        void OpenGames();
+        void EnterGames();
+        std::wstring GameFrame(bool opening);
+        void CloseGames(bool park, const wchar_t* notice = nullptr);
         void StopRendering(const wchar_t* reason);
         void ProcessActions(uint32_t actions);
         void RequestStill();
@@ -59,6 +64,9 @@ namespace star
         HWND window_ = nullptr;
         bool systemsReady_ = false;
         bool openingStarted_ = false;
+        bool openingFrameCached_ = false;
+        float chargeTime_ = 0;
+        ULONGLONG preparationDeadline_ = 0;
         bool musicStarted_ = false;
         float openingProgress_ = 0.0f;
         bool running_ = true;
@@ -75,6 +83,11 @@ namespace star
         WINDOWPLACEMENT savedPlacement_{};
         LONG_PTR savedStyle_ = 0;
 
+        DesktopGame desktopGame_;
+        ULONGLONG gameStarted_ = 0;
+        ULONGLONG nextPanelSync_ = 0;
+        bool panelHidden_ = false;
+        bool enteringGames_ = false;
         Graphics graphics_;
         Renderer renderer_;
         Interface ui_;
@@ -89,8 +102,7 @@ namespace star
         uint64_t counterFrequency_ = 1;
         ULONGLONG nextMemoryCheck_ = 0;
         ULONGLONG nextQualityCheck_ = 0;
-        int qualityCeiling_ = 1;
-        AdaptiveQuality adaptiveQuality_;
+        int qualityCeiling_ = 0;
 
         static constexpr wchar_t kWindowClass[] = L"PUvniverse observatory window";
         static constexpr wchar_t kWindowTitle[] = L"PUvniverse";

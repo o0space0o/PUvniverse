@@ -6,12 +6,16 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# The MSVC command below supplies its own quotes for paths with spaces.
+if ($PSVersionTable.PSVersion.Major -ge 7) { $PSNativeCommandArgumentPassing = 'Legacy' }
 $root = $PSScriptRoot
 Set-Location $root
 
 $Architecture = $Architecture.ToLowerInvariant()
 $sdkHost = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } else { 'x64' }
-$sdkBin = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin\10.0.26100.0\$sdkHost"
+$sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
+$sdkBin = Join-Path $sdk "bin\10.0.26100.0\$sdkHost"
+$cppWinRT = Join-Path $sdk 'Include\10.0.26100.0\cppwinrt'
 $fxc = Join-Path $sdkBin 'fxc.exe'
 $rc = Join-Path $sdkBin 'rc.exe'
 $vsDevCmd = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat'
@@ -104,6 +108,10 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Shader compilation failed: $($shader.name)" }
     }
 
+    Write-Host 'Bundling the Windows game...'
+    & node.exe 'Tools/Bundle games.mjs' (Join-Path $intermediate 'Games.bin')
+    if ($LASTEXITCODE -ne 0) { throw 'Game assets could not be bundled.' }
+
     Write-Host 'Compiling resources...'
     $resourceObject = Join-Path $intermediate 'Resources.res'
     & $rc /nologo /I $intermediate /fo $resourceObject 'Resources\Resources.rc'
@@ -115,14 +123,14 @@ try {
     $sources = Get-ChildItem -LiteralPath 'Source' -Filter '*.cpp' -File | ForEach-Object { '"' + $_.FullName + '"' }
     $linkArgs = @(
         '/nologo', '/std:c++20', '/O2', '/MT', '/EHsc', '/W3', '/utf-8', '/DNOMINMAX', '/DUNICODE', '/D_UNICODE',
-        '/ISource', '/IResources', ('/I"{0}\include"' -f $native),
+        '/ISource', '/IResources', ('/I"{0}\include"' -f $native), ('/I"{0}"' -f $cppWinRT),
         ('/Fo"{0}\\"' -f $intermediate),
         ('/Fe:"{0}"' -f $linkedExecutable)
     ) + $(if ($LocalChillzone) { '/DCHILLZONE_LOCAL' }) + $sources + @(
         '/link', ('"' + $resourceObject + '"'), '/MANIFEST:NO', "/MACHINE:$Architecture",
         'd3d11.lib', 'dxgi.lib', 'd2d1.lib', 'dwrite.lib', 'windowscodecs.lib', 'dwmapi.lib',
         'user32.lib', 'gdi32.lib', 'shell32.lib', 'ole32.lib', 'uuid.lib', 'dcomp.lib', 'shlwapi.lib', 'version.lib', 'advapi32.lib',
-        'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'xaudio2.lib',
+        'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'xaudio2.lib', 'windowsapp.lib', 'winhttp.lib',
         ('"{0}\{1}\WebView2LoaderStatic.lib"' -f $native, $Architecture)
     )
     & cl.exe @linkArgs

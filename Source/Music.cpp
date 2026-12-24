@@ -60,38 +60,48 @@ namespace star
             return {track.title, track.key, L"", track.resource, track.seconds};
         }
 
-        // Local file identity travels with the playlist. Paths stay in this user profile.
-        std::wstring Fingerprint(const std::wstring& path)
-        {
-            std::ifstream input(std::filesystem::path(path), std::ios::binary);
-            if (!input) return {};
-            BCRYPT_HASH_HANDLE hash{};
-            if (BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE,&hash,nullptr,0,nullptr,0,0)<0) return {};
-            std::array<BYTE,65536> block{};
-            BYTE digest[32]{};
-            bool ok = true;
-            while (input && ok) {
-                input.read(reinterpret_cast<char*>(block.data()),block.size());
-                if (input.gcount()) ok = BCryptHashData(hash,block.data(),ULONG(input.gcount()),0)>=0;
-            }
-            ok = ok && input.eof() && BCryptFinishHash(hash,digest,sizeof(digest),0)>=0;
-            BCryptDestroyHash(hash);
-            if (!ok) return {};
-            std::wstring result;
-            for (auto v : digest) {
-                const wchar_t* hex = L"0123456789abcdef";
-                result += hex[v>>4]; result += hex[v&15];
-            }
-            return result;
-        }
+    }
 
+    // Local file identity travels with the playlist. Paths stay in this user profile.
+    std::wstring Music::Fingerprint(const std::wstring& path)
+    {
+        std::ifstream input(std::filesystem::path(path), std::ios::binary);
+        if (!input) return {};
+        BCRYPT_HASH_HANDLE hash{};
+        if (BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE,&hash,nullptr,0,nullptr,0,0)<0) return {};
+        std::array<BYTE,65536> block{};
+        BYTE digest[32]{};
+        bool ok = true;
+        while (input && ok) {
+            input.read(reinterpret_cast<char*>(block.data()),block.size());
+            if (input.gcount()) ok = BCryptHashData(hash,block.data(),ULONG(input.gcount()),0)>=0;
+        }
+        ok = ok && input.eof() && BCryptFinishHash(hash,digest,sizeof(digest),0)>=0;
+        BCryptDestroyHash(hash);
+        if (!ok) return {};
+        std::wstring result;
+        for (auto v : digest) {
+            const wchar_t* hex = L"0123456789abcdef";
+            result += hex[v>>4]; result += hex[v&15];
+        }
+        return result;
+    }
+
+    namespace
+    {
+#ifdef PUV_ALBUM_CHECK
+        constexpr wchar_t library[] = L"Software\\PUvniverse\\Album check tracks";
+#elif defined(PUV_LOCAL_ALBUMS)
+        constexpr wchar_t library[] = L"Software\\PUvniverse\\Album preview tracks";
+#else
         constexpr wchar_t library[] = L"Software\\PUvniverse\\Tracks";
+#endif
         std::wstring KnownPath(const std::wstring& key)
         {
             wchar_t path[32768]{};
             DWORD bytes = sizeof(path);
             if (RegGetValueW(HKEY_CURRENT_USER,library,key.c_str(),RRF_RT_REG_SZ,nullptr,path,&bytes) != ERROR_SUCCESS) return {};
-            return Fingerprint(path)==key ? path : L"";
+            return Music::Fingerprint(path)==key ? path : L"";
         }
     }
 
@@ -170,6 +180,27 @@ namespace star
         if(found) return true;
         if(Count()>=1000) return false;
         queue_.push_back(std::move(entry));
+        return true;
+    }
+
+    bool Music::AddVerifiedTracks(std::vector<Entry> tracks)
+    {
+        const auto find = [&](const Entry& track) {
+            return std::find_if(queue_.begin(), queue_.end(), [&](const Entry& item) { return item.key == track.key; });
+        };
+        const auto additional = std::count_if(tracks.begin(), tracks.end(), [&](const Entry& track) {
+            return find(track) == queue_.end();
+        });
+        if (queue_.size() + additional > 1000) return false;
+        queue_.reserve(queue_.size() + additional);
+        for (auto& track : tracks) {
+            RegSetKeyValueW(HKEY_CURRENT_USER, library, track.key.c_str(), REG_SZ,
+                track.path.c_str(), DWORD((track.path.size() + 1) * sizeof(wchar_t)));
+            auto slot = find(track);
+            if (slot == queue_.end()) queue_.push_back(std::move(track));
+            else *slot = std::move(track);
+        }
+        if (current_.samples.empty() && voice_ == nullptr && playing_) ChangeTrack(track_);
         return true;
     }
 

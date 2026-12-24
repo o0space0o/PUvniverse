@@ -59,11 +59,10 @@ function compose(q,r) {
   return [...xyz,q[3]*r[3]-q[0]*r[0]-q[1]*r[1]-q[2]*r[2]];
 }
 
-// Evaluate the same transform as RockCarry at the last displayed time.
-// The inverse is used by the click ray and the density sampler.
-export function frameAt(path,t) {
-  if(!path) return {rotation:identity,shift:zero,velocity:zero,spin:zero,center:zero,epoch:0};
-  const base=path.base;
+// Both the embedded star and the material it crosses use RockCarry's
+// moving pivot. In the inspector the initial body is at rest.
+function transport(path,t) {
+  const base=path.base ?? frameAt(null,0);
   const [ramp,travel]=impulseAt(path,t);
   const direction=path.arrivalFrame?.ray ?? path.ray;
   const angular=add(base.spin.map(x=>x*t),path.spin,travel);
@@ -72,10 +71,28 @@ export function frameAt(path,t) {
   const q=[...angular.map(x=>x*scale),Math.cos(a*.5)];
   const pivot=path.pivot.slice(0,3);
   const center=add(add(pivot,base.velocity,t),direction,path.pivot[3]*travel);
+  return {base,q,pivot,center,direction,ramp};
+}
+
+// The inverse of the last displayed frame drives the next pick and density ray.
+export function frameAt(path,t) {
+  if(!path) return {rotation:identity,shift:zero,velocity:zero,spin:zero,center:zero,epoch:0};
+  const {base,q,pivot,center,direction,ramp}=transport(path,t);
   const shift=add(center,turn(q,add(base.shift,pivot,-1)));
   const velocity=add(base.velocity,direction,path.pivot[3]*ramp);
   return {rotation:compose(q,base.rotation),shift,velocity,spin:add(base.spin,path.spin,ramp),
           center,epoch:base.epoch+t};
+}
+
+// Aim at the predicted contact. Carry the luminous trajectory with the
+// bore during recoil, then let an escaping star coast on its exit tangent.
+// Never write the moving direction back into the impulse calculation.
+export function emissionFrame(path,t,view) {
+  const {q,pivot,center,ramp}=transport(path,Math.max(path.contact,Math.min(t,path.endTime)));
+  const origin=add(center,turn(q,add(path.origin,pivot,-1)));
+  const ray=turn(q,path.ray);
+  const speed=1-ramp*(1-path.remaining/path.initial);
+  return {origin:view ? turn(view,origin) : origin,ray:view ? turn(view,ray) : ray,speed};
 }
 
 export function startFrame(path,base) {
@@ -85,14 +102,9 @@ export function startFrame(path,base) {
   if (base.epoch>0 || base.spin.some(v=>v!==0)) {
     // The chosen grain retains the previous hit's spin while the next
     // star is on its way. Aim the light at its position on arrival.
-    const impact=frameAt(path,path.contact);
-    const inverse=base.rotation.map((x,i)=>i===3 ? x : -x);
-    const delta=compose(impact.rotation,inverse);
-    path.spin=turn(delta,path.spin);
-    path.arrivalFrame={
-      origin:add(impact.shift,turn(delta,add(path.origin,base.shift,-1))),
-      ray:turn(delta,path.ray)
-    };
+    const {q}=transport(path,path.contact);
+    path.spin=turn(q,path.spin);
+    path.arrivalFrame=emissionFrame(path,path.contact);
   }
 }
 
@@ -111,26 +123,40 @@ export function frameUniforms(gl,u,path) {
 
 // Use two fixed banks irrespective of shot count. Only the small timing
 // stream is read by the CPU, once per successful impact.
-function bank(gl,streams,count) {
-  const array=gl.createVertexArray();
-  const buffers=[gl.createBuffer(),gl.createBuffer(),gl.createBuffer()];
-  if (!array || buffers.some(b=>!b)) throw Error("Impact history unavailable.");
-  gl.bindVertexArray(array);
-  const widths=[4,4,4,4,3,4];
-  for (const [i,buffer] of [...streams,...buffers].entries()) {
-    gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
-    if(i>=3) {
-      const bytes=count*widths[i]*4;
-      gl.bufferData(gl.ARRAY_BUFFER,bytes,gl.DYNAMIC_COPY);
-      if(gl.getBufferParameter(gl.ARRAY_BUFFER,gl.BUFFER_SIZE)!==bytes)
+function bank(gl, count) {
+  const buffers = [];
+  try {
+    for (const width of [4,3,4]) {
+      const buffer = gl.createBuffer();
+      if (!buffer) throw Error("Impact history unavailable.");
+      buffers.push(buffer);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      const bytes = count * width * 4;
+      gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.DYNAMIC_COPY);
+      if (gl.getBufferParameter(gl.ARRAY_BUFFER, gl.BUFFER_SIZE) !== bytes)
         throw Error("Impact history storage unavailable.");
     }
+    return {buffers, array:null};
+  } catch (error) {
+    for (const buffer of buffers) gl.deleteBuffer(buffer);
+    throw error;
+  } finally { gl.bindBuffer(gl.ARRAY_BUFFER, null); }
+}
+
+// A different model needs new input bindings, but all models have the same
+// number of grains. Keep the two sets of output buffers independent of the model.
+function bindBody(gl, entry, streams) {
+  entry.array = gl.createVertexArray();
+  if (!entry.array) throw Error("Impact history unavailable.");
+  gl.bindVertexArray(entry.array);
+  const widths = [4,4,4,4,3,4];
+  for (const [i,buffer] of [...streams,...entry.buffers].entries()) {
+    gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
     gl.vertexAttribPointer(i,widths[i],gl.FLOAT,false,0,0);
     gl.enableVertexAttribArray(i);
   }
   gl.bindBuffer(gl.ARRAY_BUFFER,null);
   gl.bindVertexArray(null);
-  return {array,buffers};
 }
 
 export class Impacts {
@@ -141,9 +167,14 @@ export class Impacts {
     this.timing=new Float32Array(count*3);
   }
 
+  reserve(gl) {
+    for (let i=0;i<2;++i) this.banks[i] ??= bank(gl,this.count);
+  }
+
   capture(gl,streams,array,feedback,first) {
     const index=first ? 0 : 1-this.index;
-    const dest=this.banks[index]??=bank(gl,streams,this.count);
+    const dest=this.banks[index]??=bank(gl,this.count);
+    if (!dest.array) bindBody(gl,dest,streams);
     gl.bindVertexArray(first ? array : this.banks[this.index].array);
     gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK,feedback);
     dest.buffers.forEach((b,i)=>gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER,i,b));
@@ -218,11 +249,20 @@ export class Impacts {
     return {balls:surface,volume:remaining,body};
   }
 
-  release(gl) {
-    if(this.fence) gl.deleteSync(this.fence);
-    for(const entry of this.banks) {
-      gl.deleteVertexArray(entry.array);
-      for(const b of entry.buffers) gl.deleteBuffer(b);
+  reset(gl) {
+    if (this.fence) gl.deleteSync(this.fence);
+    this.fence = this.array = null;
+    this.fresh = false;
+    for (const entry of this.banks) {
+      if (entry.array) gl.deleteVertexArray(entry.array);
+      entry.array = null;
     }
+  }
+
+  release(gl) {
+    this.reset(gl);
+    for (const entry of this.banks)
+      for (const b of entry.buffers) gl.deleteBuffer(b);
+    this.banks.length = 0;
   }
 }

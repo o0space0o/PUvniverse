@@ -66,7 +66,11 @@ float3 PortalLight(float3 sky, float2 coord, float4 row, float time, float count
     float3 behind = max(PortalSky.SampleLevel(LinearClamp, bent * surface.z / surface.xy, 0).rgb, 0.0);
     sky = lerp(sky, sqrt(behind / (1.0 + behind)), edge * 0.58 * hasPortalSky);
 #endif
-    float3 stars = sky * (0.09 + 0.91 * smoothstep(6.0, 17.0, r));
+    float transmission = 0.09 + 0.91 * smoothstep(6.0, 17.0, r);
+#ifdef GAME_OVERLAY
+    Cover(edge * (1.0 - shadow * transmission));
+#endif
+    float3 stars = sky * transmission;
     return lerp(sky, (stars + disk * (0.25 + 0.58 * dotMask) + float3(0.31,0.64,1.0) *
         (0.34 + hot * 0.49) * ring) * shadow, edge);
 }

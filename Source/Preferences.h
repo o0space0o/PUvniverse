@@ -6,6 +6,8 @@ namespace star
 {
     namespace preferences
     {
+        std::wstring Encode(const Settings& settings);
+        std::wstring Decode(const std::wstring& text, Settings& settings);
         std::wstring Export(const std::wstring& path, const Settings& settings);
         std::wstring Import(const std::wstring& path, Settings& settings);
 

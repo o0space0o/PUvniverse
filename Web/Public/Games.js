@@ -1,6 +1,7 @@
 import { ImpactClock, previewEnd } from "./Impact timing.js";
 import { bounds } from "./Layout.js";
 import { action, ink } from "./Portals.js";
+import { asteroidTiers, defaultAsteroidLevel } from "./Quality.js";
 
 const rocks = ["Basalt ridge", "Iron shard", "Cinder shelf", "Split crown", "Frost vein"];
 const ease = t => t * t * (3 - 2 * t);
@@ -60,11 +61,40 @@ export class Games {
     this.syncZoom = slider("zoom", "Zoom", .65, 1.2, value => Math.round(value * 100) + "%");
     this.syncImpact = slider("impactSpeed", "Impact speed", .5, 1.5, factor);
     this.syncPower = slider("starPower", "Star power", .25, 1.5, factor, true);
+    const grid = this.settings.querySelector("#asteroid-qualities");
+    this.qualityButtons = asteroidTiers.map(({name}, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = name;
+      button.onclick = () => this.setQuality(index);
+      grid.append(button);
+      return button;
+    });
+    this.setQuality(defaultAsteroidLevel);
+    grid.onkeydown = event => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const key = event.key;
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(key)) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      const index = this.qualityButtons.indexOf(event.target);
+      const count = this.qualityButtons.length;
+      let next;
+      if (key === "Home") next = 0;
+      else if (key === "End") next = count - 1;
+      else if (this.qualityButtons[0].offsetTop === this.qualityButtons[2].offsetTop) {
+        const step = key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1;
+        next = (index + step + count) % count;
+      } else next = index ^ (key === "ArrowLeft" || key === "ArrowRight" ? 1 : 2);
+      this.qualityButtons[next].focus({preventScroll:true});
+      this.setQuality(next);
+    };
     this.buttons.reset.onclick = () => {
       this.release();
       this.clear();
       this.spin(!motion.matches);
       this.rotationSpeed = this.zoom = this.impactSpeed = this.starPower = 1;
+      this.setQuality(defaultAsteroidLevel);
       this.syncRotation();
       this.syncZoom();
       this.syncImpact();
@@ -107,7 +137,7 @@ export class Games {
         this.nav.children[j].click();
       };
     }
-    const links = () => [
+    const links = query => [
       ["Library", this.library, this.buttons.open],
       ["Shoot the asteroid", this.inspect, this.stage, "Inspect"],
       ["Launch game", this.inspect, this.buttons.launch, "Play"],
@@ -116,6 +146,9 @@ export class Games {
       [this.buttons.rotate.textContent, this.inspect, this.buttons.rotate, this.impact >= 0 ? "Pause Resume" : "Pause Rotate"],
       [this.buttons.impact.textContent, this.inspect, this.buttons.impact, "Test impact"],
       ["Auto rotation", this.settings, this.buttons.auto, "Settings"],
+      ["Asteroid quality", this.settings,
+        this.qualityButtons.find(button => button.textContent.toLowerCase().includes(query)) ?? this.qualityButtons[this.quality],
+        asteroidTiers.map(tier => tier.name).join(" ")],
       ...[...sliders.children].map(el => [el.querySelector("label").textContent, this.settings, el.querySelector("input")]),
       ["Reset controls", this.settings, this.buttons.reset]
     ];
@@ -124,7 +157,7 @@ export class Games {
       const query = this.search.value.trim().toLowerCase();
       if (!query) return this.show(this.page);
       this.results.replaceChildren();
-      for (const [title, page, target, alias = ""] of links())
+      for (const [title, page, target, alias = ""] of links(query))
         if (title.toLowerCase().includes(query) || alias.toLowerCase().includes(query))
           action(this.results, title, () => this.go(page, target));
       if (!this.results.childElementCount) this.results.append(ink("No matching controls"));
@@ -142,6 +175,13 @@ export class Games {
 
   get active() { return !this.root.hidden; }
   get preview() { return this.active && !this.scene.chrome.hidden && !this.stage.hidden; }
+
+  setQuality(value) {
+    this.quality = Number.isInteger(value) && value >= 0 && value < this.qualityButtons.length ? value : defaultAsteroidLevel;
+    this.qualityButtons.forEach((button, index) =>
+      button.setAttribute("aria-pressed", String(this.quality === index)));
+    this.invalidate();
+  }
 
   bindStage() {
     const stage = this.stage;
@@ -246,7 +286,7 @@ export class Games {
     buttons.impact.firstElementChild.textContent = this.queuedPower ? "Cancel shot" :
       active && this.model === this.target ? "Restore rock" : "Test impact";
     buttons.restore.hidden = !active || this.model !== this.target;
-    buttons.auto.firstElementChild.textContent = active ? "Auto rotation after restore" : "Auto rotation";
+    buttons.auto.title = active ? "Auto rotation after restore" : "Auto rotation";
     this.stage.classList.toggle("impact", active);
     this.stage.setAttribute("aria-label", active ?
       "Impact preview. Drag to orbit, even while paused. Scroll to zoom. Restore rock to shoot again." : this.stageHint);
@@ -371,9 +411,10 @@ export class Games {
   update(dt, pace, ready = true, playback = dt) {
     this.ready = ready;
     if (this.motion.matches || this.scene.chrome.hidden || this.scene.transition) pace = 0;
+    // Portal time is independent of the flight simulation step and rock detail.
     const trip = this.trip;
     if (trip) {
-      trip.elapsed = pace ? Math.min(1, trip.elapsed + dt * pace / .70) : 1;
+      trip.elapsed = pace ? Math.min(1, trip.elapsed + playback * pace / .70) : 1;
       if (trip.elapsed >= .5 && this.body.firstChild !== trip.page) this.show(trip.page);
       if (trip.elapsed === 1) {
         this.trip = null;
@@ -393,7 +434,7 @@ export class Games {
       }
     }
     if (!this.preview || this.scene.transition) return;
-    const step = pace ? Math.min(.06,dt) * Math.min(1.6,Math.max(.5,pace)) / .56 : 1;
+    const step = pace ? playback * Math.min(1.6,Math.max(.5,pace)) / .56 : 1;
     if (this.model !== this.target) {
       // Freeze the shot, including its already released grains, until the
       // last particle has crossed the portal and the next seed can take over.

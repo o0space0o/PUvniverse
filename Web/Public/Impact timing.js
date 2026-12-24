@@ -43,11 +43,11 @@ export class ImpactClock {
 // inherit the impulse. Re-evaluating the same frame keeps pause deterministic.
 export function impactLens(gl,u,path,time,pose,scale) {
   const age = path ? time-Math.fround(path.contact) : -1;
-  if (age<=0 || age>=.54 || !(path.power>0)) {
+  if (age<=0 || !(path.power>0) || (age>=.54 && (!path.through || time<path.endTime || time>path.endTime+.14))) {
     gl.uniform4f(u.impactLens,0,0,0,0);
     return;
   }
-  const {origin,ray} = path.arrivalFrame ?? path;
+  const {origin,ray} = path.emissionFrame;
   const depth = 4.8-origin[2];
   const unit = pose[2]*scale/reach[pose[3]]*4.8/Math.max(.1,depth-ray[2]*path.entry);
   const x = pose[0]*scale+unit*(origin[0]+ray[0]*path.entry);
@@ -64,7 +64,7 @@ export function impactLens(gl,u,path,time,pose,scale) {
   const across = 1.65*kick*Math.sin(137*age);
   const focal = energy*.009*kick*(1-Math.cos(128*age));
   const radius = unit*age*5.2;
-  const ripple = 7.5*strength*Math.min(1,age*62)*Math.exp(-5.4*age)*Math.min(1,(.54-age)*12);
+  const ripple = 7.5*strength*Math.min(1,age*62)*Math.exp(-5.4*age)*Math.max(0,Math.min(1,(.54-age)*12));
   gl.uniform4f(u.impactLens,strength*(along*c-across*s),strength*(along*s+across*c),focal,ripple);
   gl.uniform4f(u.shockCenter,x,y,radius,1/Math.max(3*scale,.087*unit+.047*radius));
 }

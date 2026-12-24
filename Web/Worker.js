@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { musicPack } from "./Modules/Music packs.mjs";
 
 const desktopOrigin = "https://chillzone.puvniverse.invalid";
 const roomLimit = 64;
@@ -35,6 +36,7 @@ function description(sdp, type, kind) {
 export default {
   fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/music-packs/v1/")) return musicPack(request, env);
     if (url.pathname !== "/chillzone") return env.ASSETS.fetch(request);
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("WebSocket required", { status: 426 });

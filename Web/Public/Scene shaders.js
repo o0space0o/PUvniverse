@@ -1299,6 +1299,7 @@ void main() { outputColor = BloomUpPS(FullscreenVaryings(uv)); }
 `;
 
 export const finalFragment = `#version 300 es
+${globalThis.puvDesktop ? "#define GAME_OVERLAY" : ""}
 precision highp float;
 precision highp int;
 precision highp sampler2D;
@@ -1309,12 +1310,28 @@ out vec4 outputColor;
 uniform vec4 target, postParams, extras, bloomParams;
 uniform sampler2D SourceA, SourceB, InterfaceMask, BloomWide, MenuLight;
 uniform vec2 interfaceFrame; // CSS pixel scale and animation time
+uniform float layerGain;
 uniform vec4 grade;
 uniform vec4 menuBounds, portalRows[3], moving[3];
 uniform vec4 pageRows[3];
 uniform vec3 pageCounts;
 uniform vec4 videoBounds, gridRects[12];
 ${fixedViews}
+float Hash21(vec2 p)
+{
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+#ifdef GAME_OVERLAY
+// The native camera supplies the background. Accumulate optical coverage
+// independently of RGB so black stone and dark ink remain opaque.
+float overlayAlpha = 0.0;
+void Cover(float opacity)
+{
+    overlayAlpha += (1.0-overlayAlpha)*saturate(opacity);
+}
+#else
 uniform vec4 electronBounds;
 uniform vec4 electronDrive, electronTone, electronState, electronStyle;
 uniform vec2 videoRadii;
@@ -1325,12 +1342,6 @@ vec3 LinearToSrgb(vec3 c)
     return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
 }
 
-float Hash21(vec2 p)
-{
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-}
 vec3 RRTAndODTFit(vec3 v)
 {
     vec3 a = v * (v + 0.0245786) - 0.000090537;
@@ -1412,11 +1423,14 @@ vec4 FinalPS(FullscreenVaryings i)
     float dither = (Hash21(px * 1.37 + 7.1) + Hash21(px * 0.73 + extras.x * 3.7) - 1.0) / 255.0;
     return vec4(saturate(srgb + dither), 1.0);
 }
-#define PORTAL_ONLY
 #define PORTAL_REFRACTION
+#endif
+#define PORTAL_ONLY
 ${blackHoleShader}
 ${portalShader}
+#ifndef GAME_OVERLAY
 ${electronShader}
+#endif
 ${interfaceParticles}
 // The particle composite from Shaders/Interface.hlsl, using the browser's
 // bottom-left texture coordinates and the same premultiplied interface mask.
@@ -1425,6 +1439,7 @@ vec4 InterfaceAt(vec2 position)
     return texture(InterfaceMask, vec2(position.x / target.x, 1.0 - position.y / target.y));
 }
 
+#ifndef GAME_OVERLAY
 // Small portals have the same bent, moving light as the primary menu.
 vec3 PageLight(vec3 sky, vec2 p, vec4 row, float count) {
     if (count < 1.0 || abs(p.y-row.y) > 15.0) return sky;
@@ -1435,6 +1450,7 @@ vec3 PageLight(vec3 sky, vec2 p, vec4 row, float count) {
     if (abs(p.x-center.x)>24.0*radius) return sky;
     return PortalLight(sky,center+(p-center)/radius,row,interfaceFrame.y,count);
 }
+#endif
 
 // Games uses the environment's emission families and cooled particle wake.
 #define TRANSIT_FRAGMENT
@@ -1487,7 +1503,11 @@ vec3 GameLight(vec3 scene, vec2 position)
         // Keep a dark separation from luminous clouds underneath the halo.
         float glare = max(scene.r,max(scene.g,scene.b));
         float bed = max(exp(-.0029*rr),min(1.,outline));
-        scene = scene*(1.-bed*(.82+.17*smoothstep(.15,.8,glare)))+light;
+        float shade = bed*(.82+.17*smoothstep(.15,.8,glare));
+#ifdef GAME_OVERLAY
+        Cover(shade);
+#endif
+        scene = scene*(1.-shade)+light;
     }
     for (int i=0; i<3; i++) {
         vec4 shot = flyshots[i];
@@ -1545,6 +1565,9 @@ vec3 GameLight(vec3 scene, vec2 position)
         axis -= vec2(5.+6.*(1.-hit));
         ink += vec3(1.,.69,.32)*exp(-dot(axis,axis)*.36)*hit*1.9;
     }
+#ifdef GAME_OVERLAY
+    Cover(min(.92,halo));
+#endif
     return scene*(1.-min(.92,halo)) + ink;
 }
 vec3 ParticleInterface(vec3 scene,vec2 offsetLens)
@@ -1552,6 +1575,9 @@ vec3 ParticleInterface(vec3 scene,vec2 offsetLens)
     vec2 position = vec2(gl_FragCoord.x, target.y - gl_FragCoord.y);
     if (drifting) {
         vec4 dust = texelFetch(FieldGrains,ivec2(gl_FragCoord.xy+offsetLens*vec2(1.,-1.)),0);
+#ifdef GAME_OVERLAY
+        Cover(dust.a);
+#endif
         scene = scene*(1.-dust.a)+dust.rgb;
     }
     scene = InspectRock(scene, position,offsetLens);
@@ -1563,6 +1589,7 @@ vec3 ParticleInterface(vec3 scene,vec2 offsetLens)
     vec2 anchor = InterfaceAnchor(position, pitch);
     vec4 pixel = InterfaceAt(position);
     vec4 inkSample = InterfaceAt(anchor);
+#ifndef GAME_OVERLAY
     bool electron = all(greaterThanEqual(position, electronBounds.xy)) && all(lessThan(position, electronBounds.zw));
     if (electron) {
         vec2 orbitSize = max(electronBounds.zw - electronBounds.xy, vec2(1.0));
@@ -1571,6 +1598,7 @@ vec3 ParticleInterface(vec3 scene,vec2 offsetLens)
         vec4 field = ElectronField(q, 2.0 / orbitSize, electronDrive, electronTone, electronState, electronStyle);
         scene = saturate(scene * (1.0 - 0.82 * field.a) + field.rgb);
     }
+#endif
     if (interfaceFrame.y < 0.0 || (pixel.a == 0.0 && inkSample.a == 0.0 && position.y >= 48.0 * interfaceFrame.x)) return scene;
 
     float coverage = smoothstep(0.96, 1.0, pixel.a);
@@ -1582,6 +1610,7 @@ vec3 ParticleInterface(vec3 scene,vec2 offsetLens)
     vec4 darkBed = pixel * (1.0 - smoothstep(0.20, 0.45, pixelInk)) * 0.86;
     float footprint = InterfaceGrain(position, anchor, pitch, Hash21(anchor),
         interfaceFrame.y, coverage, max(ink, pixelInk));
+#ifndef GAME_OVERLAY
     for(int i=0;i<12;i++) {
         vec4 rect=gridRects[i];
         if(rect.z<=0.) break;
@@ -1595,19 +1624,34 @@ vec3 ParticleInterface(vec3 scene,vec2 offsetLens)
         vec2 corner = max(1.0 - edge / videoRadii, 0.0);
         if (dot(corner, corner) <= 1.0) return mix(pixel.rgb, inkSample.rgb, .24) * (.87 + .16 * footprint);
     }
+#endif
     // The soft bloom level responds to clusters over a whole label. Keep
     // single bright cores from shining through the gaps between strokes.
     float underGlass = smoothstep(0.06,0.19,pixel.a);
     float glare = max(max(backdrop.r,backdrop.g),backdrop.b);
-    float light = dot(textureLod(MenuLight,uv,0.0).rgb,luma) * exp2(postParams.x);
+    float light = dot(textureLod(MenuLight,uv,0.0).rgb,luma);
+#ifdef GAME_OVERLAY
+    // The host's averaged samples already include the native exposure.
+    float underMenu = overlayAlpha;
+    Cover(coverage);
+#else
+    light *= exp2(postParams.x);
+#endif
     float adapt = underGlass * smoothstep(0.002,0.047,light*(0.75+0.45*postParams.y));
     float peak = underGlass * smoothstep(0.14,0.98,glare);
-    backdrop /= 1.0 + 1.85*peak + adapt*(0.64+0.82*peak);
+    float attenuation = 1.0 + 1.85*peak + adapt*(0.64+0.82*peak);
+    backdrop /= attenuation;
+#ifdef GAME_OVERLAY
+    Cover(1.0-1.0/attenuation);
+#endif
     if (position.y < 48.0 * interfaceFrame.x && pixel.a < 1.0) {
         float radius = max(0.9, interfaceFrame.x * 0.90);
         vec2 x = vec2(radius, radius), y = vec2(radius, -radius);
         vec3 neighbor = max(max(InterfaceAt(position + x).rgb, InterfaceAt(position - x).rgb),
             max(InterfaceAt(position + y).rgb, InterfaceAt(position - y).rgb));
+#ifdef GAME_OVERLAY
+        Cover(1.0-TitleBackdrop(vec3(1.), neighbor, footprint).r);
+#endif
         backdrop = TitleBackdrop(backdrop, neighbor, footprint);
     }
     vec3 background = backdrop * (1.0 - darkBed.a) + darkBed.rgb;
@@ -1624,6 +1668,12 @@ vec3 ParticleInterface(vec3 scene,vec2 offsetLens)
     vec3 highContrast = mix(lightInk, vec3(0.055, 0.074, 0.13), smoothstep(0.55, 0.78, brightness));
     vec3 pixelParticle = mix(pixelColor, highContrast, fine * max(0.58 + 0.20 * edge, smoothstep(0.40, 0.68, brightness)));
     vec3 result = InterfaceInk(particles, backdrop, pixelParticle, pixel, fine, edge, footprint);
+#ifdef GAME_OVERLAY
+    // Follow InterfaceInk's two branches, including the translucent glass
+    // between grains. Ink may be dark enough to have no visible RGB.
+    float particleAlpha = darkBed.a+(1.-darkBed.a)*saturate(inkSample.a*footprint);
+    Cover(mix(particleAlpha,pixel.a,saturate(.29+.48*fine+.20*edge)));
+#endif
     // The projected Z of each grain determines which side of the glass
     // it passes. Keep ink and focus strokes clear on both sides.
     if(hasGrains && underGlass>0.) {
@@ -1635,22 +1685,40 @@ vec3 ParticleInterface(vec3 scene,vec2 offsetLens)
             vec4 fleck=textureLod(FieldGrains,sampleAt,0.);
             vec3 grain=fleck.rgb/max(.001,fleck.a);
             vec3 front=mix(scene,grain,darkBed.a);
-            result=mix(result,front,(1.-protect)*nearWeight*underGlass);
+            float frontWeight = (1.-protect)*nearWeight*underGlass;
+            result=mix(result,front,frontWeight);
+#ifdef GAME_OVERLAY
+            overlayAlpha=mix(overlayAlpha,mix(underMenu,1.,darkBed.a),frontWeight);
+#endif
         }
     }
     if(position.y<48.0*interfaceFrame.x) return result;
+#ifndef GAME_OVERLAY
     result = PortalLight(result, position/interfaceFrame.x, portalRows[0], interfaceFrame.y, 4.0);
+#endif
     result = PortalLight(result, position/interfaceFrame.x, portalRows[1], interfaceFrame.y, 5.0);
     result = PortalLight(result, position/interfaceFrame.x, portalRows[2], interfaceFrame.y, 2.0);
+#ifndef GAME_OVERLAY
     for (int i=0; i<3; ++i) result=PageLight(result,position/interfaceFrame.x,pageRows[i],pageCounts[i]);
+#endif
     return result;
 }
 
 void main()
 {
-    vec2 offsetLens = ImpactOffset(vec2(gl_FragCoord.x,target.y-gl_FragCoord.y));
+    vec2 offsetLens = layerGain * ImpactOffset(vec2(gl_FragCoord.x,target.y-gl_FragCoord.y));
+#ifdef GAME_OVERLAY
+    vec3 rgb = interfaceFrame.x>0.0 ? saturate(ParticleInterface(vec3(0.),offsetLens)) : vec3(0.);
+    // Additive flashes and glints need at least their peak channel as
+    // coverage to stay valid in a premultiplied WebView surface.
+    outputColor = layerGain * vec4(rgb,max(overlayAlpha,max(rgb.r,max(rgb.g,rgb.b))));
+#else
     vec2 sampleUv = uv + offsetLens*vec2(target.z,-target.w);
     vec3 scene = FinalPS(FullscreenVaryings(sampleUv)).rgb;
-    outputColor = vec4(interfaceFrame.x > 0.0 ? ParticleInterface(scene,offsetLens) : scene, 1.0);
+    // Fade the complete particle composite, including the inspector, glints
+    // and electron. The live, graded environment keeps its original exposure.
+    vec3 surface = interfaceFrame.x > 0.0 ? ParticleInterface(scene,offsetLens) : scene;
+    outputColor = vec4(mix(scene, surface, layerGain), 1.0);
+#endif
 }
 `;

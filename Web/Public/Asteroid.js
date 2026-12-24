@@ -1,9 +1,9 @@
 import { Drift, coastVertex, coastFragment } from "./Drift.js";
 import { approachTime, impulseAt, intervals, massProperties, recoil, resolveImpact, starPosition } from "./Fracture.js";
-import { Impacts, frameAt, startFrame, frameUniforms, sequence, turn } from "./Impacts.js";
+import { Impacts, emissionFrame, frameAt, startFrame, frameUniforms, sequence, turn } from "./Impacts.js";
 import { illumination, lights, reach } from "./Rock light.js";
 import { Coverage, coverageFragment, coverageVertex, orbit } from "./Inspection.js";
-import { tiers } from "./Quality.js";
+import { asteroidTiers, defaultAsteroidLevel } from "./Quality.js";
 import { rockTravelVertex } from "./Rock travel.js";
 import rock from "./Shared/Asteroid.js";
 
@@ -13,8 +13,8 @@ const unit = v => { const length = Math.hypot(...v); return v.map(x => x/length)
 const diagonal = unit([.80,.48,-.36]);
 const zero = [0,0,0];
 
-// Keep one compact collision catalogue for the current body. Every XYZR
-// record comes from the same GPU particle that writes the visible surface.
+// Each immutable catalogue uses the very same XYZR stream that writes
+// the visible surface. Hit histories never modify these samples.
 function catalogue(gl, buffer) {
   const samples = new Float32Array(count*4);
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -97,7 +97,7 @@ function strike({balls,volume,body}, pose, strength, base=null, source=null) {
 }
 
 export function strikeUniforms(gl, uniform, path, light=false) {
-  const view = light && path?.arrivalFrame ? path.arrivalFrame : path;
+  const view = light ? path?.emissionFrame : path;
   gl.uniform4f(uniform.rockOrigin, ...(view?.origin ?? zero), path?.aimed ? 1 : 0);
   gl.uniform4f(uniform.rockRay, ...(view?.ray ?? diagonal), path?.power ?? 0);
   gl.uniform4f(uniform.rockTravel, path?.position ?? 0, path?.endTime ?? 0,
@@ -215,7 +215,7 @@ void main() {
 }`;
 const drawFragment = header + "#define ROCK_PIXEL\n" + rock + flight + `
 uniform highp sampler2D rockDepth;
-uniform vec3 lightGrade;
+uniform vec4 lightGrade;
 flat in vec4 sphere, rotation;
 in vec4 tint;
 in vec3 material;
@@ -261,13 +261,20 @@ void main() {
     nearGrain=vec4(color.a*smoothstep(.35,1.2,sphere.z),0.,0.,color.a);
 }`;
 
-// Only one specimen is resident. Keep the programs between visits but release
-// the catalogue and its private depth surface as soon as the viewer closes.
+function disposeModel(gl,model) {
+  if (model.array) gl.deleteVertexArray(model.array);
+  for (const stream of model.streams) if (stream) gl.deleteBuffer(stream);
+}
+
+// Only the immutable rock data is cached per model. The depth surface,
+// coverage checks and impact histories belong to one active body at a time.
 export class Asteroid {
   constructor(gl, link, finish) {
-    this.ceiling = tiers.length-1;
-    // Let the shader links run during the deck transfer. Only query link
-    // status once the driver reports completion on supporting browsers.
+    this.ceiling = asteroidTiers.length-1;
+    this.models = new Map();
+    this.capacity = 1;
+    this.index = -1;
+    // Submit all six programs as a batch. Poll for completion at startup.
     this.parallel = gl.getExtension("KHR_parallel_shader_compile");
     this.finish = finish;
     this.coverage = new Coverage();
@@ -311,7 +318,7 @@ export class Asteroid {
   // launch records and visibility history of detached grains independent.
   surface(gl,target,level) {
     for (let tier=Math.min(level,this.ceiling); tier>=0; --tier) {
-      const side = tiers[tier].rockSize;
+      const side = asteroidTiers[tier].size;
       if (this.layer?.width===side) return false;
       let layer, depth;
       try {
@@ -334,7 +341,7 @@ export class Asteroid {
         }
         if (gl.isContextLost() || (!tier && !this.layer)) throw error;
         // Don't keep retrying a failed upgrade on every frame.
-        this.ceiling = tier-1;
+        this.ceiling = Math.max(0,tier-1);
         continue;
       } finally {
         gl.bindTexture(gl.TEXTURE_2D,null);
@@ -356,41 +363,153 @@ export class Asteroid {
     this.layer = this.depth = null;
   }
 
-  allocate(gl) {
-    // Separate streams let the first shot read just the position stream
-    // once, without fetching normals and minerals or copying each record.
-    this.buffer = gl.createBuffer();
-    this.streams = [this.buffer, gl.createBuffer(), gl.createBuffer()];
-    this.array = gl.createVertexArray();
-    if (this.streams.some(stream => !stream) || !this.array) throw Error("Asteroid memory unavailable.");
-    gl.bindVertexArray(this.array);
-    for (let i=0; i<this.streams.length; i++) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.streams[i]);
-      gl.bufferData(gl.ARRAY_BUFFER, count*16, gl.DYNAMIC_COPY);
-      if (gl.getBufferParameter(gl.ARRAY_BUFFER, gl.BUFFER_SIZE) !== count*16)
-        throw Error("Asteroid particles unavailable.");
-      gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 0, 0);
-      gl.enableVertexAttribArray(i);
+  // Map order is least to most recently selected. Protect the current
+  // body, then prefer keeping the opening model if another slot exists.
+  evict(gl,limit) {
+    while (this.models.size>limit) {
+      let victim;
+      for (const index of this.models.keys()) {
+        if (index===this.index) continue;
+        victim=index;
+        if (index!==0) break;
+      }
+      if (victim===undefined) break;
+      disposeModel(gl,this.models.get(victim));
+      this.models.delete(victim);
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, null);
   }
 
-  capture(gl,feedback,pose) {
+  trim(gl,capacity) {
+    this.capacity=Math.max(1,Math.min(reach.length,capacity));
+    this.evict(gl,this.capacity);
+    if (this.index<0) {
+      this.disposeSurface(gl);
+      this.freeMotion(gl);
+    }
+    if (!this.path) this.freeMotion(gl);
+    if (!this.drift?.packets.length) {
+      this.drift?.release(gl);
+      this.drift=null;
+      if (!this.pulling && !this.path) this.freeField(gl);
+    }
+  }
+
+  model(gl,empty,feedback,index) {
+    const cached=this.models.get(index);
+    if (cached) {
+      this.models.delete(index);
+      this.models.set(index,cached);
+      return cached;
+    }
+    // Make space before allocating, so a change never needs an extra slot.
+    this.evict(gl,this.capacity-1);
+    const model={array:gl.createVertexArray(),streams:[],samples:null};
+    try {
+      if (!model.array) throw Error("Asteroid array unavailable.");
+      gl.bindVertexArray(model.array);
+      for (let i=0;i<3;i++) {
+        const stream=gl.createBuffer();
+        if (!stream) throw Error("Asteroid memory unavailable.");
+        model.streams.push(stream);
+        gl.bindBuffer(gl.ARRAY_BUFFER,stream);
+        gl.bufferData(gl.ARRAY_BUFFER,count*16,gl.STATIC_COPY);
+        if (gl.getBufferParameter(gl.ARRAY_BUFFER,gl.BUFFER_SIZE)!==count*16)
+          throw Error("Asteroid particles unavailable.");
+        gl.vertexAttribPointer(i,4,gl.FLOAT,false,0,0);
+        gl.enableVertexAttribArray(i);
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER,null);
+      gl.useProgram(this.seed.object);
+      gl.uniform4f(this.seed.uniform.rockView,0,0,0,index);
+      gl.bindVertexArray(empty);
+      gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK,feedback);
+      model.streams.forEach((stream,i)=>gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER,i,stream));
+      gl.enable(gl.RASTERIZER_DISCARD);
+      gl.beginTransformFeedback(gl.POINTS);
+      try { gl.drawArrays(gl.POINTS,0,count); }
+      finally { gl.endTransformFeedback(); }
+      this.models.set(index,model);
+      return model;
+    } catch (error) {
+      disposeModel(gl,model);
+      throw error;
+    } finally {
+      gl.disable(gl.RASTERIZER_DISCARD);
+      model.streams.forEach((_,i)=>gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER,i,null));
+      gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK,null);
+      gl.bindBuffer(gl.ARRAY_BUFFER,null);
+      gl.bindVertexArray(null);
+    }
+  }
+
+  async preload(renderer,target,capacity,waitGPU) {
+    const {gl,empty,feedback,targets}=renderer;
+    if (this.index>=0) throw Error("Cannot preload during an active inspection.");
+    this.trim(gl,capacity);
+    try {
+      for (let index=0;index<this.capacity;index++) {
+        const model=this.model(gl,empty,feedback,index);
+        if (index===0) {
+          // Time -1 and no portal route this draw exclusively to the
+          // private colour/depth pair. No shots or scene clears occur.
+          const {width,height}=targets;
+          const pose=[width/2,height/2,.2*Math.min(width,height),0,.32,-.16,1,-1];
+          try {
+            this.render(renderer,pose,target,null,false);
+          } finally {
+            gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+            gl.bindVertexArray(null);
+            gl.activeTexture(gl.TEXTURE7);
+            gl.bindTexture(gl.TEXTURE_2D,null);
+            gl.activeTexture(gl.TEXTURE0);
+          }
+        }
+        // Yield for each GPU batch before reading XYZR. A pressure trim
+        // during the wait may already have retired the queued model.
+        await waitGPU();
+        if (this.models.get(index)===model) model.samples ??= catalogue(gl,model.streams[0]);
+      }
+      // Exercise both transform-feedback paths off screen. The first shot
+      // overwrites every record, so no simulated damage enters live play.
+      if (this.capacity === reach.length) {
+        const pose = [0,0,1,0,.32,-.16,1,-1];
+        const model = this.models.get(0);
+        this.series = new Impacts(count,skin);
+        this.series.reserve(gl);
+        for (const base of [null, frameAt(null,0)]) {
+          this.path = strike(model.samples, pose, 1, base);
+          this.capture(gl,feedback,pose,model);
+        }
+        gl.bindVertexArray(null);
+        await waitGPU();
+      }
+      this.release(gl);
+    } catch (error) {
+      this.release(gl);
+      this.freeMotion(gl);
+      this.evict(gl,0);
+      this.disposeSurface(gl);
+      throw error;
+    }
+  }
+
+  capture(gl,feedback,pose,{streams,array}) {
     // Keep an independent input array so no output is simultaneously
     // bound as a vertex source and a transform-feedback destination.
     const series = this.path.base;
-    if (!series && !this.motion) {
-      this.motion = gl.createBuffer();
+    if (!series && !this.mobile) {
+      const allocate = !this.motion;
+      this.motion ??= gl.createBuffer();
       this.mobile = gl.createVertexArray();
       if (!this.motion || !this.mobile) throw Error("Particle motion storage unavailable.");
       gl.bindVertexArray(this.mobile);
-      this.streams.forEach((buffer,i) => {
+      streams.forEach((buffer,i) => {
         gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
         gl.vertexAttribPointer(i,4,gl.FLOAT,false,0,0);
         gl.enableVertexAttribArray(i);
       });
       gl.bindBuffer(gl.ARRAY_BUFFER,this.motion);
-      gl.bufferData(gl.ARRAY_BUFFER,count*28,gl.DYNAMIC_COPY);
+      if (allocate) gl.bufferData(gl.ARRAY_BUFFER,count*28,gl.DYNAMIC_COPY);
       if (gl.getBufferParameter(gl.ARRAY_BUFFER,gl.BUFFER_SIZE)!==count*28)
         throw Error("Particle motion storage unavailable.");
       gl.vertexAttribPointer(3,4,gl.FLOAT,false,28,0);
@@ -408,18 +527,12 @@ export class Asteroid {
     strikeUniforms(gl,uniform,shot);
     transferUniforms(gl,uniform,shot,0);
     if (series) {
-      // The inspector can re-create its response from the saved controls.
-      if (this.mobile) {
-        gl.deleteVertexArray(this.mobile);
-        gl.deleteBuffer(this.motion);
-        this.mobile = this.motion = null;
-      }
       frameUniforms(gl,uniform,shot);
       this.series ??= new Impacts(count,skin);
-      this.series.capture(gl,this.streams,this.array,feedback,series.epoch===0);
+      this.series.capture(gl,streams,array,feedback,series.epoch===0);
       return;
     }
-    gl.bindVertexArray(this.array);
+    gl.bindVertexArray(array);
     gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK,feedback);
     gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER,0,this.motion);
     gl.enable(gl.RASTERIZER_DISCARD);
@@ -431,11 +544,28 @@ export class Asteroid {
     gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK,null);
   }
 
-  stopDrift(gl) {
+  // Both the inspector VAO and the live impact banks point into the
+  // selected model. Retire them before any of its streams can be evicted.
+  freeMotion(gl) {
     this.series?.release(gl);
     this.series = null;
-    this.drift?.release(gl);
-    this.drift = null;
+    if (this.mobile) gl.deleteVertexArray(this.mobile);
+    if (this.motion) gl.deleteBuffer(this.motion);
+    this.mobile = this.motion = null;
+  }
+
+  endPass(gl) {
+    if (this.capacity === reach.length) {
+      // Unbind model-specific arrays. The next impact can reuse the storage.
+      this.series?.reset(gl);
+      if (this.mobile) gl.deleteVertexArray(this.mobile);
+      this.mobile = null;
+    } else this.freeMotion(gl);
+    this.path = null;
+    this.index = -1;
+    this.passId = undefined;
+    this.play = this.pulling = false;
+    this.coverage.reset(gl);
   }
 
   // Front coverage needs one byte per display pixel. The colour attachment
@@ -478,8 +608,12 @@ export class Asteroid {
   // The HDR star layer is available after grading. Draw older ejecta
   // underneath the next rock and use the same surface for new debris.
   background({gl,targets},play) {
+    // A gap between flybys can last several seconds with no body draw.
+    // Retire outgoing impact history as soon as the pass ends.
+    if (this.play && this.passId!==play?.id) this.endPass(gl);
     if (!play) {
-      this.stopDrift(gl);
+      this.drift?.release(gl);
+      this.drift=null;
       return false;
     }
     if (!this.drift?.packets.length) return false;
@@ -494,28 +628,22 @@ export class Asteroid {
   }
 
   release(gl) {
-    this.stopDrift(gl);
+    // Called on every idle presentation. Leave warmed geometry and the
+    // shared private surface available until an explicit pressure trim.
+    if (this.index<0 && !this.drift && !this.fieldBuffer && !this.front) return;
+    this.endPass(gl);
+    this.drift?.release(gl);
+    this.drift = null;
     this.freeField(gl);
-    this.coverage.reset(gl);
-    this.cleared = false;
-    if (!this.layer) return;
-    gl.deleteVertexArray(this.array);
-    if (this.mobile) gl.deleteVertexArray(this.mobile);
-    if (this.motion) gl.deleteBuffer(this.motion);
-    this.mobile = this.motion = null;
-    for (const stream of this.streams) gl.deleteBuffer(stream);
-    this.disposeSurface(gl);
-    this.buffer = this.streams = this.array = null;
-    this.index = -1;
-    this.samples = this.path = null;
-    this.missed = false;
+    this.cleared = this.missed = false;
   }
 
-  render({ gl, empty, feedback, targets, resident=1 }, pose, target, play, trailing, exposure=.65, scale=1) {
+  get samples() { return this.models.get(this.index)?.samples ?? null; }
+
+  render({ gl, empty, feedback, targets, asteroidLevel=defaultAsteroidLevel }, pose, target, play, trailing, exposure=.65, scale=1) {
     this.cleared = false;
     if (!this.ready(gl)) return null;
-    const resized = this.surface(gl,target,resident);
-    if (!this.buffer) this.allocate(gl);
+    const resized = this.surface(gl,target,asteroidLevel);
     const side = this.layer.width;
     const index = pose[3], yaw = pose[4], pitch = pose[5];
     let time = pose[7];
@@ -525,39 +653,30 @@ export class Asteroid {
     const changed = resized || pulling || this.pulling || this.viewYaw!==viewYaw || this.viewPitch!==viewPitch ||
       this.x!==pose[0] || this.y!==pose[1] || this.width!==targets.width || this.height!==targets.height ||
       this.scale!==scale || this.radius!==pose[2];
-    if (!probe || changed || this.index!==index || this.play || time<this.time) this.coverage.reset(gl);
-    // A new pass owns a different collision history.
-    if (this.play!==Boolean(play) || this.passId!==play?.id) {
-      this.path = this.samples = null;
+    // A new pass owns a different collision history. Older ejecta are
+    // independent of these streams and keep coasting across live passes.
+    const switching=this.index!==index || this.play!==Boolean(play) || this.passId!==play?.id;
+    if (switching) {
+      this.endPass(gl);
+      this.model(gl,empty,feedback,index);
+      this.index = index;
       this.passId = play?.id;
-    }
+    } else if (!probe || changed || this.play || time<this.time) this.coverage.reset(gl);
+    const model=this.models.get(index);
     let extent = 1.42;
     this.missed = false;
     const aimed = Boolean(pose[10]);
     const strength = pose[16] ?? 1;
     const newRay = !play && this.path && (this.path.strength !== strength || this.path.aimed !== aimed ||
       (aimed && (this.path.aimX !== pose[8] || this.path.aimY !== pose[9])));
-    if (this.index !== index) {
-      this.samples = null;
-      gl.useProgram(this.seed.object);
-      gl.uniform4f(this.seed.uniform.rockView, 0, 0, 0, index);
-      gl.bindVertexArray(empty);
-      gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, feedback);
-      this.streams.forEach((stream,i) => gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, i, stream));
-      gl.enable(gl.RASTERIZER_DISCARD);
-      gl.beginTransformFeedback(gl.POINTS);
-      gl.drawArrays(gl.POINTS, 0, count);
-      gl.endTransformFeedback();
-      gl.disable(gl.RASTERIZER_DISCARD);
-      this.streams.forEach((_,i) => gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, i, null));
-      gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-    } else if (!play && time<.30 && !this.play && !changed && !newRay && this.yaw === yaw && this.pitch === pitch && this.time === time && this.extent === extent) return this.layer.texture;
-    if (newRay || this.index !== index || this.yaw !== yaw || this.pitch !== pitch) this.path = null;
+    if (!switching && !play && time<.30 && !changed && !newRay && this.yaw === yaw &&
+        this.pitch === pitch && this.time === time && this.extent === extent) return this.layer.texture;
+    if (newRay || time<0 || this.yaw !== yaw || this.pitch !== pitch) this.path = null;
     if (play?.pending) {
       // Work from the last displayed pose. Do not rewind a previous
       // collision on a miss, including a shot through an existing bore.
       const {dx,dy,power,source} = play.pending;
-      this.samples ??= catalogue(gl,this.buffer);
+      model.samples ??= catalogue(gl,model.streams[0]);
       const base = frameAt(this.path,time);
       if (!this.path && play.pending.spin) base.spin = play.pending.spin;
       const samples = this.path ? this.series.survivors(gl,this.samples,base.epoch,approachTime(power)) : this.samples;
@@ -569,15 +688,15 @@ export class Asteroid {
         this.path = shot;
         pose.set(shotPose);
         time = pose[7] = pose[18] = 0;
-        this.capture(gl,feedback,pose);
+        this.capture(gl,feedback,pose,model);
       } else this.missed = true;
     }
     if (time >= 0 && !this.path) {
       // The per-model bounds include all poses, perspective and grain radii.
       if (!aimed || Math.hypot(pose[8],pose[9]) <= 1) {
-        this.samples ??= catalogue(gl, this.buffer);
+        model.samples ??= catalogue(gl,model.streams[0]);
         this.path = strike(this.samples, pose, strength, play ? frameAt(null,0) : null);
-        if (this.path) this.capture(gl,feedback,pose);
+        if (this.path) this.capture(gl,feedback,pose,model);
       }
       if (!this.path) {
         this.missed = true;
@@ -585,12 +704,12 @@ export class Asteroid {
       }
     }
     const view = play ? null : orbit(yaw,pitch,viewYaw,viewPitch);
+    if (this.path) this.path.emissionFrame = emissionFrame(this.path,time,view);
     if (view && this.path) {
-      this.path.arrivalFrame = {origin:turn(view,this.path.origin),ray:turn(view,this.path.ray)};
       // Let the surviving body coast across the sensor. Only enlarge its
       // private depth buffer's field as needed for recoil, never for dust.
       const distance = this.path.pivot[3]*impulseAt(this.path,time)[1];
-      const [x,y,z] = this.path.arrivalFrame.ray;
+      const [x,y,z] = turn(view,this.path.ray);
       const edge = Math.max(pose[0],targets.width/scale-pose[0],
         pose[1],targets.height/scale-pose[1])*reach[index]/pose[2];
       const projected = (1.42+distance*Math.max(Math.abs(x),Math.abs(y)))*
@@ -608,7 +727,6 @@ export class Asteroid {
     const entry = this.path?.entry ?? 0, exit = this.path?.exit ?? 0;
     this.play = Boolean(play);
     this.pulling = pulling;
-    this.index = index;
     this.yaw = yaw;
     this.pitch = pitch;
     this.time = time;
@@ -650,7 +768,7 @@ export class Asteroid {
       gl.uniform4fv(uniform.rockPivot,this.path.pivot);
       gl.uniform3fv(uniform.rockOmega,this.path.spin);
     }
-    gl.bindVertexArray(disturbed ? (play ? this.series.array : this.mobile) : this.array);
+    gl.bindVertexArray(disturbed ? (play ? this.series.array : this.mobile) : model.array);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
     gl.depthMask(true);
@@ -659,7 +777,10 @@ export class Asteroid {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     // Surviving grains and the crater wall write their nearest depth.
     // Free particles blend against it without punching holes in it.
-    gl.drawArrays(gl.POINTS, 0, disturbed ? count : skin);
+    // Once the last bonded grain has departed, moveGrain clips the entire
+    // private pass. Keep the clear and the field draw for those frames.
+    const inTransit = pulling && Math.abs(pose[24]) > (Math.abs(pose[25]) < 1.5 ? .62 : .47);
+    if (disturbed || !inTransit) gl.drawArrays(gl.POINTS, 0, disturbed ? count : skin);
     if (disturbed || pulling) {
       // Both modes project free grains into the full field after grading.
       // Repaint even when paused, since flight reuses this target each frame.

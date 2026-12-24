@@ -54,6 +54,17 @@ a { text-decoration: none; }
 
 #field { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 #field:active { cursor: grabbing; }
+#singularity {
+  pointer-events:none; position:absolute; z-index:6; top:50%; left:50%; margin:-48px;
+  animation: ignition 1.1s both, particle-charge 2.6s linear infinite;
+}
+@keyframes ignition { from { opacity:0; } to { opacity:1; } }
+@keyframes particle-charge {
+  from { transform:rotate(0) scale(.9); }
+  50% { transform:rotate(180deg) scale(1.09); }
+  to { transform:rotate(360deg) scale(.9); }
+}
+@media (prefers-reduced-motion: reduce) { #singularity { animation:none; } }
 
 /* These elements supply the layout and interaction for the WebGL interface. */
 .titlebar, .interface, #toast, #closed { opacity: 0; }
@@ -68,6 +79,10 @@ a { text-decoration: none; }
   padding-inline: var(--edge-inset);
   padding-block-start: var(--edge-inset);
 }
+
+.game-layer { background: transparent; color-scheme: normal; }
+.game-layer .titlebar { pointer-events: none; }
+.game-layer #observatory { min-width: 0; min-height: 0; }
 
 #mark { width: var(--title-row-height); height: var(--title-row-height); flex: none; }
 h1, p { margin: 0; }
@@ -171,8 +186,8 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 .quality-group legend { margin-bottom: 10px; }
 #generator-sliders { margin-bottom: 12px; }
 .segment-row { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; height: 34px; padding: 3px; }
-#qualities { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, 46px); gap: 6px; }
-#qualities button { border: 0; padding: 0; min-width: 0; font-size: 11.8px; font-weight: 600; }
+.quality-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, 46px); gap: 6px; }
+.quality-grid button { border: 0; padding: 0; min-width: 0; font-size: 11.8px; font-weight: 600; }
 .segment-row button { min-width: 0; padding: 0 2px; border: 0; color: #94a3bf; font-size: 11.8px; font-weight: 600; white-space: nowrap; }
 .segment-row button[aria-pressed="true"] { color: #fff; }
 .wavelength { margin-block: 4px 6px; }
@@ -244,7 +259,7 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 /* The viewport and its controls share one right-hand dock. Reserve the same
    control height in Inspect and Settings so the preview stays perfectly still. */
 #games {
-  --controls:clamp(195px,27dvh,230px);
+  --controls:clamp(286px,162px + 16dvh,310px);
   --meter:38px;
   --head:132px;
   --foot:16px;
@@ -301,6 +316,12 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
   grid-template-columns:minmax(0,1fr);
   height:var(--controls);
   align-content:space-between;
+}
+.asteroid-quality-header { display:flex; align-items:center; justify-content:space-between; color:var(--soft); }
+.asteroid-quality-header .toggle { width:auto; gap:9px; font-size:11.5px; }
+@media (max-height:759px) {
+  #games { --controls:240px; }
+  #asteroid-qualities { grid-template-columns:repeat(4,minmax(0,1fr)); grid-template-rows:56px; gap:4px; }
 }
 #game-settings .sliders { grid-template-columns:repeat(2,minmax(0,1fr)); gap:clamp(5px,1dvh,10px) 16px; }
 #game-settings .slider { grid-template-columns:minmax(0,1fr) 45px; font-size:11.5px; height:clamp(46px,6dvh,56px); }

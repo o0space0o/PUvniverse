@@ -403,7 +403,7 @@ namespace star
     {
         // The union of two nested catalogues is just the larger catalogue.
         // Retarget from the current intensities, even halfway through a change.
-        const int target = requested == Quality::economy ? 0 : 1 + int(requested);
+        const int target = std::min(QualityLevel(requested), ceiling);
         if (target != detailTarget_)
         {
             detailStart_ = detail_;
@@ -420,7 +420,7 @@ namespace star
             detail_[i] = std::lerp(detailStart_[i], i <= target ? 1.f : 0.f, t);
             if (detail_[i] > 0.f) resident = std::max(resident, i);
         }
-        return adaptiveTiers[resident];
+        return qualityTiers[resident];
     }
 
     static std::array<float,4> Bands(const Settings& settings)
@@ -650,7 +650,7 @@ namespace star
         float population = 0.f, radius = 0.f, upper = 0.f;
         for (int i = 3; i >= 0; --i)
         {
-            const auto& tier = GetQualityProfile(adaptiveTiers[i]);
+            const auto& tier = GetQualityProfile(qualityTiers[i]);
             frame.detailLight[i] = detail ? detail[i] : float(tier.gasPerCell <= profile.gasPerCell);
             const float share = frame.detailLight[i] - upper;
             upper = frame.detailLight[i];

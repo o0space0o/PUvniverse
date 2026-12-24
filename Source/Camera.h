@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Settings.h"
+#include <array>
 
 namespace star
 {
@@ -57,6 +58,7 @@ namespace star
 
         void Reset();
         void PointAt(const NearbySystem& target, SystemKind kind);
+        std::array<double, 4> Orientation() const;
         void Look(float deltaX, float deltaY);
         void Update(float deltaTime, const Settings& settings, const FlightInput& input, const Universe& universe, float time);
 
@@ -81,6 +83,7 @@ namespace star
         void Steer(float dt, const Universe& universe, float time);
         Vec3 Move(float deltaTime, float exposure, const Settings& settings, const FlightInput& input);
         void Rotate(double x, double y);
+        void UpdateAxes();
         double flightTime_ = 0.0;
     };
 }

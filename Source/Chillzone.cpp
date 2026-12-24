@@ -101,7 +101,7 @@ input,button { font:inherit; }
         int demo=-2;
         bool grid=false, spread=false, viewing=false, fullscreen=false;
         MenuTravel layout{};
-        D2D1_RECT_F panel{}, image{};
+        D2D1_RECT_F panel{}, image{}, gridBox{};
         std::array<D2D1_RECT_F,12> hit{};
         bool failed = false;
         bool typing = false;
@@ -326,7 +326,7 @@ input,button { font:inherit; }
                 return true;
             };
             if(!(in>>drawTime>>x0>>y0>>w>>h) || !w || !h || w>width || h>height || x0>width-w || y0>height-h ||
-               !logical(panel) || !(in>>b.left>>b.top>>b.right>>b.bottom>>preview.radiusX>>preview.radiusY>>grid)) return;
+               !logical(panel) || !(in>>b.left>>b.top>>b.right>>b.bottom>>preview.radiusX>>preview.radiusY>>grid) || !logical(gridBox)) return;
             const float ox=static_cast<float>(rect.left)+x0, oy=static_cast<float>(rect.top)+y0;
             image={ox/scale,oy/scale,(ox+w)/scale,(oy+h)/scale};
             if(w!=imageWidth || h!=imageHeight) bitmap.Reset();
@@ -412,7 +412,16 @@ input,button { font:inherit; }
         }
     };
 
-    void Chillzone::Open(HWND window, int demo)
+    // Prepare the local panel, script and typeface only. No shared buffer
+    // is sent until Open and Draw, so the room stays offline.
+    bool Chillzone::Preparing() const { return state_ && !state_->failed && !state_->ready; }
+
+    void Chillzone::ReleaseIdle()
+    {
+        if (state_ && !state_->active) Shutdown();
+    }
+
+    void Chillzone::Prepare(HWND window, int demo)
     {
         if (state_ && state_->failed) Shutdown();
         if (!state_)
@@ -422,6 +431,11 @@ input,button { font:inherit; }
             state_->demo = demo;
             state_->failed = FAILED(state_->Start());
         }
+    }
+
+    void Chillzone::Open(HWND window, int demo)
+    {
+        Prepare(window, demo);
         if (state_->demo!=demo && state_->view && state_->buffer)
             state_->view->PostWebMessageAsString((L"demo "+std::to_wstring(demo)).c_str());
         if(demo!=1) Spread(false);
@@ -494,6 +508,7 @@ input,button { font:inherit; }
     bool Chillzone::Typing() const { return Picking() || (state_ && state_->typing); }
     bool Chillzone::Failed() const { return state_ && state_->failed; }
     bool Chillzone::Grid() const { return state_ && state_->grid; }
+    D2D1_RECT_F Chillzone::GridBounds() const { return Grid() ? state_->gridBox : D2D1_RECT_F{}; }
     bool Chillzone::Viewing() const { return state_ && state_->viewing; }
     D2D1_RECT_F Chillzone::Bounds() const { return state_ ? state_->panel : D2D1_RECT_F{}; }
 

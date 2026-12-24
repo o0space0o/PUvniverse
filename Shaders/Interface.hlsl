@@ -34,7 +34,8 @@ cbuffer InterfaceFrame : register(b3)
     float4 gridRects[12];
     float4 fixedViews[12];
     float4 pageRows[3];
-    float4 pageCounts;
+    float3 pageCounts;
+    float interfaceOpacity;
 };
 
 #define PORTAL_ONLY
@@ -75,9 +76,8 @@ float3 PageLight(float3 sky,float2 p,float4 row,float count)
     return PortalLight(sky,center+(p-center)/radius,row,surface.w,count);
 }
 
-float4 ParticleInterfacePS(Vertex vertex) : SV_Target
+float4 CompositeInterface(Vertex vertex, float3 scene)
 {
-    float3 scene = Scene.SampleLevel(LinearClamp, vertex.uv, 0).rgb;
     scene = InspectRock(scene, vertex.position.xy);
     if (all(vertex.position.xy >= menuBounds.xy) && all(vertex.position.xy < menuBounds.zw))
         return float4(scene, 1.0);
@@ -176,6 +176,16 @@ float4 ParticleInterfacePS(Vertex vertex) : SV_Target
     return float4(result, 1.0);
 }
 
+float4 ParticleInterfacePS(Vertex vertex) : SV_Target
+{
+    // Blend the whole composite, including the electron and early returns,
+    // against the same live scene sample used to draw the particle glass.
+    const float3 scene = Scene.SampleLevel(LinearClamp, vertex.uv, 0).rgb;
+    const float4 painted = CompositeInterface(vertex, scene);
+    if (interfaceOpacity >= 1.0) return painted;
+    return float4(lerp(scene, painted.rgb, interfaceOpacity), 1.0);
+}
+
 struct MenuPoint
 {
     float4 position : SV_Position;
@@ -218,7 +228,7 @@ MenuPoint MenuVS(uint id : SV_VertexID)
         float light = smoothstep(.07,.55,max(ink.r,max(ink.g,ink.b)));
         ink *= lerp(1.,lerp(.035,.95,light),fall);
         ink.rgb = lerp(ink.rgb,float3(.23,.65,1.)*ink.a,fall*.55);
-        output.ink=ink*(1.-.78*(1.-smoothstep(13.,31.,abs(at.y-dock.y-28.)))*fall);
+        output.ink=ink*(1.-.78*(1.-smoothstep(13.,31.,abs(at.y-dock.y-28.)))*fall)*interfaceOpacity;
         return output;
     }
     if (ink.a < 0.01 || (t > 0.997 && seed > 0.006)) return output;
@@ -229,7 +239,7 @@ MenuPoint MenuVS(uint id : SV_VertexID)
     output.position = float4(pos / surface.xy * float2(2, -2) + float2(-1, 1), 0, 1);
     float3 tint = dock.w > 0.5 ? float3(0.38, 0.93, 1) : float3(0.79, 0.62, 1);
     ink.rgb = lerp(ink.rgb, tint * ink.a * (0.5 + 0.5 * k), t);
-    output.ink = ink * (1 - smoothstep(0.93, 1.0, dock.z));
+    output.ink = ink * (1 - smoothstep(0.93, 1.0, dock.z)) * interfaceOpacity;
     return output;
 }
 

@@ -471,7 +471,7 @@ function panelBackground(ctx, panel, opacity, time) {
   separator(ctx, quality.left, quality.bottom + 13, quality.width);
 }
 
-const qualityColors = ["#80dfff", "#bd8dff", "#ffca78", "#65f6ee"];
+const qualityColors = { Low: "#ffb991", Medium: "#9ae7ba", High: "#80dfff", Ultra: "#bd8dff", Astronomical: "#ffca78" };
 const mint = "#60fff2";
 
 // Cache the orbit samples and equal-area sphere. Only their light and rotation change.
@@ -490,9 +490,25 @@ function glint(ctx, x, y, color) {
   dot(ctx, x, y, 1.4, "#fff");
 }
 
-function qualityIcon(ctx, i, cx, cy, time, bloom) {
-  const accent = qualityColors[i];
-  if (i === 2) {
+function qualityIcon(ctx, name, cx, cy, time, bloom) {
+  const accent = qualityColors[name];
+  if (name === "Low") {
+    const pulse = .5 + .5 * Math.cos(time * 2.4);
+    for (let ray = 0; ray < 4; ray++) {
+      const angle = time * .24 + ray * Math.PI / 2;
+      const x = Math.cos(angle), y = Math.sin(angle);
+      for (let k = 1; k <= 6; k++) {
+        const r = k * (1.55 + .3 * pulse) + 1;
+        ctx.globalAlpha = 1 - k * .12;
+        dot(ctx, cx + r * x, cy + r * y, 1.15 - .1 * k, accent);
+      }
+    }
+    ctx.globalAlpha = 1;
+    dot(ctx, cx, cy, 5 + pulse + 2 * bloom, accent + "24");
+    glint(ctx, cx, cy, accent);
+    return;
+  }
+  if (name === "Astronomical") {
     const c = Math.cos(time * .29), s = Math.sin(time * .29);
     for (const p of sphereSamples) {
       const depth = .5 + .5 * (p.z * c - p.x * s);
@@ -510,14 +526,14 @@ function qualityIcon(ctx, i, cx, cy, time, bloom) {
     return;
   }
 
-  const adaptive = i === 3, ultra = i === 1;
-  const rx = adaptive ? 16.5 : ultra ? 17 : 16, ry = adaptive ? 6.2 : ultra ? 5.4 : 5;
-  const lanes = adaptive ? 3 : ultra ? 2 : 1;
+  const medium = name === "Medium", ultra = name === "Ultra";
+  const rx = medium ? 11 : ultra ? 17 : 16;
+  const ry = medium ? 11 : ultra ? 5.4 : 5;
+  const lanes = ultra ? 2 : 1;
   for (let lane = 0; lane < lanes; lane++) {
     const direction = lane === 1 ? -1 : 1;
-    const tilt = lane === 2 ? Math.PI / 2 : direction * (adaptive ? .5 : ultra ? .44 : .35);
+    const tilt = direction * (ultra ? .44 : .35);
     const phase = direction * time * (.95 + .24 * lane) + lane * 2.1 + .9;
-    const color = adaptive && lane ? (lane === 1 ? "#58d7ff" : "#648fff") : accent;
     const c = Math.cos(phase), s = Math.sin(phase);
     ctx.save();
     ctx.translate(cx, cy);
@@ -525,14 +541,14 @@ function qualityIcon(ctx, i, cx, cy, time, bloom) {
     for (const p of orbitSamples) {
       const shine = .5 + .5 * (p.x * c + p.y * s);
       ctx.globalAlpha = .32 + .64 * shine;
-      dot(ctx, rx * p.x, ry * p.y, .6 + .25 * shine, color);
+      dot(ctx, rx * p.x, ry * p.y, .6 + .25 * shine, accent);
     }
     ctx.globalAlpha = 1;
-    glint(ctx, rx * c, ry * s, color);
+    glint(ctx, rx * c, ry * s, accent);
     ctx.restore();
   }
-  dot(ctx, cx, cy, 5 + 2 * bloom, accent + (adaptive ? "38" : "1c"));
-  glint(ctx, cx, cy, adaptive ? "#939cff" : accent);
+  dot(ctx, cx, cy, 5 + 2 * bloom, accent + "1c");
+  glint(ctx, cx, cy, accent);
 }
 
 // Parameterize the rim by arc length so the bead keeps its speed through corners.
@@ -582,22 +598,31 @@ function qualityRim(ctx, x, y, w, h, time, bloom) {
   particle(progress, 0, mint, 1);
 }
 
-function qualityTile(ctx, button, i, active, light, time, opacity) {
+function qualityTile(ctx, button, active, light, time, opacity) {
+  const name = button.textContent;
   const {x, y, width, height} = box(button);
   const left = x + .6, top = y + .6, w = width - 1.2, h = height - 1.2;
   const hot = button.matches(":hover"), pressed = button.matches(":active");
   const bloom = active ? 1 - light : 0;
   ctx.save();
   rounded(ctx, left, top, w, h, 10, "#08142e", null, .76 * opacity);
-  if (hot || pressed) rounded(ctx, left, top, w, h, 10, qualityColors[i], null, pressed ? .19 : .09);
+  if (hot || pressed) rounded(ctx, left, top, w, h, 10, qualityColors[name], null, pressed ? .19 : .09);
   if (active) rounded(ctx, left, top, w, h, 10, "#0f9b9b", null, .20 + .18 * bloom);
   rounded(ctx, left, top, w, h, 10, null, active ? "#60fff2f2" : hot ? "#a8bdf5b8" : "#a8bdf573");
-  qualityIcon(ctx, i, x + (i === 2 ? 20 : 22), y + height / 2, time, bloom);
-  ctx.font = "600 11.8px Oxanium, sans-serif";
+  const stacked = width < 110;
+  if (stacked) {
+    ctx.save();
+    ctx.translate(x + width / 2, y + 20);
+    ctx.scale(.8, .8);
+    qualityIcon(ctx, name, 0, 0, time, bloom);
+    ctx.restore();
+  } else qualityIcon(ctx, name, x + (name === "Astronomical" ? 20 : 22), y + height / 2, time, bloom);
+  ctx.font = stacked ? "600 10.5px Oxanium, sans-serif" : "600 11.8px Oxanium, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#fff";
-  outlinedText(ctx, button.textContent, x + width / 2 + 17, y + height / 2, width - 42);
+  if (stacked) outlinedText(ctx, name, x + width / 2, y + height - 11, width - 6);
+  else outlinedText(ctx, name, x + width / 2 + 17, y + height / 2, width - 42);
   if (active) {
     qualityRim(ctx, left, top, w, h, time, bloom);
     const px = x + width - 10, py = y + 10;
@@ -753,12 +778,11 @@ export class ParticleInterface {
         if (menu === this.menu || this.transition.next === this.menu)
           this.transition.elapsed = 2-this.transition.elapsed;
         this.transition.next = menu;
-        this.transition.games ||= this.games.active || menu === "games";
       }
       return;
     }
     if (menu === this.menu) return;
-    this.transition = { elapsed:0, last:performance.now(), next:menu, games:this.games.active || menu === "games" };
+    this.transition = { elapsed:0, last:performance.now(), next:menu };
     this.zone.inert = this.universe.inert = this.games.root.inert = true;
   }
 
@@ -775,20 +799,25 @@ export class ParticleInterface {
       this.title.querySelector('[data-action="' + name + '"]').setAttribute("aria-pressed", String(menu === name));
   }
 
-  updateTransition(reduced, rockReady) {
+  updateTransition(reduced, rockReady, folded = true) {
     this.travel = null;
     const transfer=this.transition;
     if (!transfer) return;
     const {next}=transfer;
     const now=performance.now(), dt=Math.max(0,now-transfer.last);
     transfer.last=now;
-    let elapsed=transfer.elapsed+(transfer.games ? Math.min(60,dt)/560 : dt/440);
-    if (elapsed >= 1 || reduced || this.chrome.hidden) {
+    // Each half belongs to the panel on screen. Changing the destination
+    // mid-flight must not change its dock, path or speed.
+    const pace = this.music.settings.portalSpeed;
+    const instant = reduced || !pace || this.chrome.hidden;
+    let elapsed = instant ? 2 : transfer.elapsed + dt * pace / 440;
+    if (next === "games" && !folded && !instant) elapsed = Math.min(.999, elapsed);
+    if (elapsed >= 1) {
       if (this.menu !== next) this.swap(next);
       // The title and the rock leave the same point on the same frame.
       // Keep that point closed while first-use shaders and grains prepare.
-      if (next==="games" && !rockReady) elapsed=1;
-      if (elapsed >= 2 || reduced || this.chrome.hidden) {
+      if (next === "games" && this.games.preview && !rockReady && !instant) elapsed = 1;
+      if (elapsed >= 2) {
         this.transition = null;
         this.zone.inert = this.universe.inert = this.games.root.inert = false;
         return;
@@ -801,7 +830,7 @@ export class ParticleInterface {
 
   measureTravel() {
     const zone = this.menu === "chillzone";
-    const games = this.transition.games;
+    const games = this.menu === "games";
     const panel = box(zone ? this.chillzone.controls : this.games.active ? this.games.root : this.universe);
     const button = box(games ? this.games.button : this.title.querySelector('[data-action="' + this.menu + '"]'));
     const clip = box(this.chrome);
@@ -832,20 +861,21 @@ export class ParticleInterface {
       this.viewer.draw(ctx,reduced ? 0 : time,opacity);
       return this.canvas;
     }
-    if (visible(this.title)) {
+    if (!globalThis.puvDesktop && visible(this.title)) {
       drawMark(ctx, box(this.title.querySelector("#mark")), time);
       for (const node of this.title.querySelectorAll("h1 [data-particles], .links [data-particles]")) text(ctx, node, null, 2.4);
       for (const button of this.title.querySelectorAll(".action")) {
         const { x, y, width, height } = box(button);
         const hot = button.matches(":hover");
         const pressed = button.matches(":active");
-        if (hot || pressed) rounded(ctx, x + 1, y + 1, width - 2, height - 2, 8, null, pressed ? "#7fe4ffed" : "#7fe4ffad");
+        const pointing = this.tour?.restore && this.tour.steps[this.tour.index]?.id === "games" && button.dataset.action === "games";
+        if (hot || pressed || pointing) rounded(ctx, x + 1, y + 1, width - 2, height - 2, 8, pointing ? "#65ceff32" : null, pressed ? "#7fe4ffed" : "#7fe4ffad");
         const hidden = this.chrome.hidden;
         const selected = this.tour?.restore && ["chillzone","universe"].includes(button.dataset.action) ?
           button.dataset.action === (this.zone.hidden ? "universe" : "chillzone") :
           button.getAttribute("aria-pressed") === "true";
         const tint = button.dataset.action === "universe" ? "#d0a6ff" : cyan;
-        titleIcon(ctx, button.dataset.action, x + width / 2, y + height / 2, selected ? tint : hot ? ink : "#f2f6ffc2", hidden);
+        titleIcon(ctx, button.dataset.action, x + width / 2, y + height / 2, selected || pointing ? tint : hot ? ink : "#f2f6ffc2", hidden);
         focus(ctx, button);
       }
       for (const link of this.title.querySelectorAll(".links a,.links button")) focus(ctx, link, 7, -4);
@@ -877,7 +907,8 @@ export class ParticleInterface {
         if (!this.chrome.hidden) flightPanel.inert=cover;
       }
       for (const panel of this.chrome.querySelectorAll(".panel:not([hidden])"))
-        if(panel===flightPanel?!cover:!touring || rightLesson) this.panel(panel, reduced ? Infinity : dt, flight, opacity, reduced ? 0 : time);
+        if (globalThis.puvDesktop ? panel === this.games.root : panel===flightPanel ? !cover : !touring || rightLesson)
+          this.panel(panel, reduced ? Infinity : dt, flight, opacity, reduced ? 0 : time);
       if (roomFrame) {
         const rect = box(this.zone);
         ctx.save();
@@ -892,9 +923,15 @@ export class ParticleInterface {
           gridHeight:Math.min(rect.height-110,box(this.music.orbit).top-clip.top-16)
         });
         ctx.restore();
+        // The camera grid is painted outside the panel. Give it its own
+        // source rectangle so the flight controls between them stay put.
+        const grid = this.chillzone.gridArea;
+        if (grid && this.travel && this.transition) {
+          this.travel.grid = {x:rect.x + grid.x, y:rect.y + grid.y, width:grid.width, height:grid.height};
+        }
         if (!touring) this.panels.paint(ctx,this.zone,opacity,reduced?0:time);
       }
-      this.drawMusic(reduced);
+      if (!globalThis.puvDesktop) this.drawMusic(reduced);
       ctx.restore();
     }
     if (!this.tour?.recording) for (const element of this.main.querySelectorAll(".toast:not(#error)")) {
@@ -1065,9 +1102,9 @@ export class ParticleInterface {
       dot(ctx, thumb, y + height / 2, 8, eased > .5 ? "#fff" : "#e4ecfa");
       if (control.matches(":focus-visible")) rounded(ctx,x-2.5,y-2.5,width+5,height+5,15,null,cyan);
     }
-    panel.querySelectorAll("#qualities button").forEach((button, i) => {
+    panel.querySelectorAll(".quality-grid button").forEach(button => {
       const active = button.getAttribute("aria-pressed") === "true";
-      qualityTile(ctx, button, i, active, this.move(button, Number(active), dt), time, opacity);
+      qualityTile(ctx, button, active, this.move(button, Number(active), dt), time, opacity);
     });
     for (const row of panel.querySelectorAll(".segment-row")) {
       const { x, y, width, height } = box(row);

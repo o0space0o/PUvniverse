@@ -1,8 +1,8 @@
 # PUvniverse user guide
 
-[Get PUvniverse](README.md#get-puvniverse) · [Flight and menus](#finding-a-control) · [Settings](#transferring-settings) · [Music](#music-and-the-electron) · [Video](#recording-a-music-video) · [Chillzone](#chillzone)
+[Get PUvniverse](README.md#get-puvniverse) · [Flight and menus](#finding-a-control) · [Games](#inspecting-asteroids) · [Settings](#transferring-settings) · [Music](#music-and-the-electron) · [Music packs](#optional-music-packs-on-windows) · [Video](#recording-a-music-video) · [Chillzone](#chillzone)
 
-The Windows app and [browser observatory](https://o0space0o.app/) open with a 14-second flight through the Big Bang. The controls become available when the particles settle. With reduced motion enabled, the environment appears gradually and starts paused. Press **P** to begin flying.
+The Windows app and [browser observatory](https://o0space0o.app/) open with a 14-second flight through the Big Bang. The moving point of light can linger while PUvniverse prepares the menus, environment and asteroid particles. This extra loading time varies by device. The controls become available when the particles settle. With reduced motion enabled, the environment appears gradually and starts paused. Press **P** to begin flying.
 
 > **Hardware and stability**
 > We tested PUvniverse on a Microsoft Windows Dev Kit 2023 with **32 GB of RAM**. We haven’t tested PCs with less memory and can’t guarantee they’ll run it reliably. The app may crash. If the PC stops responding, it may restart unexpectedly. Save your work before testing higher particle quality or 4K exports.
@@ -13,7 +13,9 @@ The browser cannot check free system RAM. In browsers with Web Locks, a second t
 
 ## Taking the tour
 
-Choose **Guide** in the title bar. The tour advances every 5.6 seconds. Choose **Pause** to study a step and **Play** to resume. Use **Back** and **Next** or the left and right arrow keys to move between steps. **Home** and **End** jump to the first and last steps. **Finish**, **Exit** and **Esc** restore your settings and menus. Flight continues from your current position and heading. Reduced motion starts the tour paused.
+Choose **Guide** in the title bar. The tour has **81 steps in the browser** and **82 on Windows**, including 43 settings. Seven steps highlight the gamepad and explain asteroid inspection and play. The tour leaves Games closed and fires no shots. Windows includes an extra step explaining optional music packs. It opens no checkout.
+
+The tour advances automatically. Each lesson lasts 5.6 seconds, with a little extra time for menu transitions. Choose **Pause** to study a step and **Play** to resume. Use **Back** and **Next** or the left and right arrow keys to move between steps. **Home** and **End** jump to the first and last steps. **Finish**, **Exit** and **Esc** restore your settings and menus. Flight continues from your current position and heading. Reduced motion starts the tour paused.
 
 The tour keeps the same environment in motion across steps. If you skip ahead during a slider demonstration, the slider eases back to its starting value. When a lesson changes sides, the menus travel through the Guide button. It leaves local files, saved environments, broadcasts, messages and exports alone. The Chillzone example runs offline. If you already have an active call, the tour keeps it connected.
 
@@ -33,23 +35,23 @@ In playlists and search results, **Previous** and **Next** loop around the list.
 
 ### Arranging the menus
 
-**Camera → Overlay opacity** adjusts the colored haze behind the menus. Bright star clusters automatically dim behind controls without changing the slider. Reduced motion keeps the haze still.
+**Camera → Movement → Overlay opacity** adjusts the colored haze behind the menus. It starts at **50%** and ranges from **20%** to **80%**. Bright star clusters automatically dim behind controls without changing the slider. Reduced motion keeps the haze still.
 
-Press **Hold to drag** until four arrows appear, then drag the menu and release. Flight stays on the left. Universe and Chillzone each have their own position on the right. Menus slow down as they approach a boundary. To move a menu with the keyboard, focus its grip and use the arrow keys. Hold Shift for larger steps. Home returns that menu to its starting position.
+Press **Hold to drag** until four arrows appear, then drag the menu and release. Flight stays on the left. Universe, Games and Chillzone take turns on the right. Each menu can reach the outer edge and slows as it approaches the center. To move a menu with the keyboard, focus its grip and use the arrow keys. Hold **Shift** for larger steps. **Home** returns that menu to its starting position.
 
-Right-click the environment or press **Shift + F10** for flight, camera and interface shortcuts. **Reset menu positions** returns all three menus to their starting positions. Restarting the app or refreshing the page also resets their positions.
+Right-click the environment or press **Shift + F10** for flight, camera and interface shortcuts. Choose **Reset menu positions** to return the menus to their starting positions. Restarting the app or refreshing the page also resets their positions.
 
-The minimum workspace is 960 × 640. Windows limits how small you can resize the app. A smaller browser window adds scrollbars as needed. On large displays the menus stay within a centered 1536 × 960 area while the environment fills the window.
+The minimum workspace is 960 × 640. Windows limits how small you can resize the app. A smaller browser window adds scrollbars as needed. On large displays the environment fills the window and the menus can reach the outer edges.
 
 ## Flying and changing the scene
 
 | Where | What to try |
 | --- | --- |
-| Left menu | Start or stop **Auto flight** with **F**. Pause motion with **P**. Change speed or widen the field of view from 0% (80°) to 100% (120°). Reset with **R**. Choose **Binary star** or **Black hole** to turn smoothly toward the selected system. The camera centers it once and continues in the same flight mode. Drag to take over mid-turn. |
+| Left menu | **Auto flight** starts enabled at **10 u/s**. Press **F** to toggle it or **P** to pause motion. Adjust **Flight speed** from 4 to 160 u/s and **Field of view** from 0% (80°) to 100% (120°). Press **R** to return to the starting view. **Binary star** or **Black hole** turns the camera smoothly toward the selected system once and keeps the current flight mode. Drag to take over mid-turn. |
 | Camera | Set motion speed, overlay opacity (20–80%), drag sensitivity, boost and portal motion. Zero portal motion makes page changes instant. Choose **Shortcuts** for the flight keys. |
 | In space | Drag to look. Use **W A S D** or the arrow keys to travel, **E** and **Q** to move toward the top and bottom of your view, and **Shift** to boost. During manual flight, release the keys to coast. Thrust the other way to slow down. Hold **S** during auto flight to brake. With the environment in focus, **Tab** hides or reveals the interface and **F11** toggles full screen. |
-| Right menu | Particle quality defaults to **Adaptive** on Windows and **Browser** on the web. Select **High**, **Ultra** or **Astronomical** for a fixed level. A checkmark shows your choice. Use the arrow keys to select a neighboring button or press **Enter** or **Space** to select the focused one. **F12** or **Generate 4K image** saves a 3840 × 2160 PNG without the controls. Windows saves it in `Pictures\PUvniverse`. Your browser downloads it. |
-| Automatic quality | Both modes start at High, lower star counts and cloud detail during sustained slowdowns, and wait for smooth flight before raising detail again. **Adaptive** checks available RAM and the graphics memory budget on Windows. **Browser** monitors uneven frame times and limits live resolution using approximate device memory when available. Both use High particle counts for full 4K captures. Imported settings select the equivalent mode automatically. |
+| Right menu | Particle quality defaults to **Medium** on Windows and the web. Choose **High**, **Ultra** or **Astronomical** for more detail. **Volumetric density** and **Star richness** start at 1.00×. Change them independently to adjust how much gas and starlight you see. **F12** or **Generate 4K image** saves a 3840 × 2160 PNG without the controls. Windows saves it in `Pictures\PUvniverse`. Your browser downloads it. |
+| Graphics memory | Each preset uses a fixed particle budget. The app can cap live detail when available memory is limited. 4K captures use the selected particle budget. Older settings saved with Adaptive or Browser import as Medium. |
 | Colors | Adaptive mixes soft colors across nearby wisps, even at rest. Each region keeps a dominant tint that changes as you fly. Other presets include Nursery, Verdant, Ember, Deep blue, Glacier and Violet. Edit the cool, pale, warm and accent colors using the wheel, brightness and six-digit hex. Region tint varies the custom colors during flight. Keep saves a checkpoint while the panel is open. Cancel restores that checkpoint or the starting colors. Reset returns to Adaptive. Export and Import move the four custom colors between Windows and the browser in a `.puvcolors` file. |
 | Stars | **Starlight** has **Twinkle** and the color controls. **Colored stars** starts at **10%**. It sets the share of stars that cycle through the full hue range, including binary pairs. **Color intensity** controls saturation. **Blue balance** favors blue while keeping every hue available. Set **Colored stars** to zero for natural star colors. Open **Motion** for **Shooting stars**, **Trail length** and **Flyby boost**. |
 | Clouds | Dark dust starts at 0.00 for a light veil. Try blue scattering to bring out the wisps. Change cloud motion, fine filament contrast and how much light the dust absorbs. **Dark dust** is a signed offset from `-0.10` to `+0.10` in `0.01` steps around the standard amount (`0.00`). |
@@ -58,7 +60,7 @@ The minimum workspace is 960 × 640. Windows limits how small you can resize the
 
 ### Switching quality during flight
 
-Changing particle quality keeps your current environment, camera and flight path. Extra stars and finer cloud detail blend in or out over 0.8 seconds. You can pick another mode partway through or pause flight to compare the same view. With reduced motion enabled, the change is immediate.
+Select a quality directly. The checkmark shows your choice. In the browser, focus a quality button and use the arrow keys to select a neighbor. Changing particle quality keeps your current environment, camera and flight path. Extra stars and finer cloud detail blend in or out over 0.8 seconds. You can pick another mode partway through or pause flight to compare the same view. With reduced motion enabled, the change is immediate. [Asteroid quality](#inspecting-asteroids) and [video quality](#recording-a-music-video) are separate settings.
 
 ### Turning through a full circle
 
@@ -111,40 +113,46 @@ These are artistic false-color simulations. The bands draw on the temperature an
 
 ## Inspecting asteroids
 
-Select the gamepad in the title bar to open **Games**. The right menu contains **Library**, **Inspect** and **Settings**. In the browser preview, particles stream from the gamepad with the menu and assemble into a rotating asteroid. Both **Inspect** and **Settings** show it against the live environment. The earlier Windows build shows it between the menus. Flight continues in the background. If you’re sharing your microphone, camera or screen in Chillzone, stop sharing before you open Games.
+Select the gamepad in the title bar to open **Games**. The right menu opens on **Inspect**. **Library** lists *Shoot the asteroid*. Choose it to return to the inspector. Both **Inspect** and **Settings** show the rock against your current flight. The music keeps playing.
 
-- Use **Previous** and **Next** in **Inspect** to compare Basalt ridge, Iron shard, Cinder shelf, Split crown and Frost vein. With the preview in focus, you can also use the arrow keys. In the browser, the selected portal draws in the current rock and any debris. The next rock assembles from the opposite portal.
+On Windows, Games runs locally in Microsoft Edge WebView2 and needs WebGL 2. While **Opening Games** is visible, press **Esc** or select the gamepad again to cancel. You can drag the empty part of the title bar to move the window. If Games cannot open, finish any 4K export, close the expanded video viewer and resolve any permission prompt. Stop sharing your microphone, camera or screen in Chillzone before changing menus. Opening Games leaves the room.
+
+**Asteroid quality** starts at **Low**. Choose **Medium**, **High** or **Ultra** in **Games → Settings** for finer detail. The choice applies to both inspection and play. All four levels keep the same particles, collision data and menu timing. Changing detail keeps the current impact, rotation and debris paths. Available memory can limit the resolution.
+
+- Use **Previous** and **Next** in **Inspect** to compare Basalt ridge, Iron shard, Cinder shelf, Split crown and Frost vein. With the preview in focus, you can also use the arrow keys. The selected portal draws in the current rock and any debris. The next rock assembles from the opposite portal.
 - Drag the rock to turn it. Scroll or press **+** and **−** to zoom. **Pause** stops the rock’s rotation independently of flight. **Rotate** resumes it.
-- In the **browser preview**, click a spot on the rock to shoot there. Pause the rotation and try clipping an edge, then shoot the thick center. Every hit disperses the entire asteroid. The star’s path, power and the material under the surface change the shape and speed of the burst. A click outside the rock does nothing. Each shot uses a color from the environment’s shooting stars.
-- Select **Test impact** for a diagonal shot. Watch for the first spray as the star hits, then a second spray if it breaks through. In the browser, **drag to orbit** during the impact or while paused. Scroll to zoom in on the exposed interior. Try looking at the far side to see whether there is an exit hole. **Resume** continues the same shot. Reduced motion starts paused. You can switch between **Inspect** and **Settings** without losing the shot.
-- In the browser, watch for the instant of contact. The shot slows to one eighth of the selected **Impact speed** while the first grains break free. A pressure wave crosses the surface and the exposed rock inside. The shot then returns smoothly to the selected speed. Reduced motion disables the camera kick and ripple.
+- Click a spot on the rock to shoot there. Pause the rotation and try clipping an edge, then shoot the thick center. Every hit disperses the entire asteroid. The star’s path, power and the material under the surface change the shape and speed of the burst. A click outside the rock does nothing. Each shot uses a color from the environment’s shooting stars.
+- Select **Test impact** for a diagonal shot. If the next specimen is still assembling, choose **Cancel shot** to withdraw the queued test. Watch for the first spray as the star hits, then a second spray if it breaks through. Drag to orbit during the impact or while paused. Scroll to zoom in on the exposed interior. Try looking at the far side to see whether there is an exit hole. **Resume** continues the same shot. Reduced motion starts the test paused. You can switch between **Inspect** and **Settings** without losing the shot.
+- Watch for the instant of contact. The shot slows to one eighth of the selected **Impact speed** while the first grains break free. A pressure wave crosses the surface and the exposed rock inside. The shot then returns smoothly to the selected speed. Reduced motion disables the camera kick and ripple.
 - The asteroid recoils as the wave travels through it. An off-center strike also tilts it. Loose grains scatter individually and stay fine even up close. Watch them pass in front of and behind the menu glass.
 - The timeline shows the phase, simulation time in seconds and playback direction. A tick marks contact. When **Forward** changes to **Rewinding**, the marker moves left and the timer counts down.
 - The inspector rewinds automatically as the burst thins out, after at most seven seconds of unpaused playback. You can pause and orbit in either direction. **Restore rock** resets the specimen immediately at the current viewing angle. Choosing another asteroid starts a fresh inspection.
-- In **Settings**, adjust auto rotation, rotation speed (0.25–2×), zoom (65–120%) and impact speed (0.5–1.5×). In the browser, **Star power** (0.25–1.5×) controls how deeply the next shot travels. **Impact speed** controls playback. Turn off auto rotation, set impact speed to 0.5× and click the same spot at two power levels, restoring the rock between shots. **Reset controls** restores the Games defaults. These preferences last for the current session and stay out of exported environment settings.
+- In **Settings**, adjust auto rotation, rotation speed (0.25–2×), zoom (65–120%) and impact speed (0.5–1.5×). **Star power** (0.25–1.5×) controls how deeply the next shot travels. **Impact speed** controls playback. Turn off auto rotation, set impact speed to 0.5× and click the same spot at two power levels, restoring the rock between shots. **Reset controls** restores the Games defaults. These preferences last for the current session and stay out of exported environment settings.
 - Use **Search games** to find a control. Hold the grip to drag the menu. **Return** or **Esc** brings back the Universe menu. The inspection stays out of 4K environment stills.
 
 ## Playing Shoot the asteroid
 
-In the browser preview, open **Games → Inspect → Launch game**. The panels step aside while you continue flying through the same environment. The five rocks pass one at a time in shuffled order. Adjust **Star power**, **Impact speed**, rotation and zoom in **Games → Settings** before launch.
+Open **Games → Inspect → Launch game**. The title bar, menus, visualizer and inspection fade out together. The sight, score and game controls fade in over the same flight. **Esc** can cancel the switch. With reduced motion or **Portal motion** at zero, the controls change immediately.
+
+This is a single-player game. Five rocks pass one at a time in shuffled order. Set **Star power**, **Impact speed**, rotation, zoom and asteroid quality in **Games → Settings** before launch.
 
 - Move the particle sight and click to shoot. You can also tap the rock, or move the sight with the arrow keys and press **Enter**. Hold **Shift** with an arrow key for smaller adjustments.
 - Drag to look around. The usual **W A S D**, **E**, **Q**, **Shift** and **F** flight controls still work.
 - Watch the pulsing particles on the left or right edge. They mark where the next star will launch. Its color matches the pulse. A brighter pulse signals a stronger star. Each shot varies around **Star power**.
-- Both the inspector and live game use the particle quality you choose for the environment. **Browser** adjusts detail as performance changes. **High**, **Ultra** and **Astronomical** give you fixed levels. Changing the level preserves the damage and the paths of flying debris.
-- A hit briefly turns the sight amber. The impact slows down just as it does in **Inspect**. Flight, aiming and music keep their usual pace. Every contact counts. Shots through empty space keep flying.
+- The edge marker returns when the next shot is ready. **Shots** counts launches. **Hits** counts confirmed contacts. A hit briefly turns the sight amber. **Surface hit** means the shot stopped in the rock. **Breakthrough** means it exited the far side. The impact slows down just as it does in **Inspect**. Flight, aiming and music keep their usual pace.
+- The whole asteroid breaks up in a single wave. If the sight is ready again before the last grains detach, you can hit material still attached. A shot through a gap keeps flying. Live debris keeps moving forward. Automatic rewind belongs to the inspector.
 - Try a glancing strike. Watch the asteroid tilt and scatter into fine particles all the way to the far rim.
 - The camera banks gently with the pass unless you prefer reduced motion.
-- Press **P** to pause or resume the game and flight together. **Tab** hides or shows the score and controls. **F11** toggles full screen. **F12** saves the underlying environment without the game.
-- Choose **End game** or press **Esc** to return to the same inspection. Launch again for a new score.
+- Press **P** to pause or resume the game and flight together. With the play area focused, **Tab** hides or shows the score and controls. **F11** toggles full screen. **F12** saves the underlying environment without the asteroid, sight or controls.
+- Choose **End game** or press **Esc** to fade the menus back in and return to the same inspection. Launch again for a new score.
 
 ## Transferring settings
 
 Open **Universe** on the right and choose **Export settings**. On the other device or edition, choose **Universe → Import settings** and select the `.puvsettings` file. Use compatible versions of PUvniverse. The app checks the whole file before applying it.
 
-Version 3 adds the three distance controls. Version 1 and 2 files open with these set to 1.00×. Version 1 files also start with the telescope off and flyby boost at the center. Imported shooting-star frequencies above the current maximum are capped at +100%. Older installations need an update to read version 3 files.
+Version 3 adds the three distance controls. Version 1 and 2 files open with these set to 1.00×. Version 1 files also start with the telescope off and flyby boost at the center. Imported shooting-star frequencies above the current maximum are capped at +100%. The app imports version 4 files with Adaptive or Browser set to Medium. Files saved with Medium use version 5. High, Ultra and Astronomical still export in version 3.
 
-The file carries your space, camera and electron controls, including the palette, flight speed and field of view. It excludes guest identity, hints, online activity, songs, playlists, playback and video options. **Save environment** separately keeps a particular environment on this device.
+The file carries your space, camera and electron controls, including the palette, flight speed and field of view. It excludes Games settings and scores, guest identity, hints, online activity, songs, playlists, playback and video options. **Save environment** separately keeps a particular environment on this device.
 
 Older settings files can use two scales for **Dark dust**. Values from `−0.10` through `+0.10` stay as signed offsets, including zero. Larger values use the original multiplier scale, where `1.00` means the standard amount. The app selects the closest available step. If an older environment used very little dust, check this slider after importing.
 
@@ -158,13 +166,30 @@ The transport below the electron controls playback, track selection, repeat, mut
 
 1. Open **Music** and browse **Queue**. Use **Previous**, **Next** or the mouse wheel to loop through tracks five at a time. Choose the current track heading to return to its page. Select a track to play it. **+1** moves a track directly after the current song. Move the current song up or down, or remove it from this list.
 2. Under **Manage**, name a playlist, add local MP3 or WAV recordings, shuffle or restore the seven included songs. Save the list before closing. Duplicate makes an editable copy. Enter a new name before choosing Rename. Each local file can be up to 256 MiB. In the browser, each local track must also fit within 512 MiB after decoding. Long recordings and multichannel WAV files can reach that limit even when the file itself is small.
-3. Choose **Saved** to reopen a saved list. Under **Manage**, **Export** creates a `.puvlist` file with song names, durations, order and identifiers. **Import** opens the list. If an older playlist includes a recording that no longer ships with the app, use **Add tracks** to relink the original file. Its position in the playlist stays the same.
+3. Choose **Saved** to reopen a saved list. Under **Manage**, **Export** creates a `.puvlist` file with song names, durations, order and identifiers. **Import** opens the list. If an older playlist includes a recording that no longer ships with the app, use **Add track** to relink the original file. Its position in the playlist stays the same.
 
 On Windows, keep your original recordings in place. The app remembers where to find them. A browser can keep copies in site storage. Clearing that storage removes the saved copies and lists. Removing a song from a playlist leaves its original file intact. Playlist exports exclude audio data and local file paths.
 
+### Optional music packs on Windows
+
+Open **Music → Manage → Music packs** in the [Microsoft Store edition](https://apps.microsoft.com/detail/9MZ6WTZ6CT1P). Purchases and restores depend on the Store listing for your account and the online album service. The standalone GitHub executable directs you to the Store edition. In the browser, **Store** in the title bar opens the Windows listing. The website has no purchase or restore option.
+
+| Pack | Five recordings |
+| --- | --- |
+| Lost in space | Lost in Space, Dit is Gecirkeld, Tweemaan, Vanbinnomheen, Verergens |
+| Voices in orbit | The Voice You've Searched For, La Voix de l'Inconnu, Réveil du vieux gramophone, Rhythm of the Stars, The Echo You Imagined |
+
+**Rhythm of the Stars** and **The Echo You Imagined** are also among the seven included recordings. You can play them from the standard queue.
+
+1. Choose **Get album** to see the Microsoft Store price and decide whether to purchase. If the signed-in Store account already owns the album, use **Restore** to request a download without opening checkout.
+2. Keep the app open while it downloads and verifies the five MP3 files. They go into the **PUvniverse albums** folder in your Windows Music library.
+3. Choose **Add to queue** to use the verified local files. Then choose **Back to playlists → Save** to keep your queue. An exported playlist contains references to the tracks. It does not transfer the recordings or Store ownership.
+
+**Restore songs** in **Manage** puts the seven included songs back in the queue. It leaves downloaded albums on disk.
+
 ## Recording a music video
 
-Open **Video**, choose a song and frame the flight. Enable **Electron** or **Big Bang** to include them. **Preview 3 s** renders the opening seconds and remembers your starting view. To change it, reframe the flight and select **Use current view**. **Export MP4** renders from the beginning of the song. The recording includes the flight and selected song. Menus, chat, shared video, microphone input and notifications stay out of it.
+Open **Video**, choose a song and frame the flight. Video quality starts at **Medium**, with **Electron** on and **Big Bang** off. Change either option to include or remove it. **Preview 3 s** renders the opening seconds and remembers your starting view. To change it, reframe the flight and select **Use current view**. **Export MP4** renders from the beginning of the song. The recording includes the flight and selected song. Menus, gameplay, chat, shared video, microphone input and notifications stay out of it.
 
 | Quality | Video target | About three minutes |
 | --- | --- | --- |

@@ -230,7 +230,7 @@ function paint(now) {
   previous=now;
   const {width,height,scale,version}=size;
   const w=width/scale, h=height/scale, time=motion.matches?0:(demoTime>=0?demoTime:now)/1000;
-  let grid=false, box=[0,0,0,0], cropX=0,cropY=0;
+  let grid=false, box=[0,0,0,0], gridBox=[0,0,0,0], cropX=0,cropY=0;
   panel.videoPreview=null;
   if(viewer.active) {
     panel.tiles=[];
@@ -260,6 +260,8 @@ function paint(now) {
     options.gridY=8-y;
     options.gridHeight=Math.min(roomH-110,h-size.orbit-75);
     panel.render(ctx,measured,time,opacity,options);
+    const area=panel.gridArea;
+    if(area) gridBox=[x+area.x,y+area.y,x+area.x+area.width,y+area.y+area.height];
     ctx.restore();
     if(demo===-2) grip(opacity,time);
   }
@@ -278,7 +280,7 @@ function paint(now) {
   pixels.set(ctx.getImageData(0,0,canvas.width,canvas.height).data);
   drawing=true;
   bridge.postMessage(["frame",version,demoTime,cropX,cropY,canvas.width,canvas.height,...box,
-    ...bounds,...radii,Number(grid),...field(panel.portal),...field(panel.gridPortal),
+    ...bounds,...radii,Number(grid),...gridBox,...field(panel.portal),...field(panel.gridPortal),
     ...(page?[...page.row,page.count]:[0,0,0,0,0]),...tiles,entries.length/4,...entries,
     ...(panel.gridPortal?.fixed.flat()??[])].join(" "));
 }

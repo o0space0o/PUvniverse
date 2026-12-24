@@ -63,15 +63,20 @@ const guide = readFileSync(new URL("../Shared/Guide.inc", import.meta.url), "utf
     if (!controls.some(c=>c[0]===page&&c[1]===id)) throw new Error("Unbound guide step "+id);
     return [id,text];
   });
-if(guide.length!==controls.length) throw new Error("Missing guide content");
+if(guide.length!==controls.length || new Set(guide.map(([id])=>id)).size!==controls.length)
+  throw new Error("Missing or repeated guide content");
 writeFileSync(new URL("Guide.js",publicShared),"export default "+JSON.stringify(Object.fromEntries(guide),null,2)+";\n");
 
-const tour=readFileSync(new URL("../Shared/Tour.inc",import.meta.url),"utf8").trim().split(/\r?\n/).map(line=>{
+const tour=readFileSync(new URL("../Shared/Tour.inc",import.meta.url),"utf8").trim().split(/\r?\n/)
+.filter(line=>!line.startsWith("PUV_WINDOWS(")).map(line=>{
   const section=/^PUV_SECTION\((\w+)\)$/.exec(line);
   if(section) return [section[1]];
   const [,page,leaf,id,fields]=/^PUV_STEP\((\w+), (-?\d+), (\w+), (.+)\)$/.exec(line);
   const [title,help]=JSON.parse("["+fields+"]");
-  const quality=page==="Sky" && title==="Particle quality";
-  return [page,Number(leaf),id,title,quality ? help.replace("Adaptive","Browser") : help];
+  return [page,Number(leaf),id,title,help];
 });
+for(const page of new Set(controls.map(([page])=>page))) {
+  if(tour.filter(step=>step.length===1 && step[0]===page).length!==1)
+    throw new Error("Missing or repeated tour section "+page);
+}
 writeFileSync(new URL("Tour.js",publicShared),"export default "+JSON.stringify(tour,null,2)+";\n");

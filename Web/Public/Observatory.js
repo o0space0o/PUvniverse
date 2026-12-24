@@ -6,7 +6,7 @@ import {Library} from "./Library.js";
 import {colors} from "./Colors.js";
 import { Portals, defaults, ink, action, group } from "./Portals.js";
 import { GraphicsMemoryError, Renderer } from "./Renderer.js";
-import { AdaptiveQuality, adaptiveQuality, qualityNames } from "./Quality.js";
+import { GraphicsBudget, mediumQuality, qualityNames, qualityOrder } from "./Quality.js";
 import { Camera, Universe } from "./Universe.js";
 import { ParticleInterface } from "./Interface.js";
 import { ControlOrbits } from "./Control%20orbits.js";
@@ -16,8 +16,12 @@ import { Viewer } from "./Viewer.js";
 import { Games } from "./Games.js";
 import { Play } from "./Play.js";
 
+const desktop = globalThis.puvDesktop;
+const hostMessage = packet => window.chrome?.webview?.postMessage(JSON.stringify(packet));
 const byId = (id) => document.getElementById(id);
 const canvas = byId("field");
+let preparing = true;
+let parked = Boolean(desktop);
 const controlOrbits = new ControlOrbits();
 const main = byId("observatory");
 const particleInterface = new ParticleInterface(main);
@@ -27,9 +31,39 @@ const toast = byId("toast");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const openingDuration = 14000;
 const defaultFov = 80;
-const adaptive = new AdaptiveQuality(navigator.deviceMemory);
-const settings = { ...defaults(), cloudTime:0,colors:[0x2149ff,0xaedfff,0xff963a,0xff4180], quality: adaptiveQuality, palette: 3, speed: 10, fov: defaultFov,
+const budget = new GraphicsBudget(desktop?.memory ?? navigator.deviceMemory);
+const settings = { ...defaults(), cloudTime:0,colors:[0x2149ff,0xaedfff,0xff963a,0xff4180], quality: mediumQuality, palette: 3, speed: 10, fov: defaultFov,
   density: 1, stars: 1,  autoFlight: true, paused: motion.matches, hidden: false };
+if (desktop) {
+  // The host owns the only camera, scene, player, title bar and flight panel.
+  // This document draws transparent game particles over the running D3D frame.
+  document.documentElement.classList.add("game-layer");
+  titlebar.inert = true;
+  byId("flight").hidden = true;
+  particleInterface.music.host.hidden = true;
+  window.chrome.webview.addEventListener("message", ({data}) => {
+    if (!data) return;
+    if (data.type === "enter" && parked && !preparing) enterDesktop(data);
+    if (data.type === "park") parkDesktop();
+    if (data.type === "leave" && !parked) leaveGames();
+    if (data.type === "sync") {
+      try { if (!parked && renderer) syncDesktop(data); }
+      finally { hostMessage({type:"ack"}); }
+    }
+    if (data.type === "key" && !parked) {
+      main.dispatchEvent(new KeyboardEvent("keydown", {key:data.key, bubbles:true, cancelable:true}));
+      hostMessage({type:"ack"});
+    }
+    if (data.type === "memory") {
+      budget.hostCeiling = data.ceiling;
+      if (budget.maxLevel < 2) renderer?.inspection?.trim(renderer.gl, 1);
+    }
+  });
+  document.addEventListener("focusin", event => {
+    if (!parked) hostMessage({type:"typing", typing:event.target.matches("input:not([type=range]), textarea")});
+  });
+  window.addEventListener("blur", () => { if (!parked) hostMessage({type:"typing",typing:false}); });
+}
 const colorState={};
 const sliderGroups = [
   ["flight-sliders", [
@@ -55,10 +89,10 @@ const refreshBase=[];
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = name;
-    if (index === adaptiveQuality) button.setAttribute("aria-description", "Adapts detail to browser frame times and device memory");
+    const quality = qualityOrder[index];
     button.addEventListener("click", () => {
-      if (settings.quality === index) return;
-      settings.quality = index;
+      if (settings.quality === quality) return;
+      settings.quality = quality;
       refresh();
       invalidate();
     });
@@ -66,7 +100,7 @@ const refreshBase=[];
     return button;
   });
   const refresh = () => buttons.forEach((button, index) =>
-    button.setAttribute("aria-pressed", String(settings.quality === index)));
+    button.setAttribute("aria-pressed", String(settings.quality === qualityOrder[index])));
   refresh();
   refreshBase.push(refresh);
   grid.addEventListener("keydown", event => {
@@ -185,6 +219,8 @@ let renderer;
 let time = 0;
 let inkTime = 0;
 let drag, lockOwner, play;
+let gameFade, pendingGuide = false;
+const gameHud = byId("game-flight");
 let closed = false;
 let renderingStill = false;
 let dirty = true;
@@ -192,11 +228,11 @@ let frame;
 let last;
 let inkingAt = 0;
 let toastTimer;
-let opening = true;
+let opening = !desktop;
 let quietOpening = motion.matches;
 let openingTime = 0;
 let openingFrame;
-let musicQueued = false;
+let musicQueued = Boolean(desktop);
 
 const flightSwitches = new Map([...document.querySelectorAll(".flight-toggles .toggle")].map(b=>[b.dataset.action,b]));
 // Claim a single export slot synchronously, including file pickers and encoder setup.
@@ -223,7 +259,7 @@ function importSettings(body,refresh) {
 }
 
 const portals = new Portals(settings,makeSlider,openPage,invalidate);
-const games = particleInterface.games = new Games(particleInterface,motion,leaveGames,invalidate,makeSlider,()=>controlOrbits.clear());
+const games = particleInterface.games = new Games(particleInterface,motion,()=>leaveGames(),invalidate,makeSlider,()=>controlOrbits.clear());
 const panels = particleInterface.panels = new Panels(particleInterface,invalidate,()=>controlOrbits.clear());
 const viewer = particleInterface.viewer = particleInterface.chillzone.viewer = new Viewer(particleInterface,()=>{
   keys.clear();
@@ -275,14 +311,14 @@ function setLabel(node, value) {
 
 function invalidate() {
   dirty = true;
-  if (renderer && frame === undefined && !document.hidden) frame = requestAnimationFrame(draw);
+  if (renderer && !preparing && !parked && frame === undefined && !document.hidden) frame = requestAnimationFrame(draw);
 }
 
 function syncVisibility() {
   chrome.hidden = settings.hidden || closed || Boolean(play);
   if (chrome.hidden) panels.end(true);
-  particleInterface.music.host.hidden = chrome.hidden;
-  titlebar.hidden = closed || Boolean(play) || (settings.hidden && Boolean(document.fullscreenElement) && (pointerY < 0 || pointerY >= 92));
+  particleInterface.music.host.hidden = Boolean(desktop) || chrome.hidden;
+  titlebar.hidden = closed || Boolean(play) || (settings.hidden && Boolean(desktop?.fullscreen || document.fullscreenElement) && (pointerY < 0 || pointerY >= 92));
   const hide = document.querySelector('[data-action="hide"]');
   const label = settings.hidden ? "Show interface" : "Hide interface";
   hide.setAttribute("aria-label", label);
@@ -290,6 +326,7 @@ function syncVisibility() {
 }
 
 function show(message) {
+  if (play || gameFade) return;
   toast.hidden = false;
   setLabel(toast.firstElementChild, message);
   clearTimeout(toastTimer);
@@ -302,6 +339,8 @@ function setHidden(hidden) {
   if (hidden) {
     controlOrbits.clear();
     games.release();
+    games.followUp = null;
+    pendingGuide = false;
     // Keep an incoming inspection even if Tab lands before the deck swap.
     if ((particleInterface.transition?.next ?? particleInterface.menu) !== "games")
       particleInterface.select("universe", true);
@@ -325,6 +364,7 @@ function setSwitch(key, enabled) {
 function setClosed(value) {
   if (value) {
     releaseDrag();
+    pendingGuide = false;
     particleInterface.select("universe", true);
     particleInterface.music.pause();
   }
@@ -342,6 +382,7 @@ for (const event of ["pointerenter", "pointerleave", "pointerdown", "pointerup",
   byId("closed").querySelector("button").addEventListener(event, invalidate);
 
 function fullscreen() {
+  if (desktop) return hostMessage({ type: "fullscreen" });
   const request = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
   if (request) request.catch(() => show("Full screen is unavailable in this browser."));
   else show("Full screen is unavailable in this browser.");
@@ -392,13 +433,16 @@ function pointToSystem(kind) {
   show(`Pointing at a ${name}`);
 }
 
-function selectMenu(name) {
-  if (games.afterSwap(()=>selectMenu(name))) return;
+function selectMenu(name, tour = false) {
+  if (gameFade || play) return;
+  pendingGuide = tour;
+  games.followUp = null;
+  if (games.afterSwap(()=>selectMenu(name, tour))) return;
   panels.end(true);
   controlOrbits.clear();
   games.release();
   if (settings.hidden) setHidden(false);
-  particleInterface.select(name, motion.matches || !settings.portalSpeed);
+  particleInterface.select(name, motion.matches || desktop?.reduced || !settings.portalSpeed);
   invalidate();
 }
 
@@ -413,40 +457,121 @@ const guide=new Guide(main,particleInterface,portals,settings,motion,()=>{
 },invalidate,show,()=>exportBusy() || !renderer);
 
 function launchGame() {
+  if (gameFade || play || !renderer || closed || !games.preview || opening || games.trip ||
+      particleInterface.transition || guide.restore || guide.transfer || panels.drag || viewer.active) return;
   if (games.afterSwap(launchGame)) return;
-  if (play || !renderer || closed || !games.preview || opening || games.trip ||
-      particleInterface.transition || guide.restore || panels.drag || viewer.active) return;
   if (exportBusy()) return show("Finish the current export first");
+  fadeGame(true);
+}
+
+function endGame() {
+  if (play || gameFade?.entering) fadeGame(false);
+}
+
+// One clock for the menu, inspector and HUD. The environment is never
+// captured or dimmed. Only exchange the two control sets at zero coverage.
+function fadeGame(entering) {
+  if (gameFade?.entering === entering) return;
+  particleInterface.quick.close(false);
   controlOrbits.clear();
   games.release();
   releaseDrag();
   keys.clear();
   toast.hidden = true;
-  play = new Play(main,games,invalidate,endGame);
-  play.scroll = [document.body.scrollLeft,document.body.scrollTop];
-  main.classList.add("playing");
-  syncVisibility();
-  play.focus();
-}
-
-function endGame() {
-  if (!play) return;
-  releaseDrag();
-  keys.clear();
-  const scroll = play.scroll;
-  play.close();
-  play = undefined;
-  main.classList.remove("playing");
-  if (renderer) renderer.play = null;
-  syncVisibility();
-  document.body.scrollTo(...scroll);
-  games.buttons.launch.focus({preventScroll:true});
+  main.focus({preventScroll:true});
+  chrome.inert = titlebar.inert = gameHud.inert = true;
+  gameFade = { entering, phase: gameFade?.phase ?? Number(Boolean(play)), last: performance.now() };
   invalidate();
 }
 
+function switchGame(entering) {
+  if (Boolean(play) === entering) return;
+  if (entering) {
+    play = new Play(main,games,invalidate,endGame);
+    play.scroll = [document.body.scrollLeft,document.body.scrollTop];
+    main.classList.add("playing");
+  } else {
+    const scroll = play.scroll;
+    play.close();
+    play = undefined;
+    main.classList.remove("playing");
+    if (renderer) renderer.play = null;
+    document.body.scrollTo(...scroll);
+  }
+  syncVisibility();
+  dirty = true;
+}
+
+function finishGameFade() {
+  gameFade = null;
+  chrome.inert = gameHud.inert = false;
+  titlebar.inert = Boolean(desktop);
+  if (renderer) renderer.layerGain = 1;
+  if (!parked) {
+    if (play) play.focus();
+    else games.buttons.launch.focus({preventScroll:true});
+  }
+  dirty = true;
+}
+
+function updateGameFade() {
+  const fade = gameFade;
+  if (!fade) return;
+  const now = performance.now();
+  const pace = settings.portalSpeed;
+  const instant = motion.matches || desktop?.reduced || !pace;
+  const step = Math.max(0, now - fade.last) * pace / 600;
+  fade.last = now;
+  const goal = Number(fade.entering);
+  let phase = instant ? goal : Math.max(0, Math.min(1, fade.phase + (goal ? step : -step)));
+  if (Boolean(play) !== fade.entering && (goal ? phase >= .5 : phase <= .5)) {
+    if (!instant) phase = .5;
+    switchGame(fade.entering);
+  }
+  fade.phase = phase;
+  const x = Math.abs(phase * 2 - 1);
+  renderer.layerGain = x * x * (3 - 2 * x);
+  if (phase === goal) finishGameFade();
+}
+
+function discardGame() {
+  if (!play && !gameFade) return;
+  switchGame(false);
+  finishGameFade();
+}
+
 games.buttons.launch.onclick = launchGame;
+if (desktop) {
+  for (const event of ["pointerover","pointerout","pointerdown","pointerup","focusin","focusout"])
+    main.addEventListener(event, e => {
+      if (play && play.hud.contains(e.target)) invalidate();
+    }, true);
+}
+
+function parkDesktop() {
+  if (parked) return;
+  parked = true;
+  main.inert = true;
+  desktop.leaving = false;
+  discardGame();
+  if (frame !== undefined) cancelAnimationFrame(frame);
+  frame = last = undefined;
+  keys.clear();
+  releaseDrag();
+  panels.end(true);
+  particleInterface.select("universe", true);
+  renderer?.inspection?.release(renderer.gl);
+  if (renderer) renderer.asteroid = null;
+  desktop.box = desktop.state = desktop.bank = desktop.gain = undefined;
+}
 
 function leaveGames() {
+  if (desktop) {
+    if (parked || preparing || desktop.leaving || play || gameFade) return;
+    desktop.leaving = true;
+    selectMenu("universe");
+    return;
+  }
   games.button.focus({preventScroll:true});
   selectMenu("universe");
 }
@@ -461,6 +586,7 @@ function toggleGames() {
   try {
     renderer.prepareInspection();
   } catch (error) {
+    if (desktop) return hostMessage({ type: "failed" });
     console.warn("Asteroid preview unavailable", error);
     return show("Asteroid preview unavailable");
   }
@@ -473,13 +599,18 @@ function toggleGames() {
 const actions = {
   games: toggleGames,
   guide: () => {
-    if (games.active || particleInterface.transition?.next === "games") particleInterface.select("universe", true);
-    guide.toggle();
+    if (desktop) return leaveGames();
+    if (pendingGuide) { pendingGuide = false; return; }
+    if (games.active || particleInterface.transition) {
+      selectMenu("universe", true);
+    } else guide.toggle();
   },
-  chillzone: () => selectMenu("chillzone"),
-  universe: () => selectMenu("universe"),
-  still: save, hide: () => setHidden(!settings.hidden), minimize: () => setHidden(true),
-  fullscreen, close: () => setClosed(true), resume: () => setClosed(false),
+  chillzone: () => desktop ? leaveGames() : selectMenu("chillzone"),
+  universe: () => desktop ? leaveGames() : selectMenu("universe"),
+  still: save, hide: () => setHidden(!settings.hidden),
+  minimize: () => desktop ? hostMessage({ type: "minimize" }) : setHidden(true),
+  fullscreen: () => desktop ? hostMessage({ type: "maximize" }) : fullscreen(),
+  close: () => desktop ? hostMessage({ type: "close" }) : setClosed(true), resume: () => setClosed(false),
   autoFlight: () => setSwitch("autoFlight", !settings.autoFlight),
   paused: () => setSwitch("paused", !settings.paused), reset,
   binaryStar: () => pointToSystem("binaryStar"),
@@ -487,13 +618,18 @@ const actions = {
 };
 for (const button of document.querySelectorAll("[data-action]")) button.addEventListener("click", actions[button.dataset.action]);
 particleInterface.quick = new QuickMenu(particleInterface,actions,settings,()=>{
-  if (play || closed || opening || guide.restore || panels.drag || !renderer || renderingStill || viewer.active || games.drag) return false;
+  if (desktop || play || gameFade || closed || opening || guide.restore || panels.drag || !renderer || renderingStill || viewer.active || games.drag) return false;
   releaseDrag();
   keys.clear();
   return true;
 },invalidate);
 
 window.addEventListener("pointerdown", (event) => {
+  if (gameFade) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   if (guide.clip && !guide.recordButton.contains(event.target)) {
     event.preventDefault();
     event.stopPropagation();
@@ -524,8 +660,8 @@ function draw(now) {
     // A lost context has its own recovery event. Do not retry a failed
     // allocation every animation frame when the device is still connected.
     if (!renderer || renderer.gl.isContextLost()) return;
-    if (settings.quality === adaptiveQuality && adaptive.level > 0 && error instanceof GraphicsMemoryError) {
-      adaptive.recover();
+    if (error instanceof GraphicsMemoryError && budget.recover(renderer.resident)) {
+      renderer.inspection?.trim(renderer.gl, 1);
       renderer.updateDetail(settings, 0, false);
       renderer.releaseTargets(renderer.targets);
       renderer.targets = null;
@@ -539,12 +675,18 @@ function draw(now) {
     renderer.releaseTargets(renderer.targets);
     renderer = null;
     main.inert = true;
+    if (desktop) hostMessage({ type: "failed" });
     byId("error").textContent = "Rendering stopped. Close other graphics apps and reload PUvniverse.";
     byId("error").hidden = false;
   }
 }
 
 function render(now, clip) {
+  if (gameFade && !renderingStill) updateGameFade();
+  if (pendingGuide && !particleInterface.transition && !games.active) {
+    pendingGuide = false;
+    guide.toggle();
+  }
   if (opening && openingFrame !== undefined) {
     openingTime += Math.max(0, now - openingFrame);
     if (openingTime >= openingDuration) {
@@ -555,7 +697,8 @@ function render(now, clip) {
     }
   }
   const progress = opening ? openingTime / openingDuration : 1;
-  const measured = last === undefined ? 16.7 : now - last;
+  // A prior explicit draw can be newer than a queued animation timestamp.
+  const measured = last === undefined ? 16.7 : Math.max(0, now - last);
   const dt = clip?.dt ?? Math.min(0.10, measured / 1000);
   const clock = clip ? clip.index * 1000 * dt : undefined;
   controlOrbits.clock = clock;
@@ -569,8 +712,23 @@ function render(now, clip) {
   const lift = move("e", " ") - move("q", "control");
   const boost = keys.has("shift");
   guide.update(dt);
-  if (!closed && !renderingStill) {
-    const held=play?.paused || (guide.restore && guide.paused && !guide.recording);
+  if (desktop && !renderingStill) {
+    // Flight never leaves the host. A bank is an optical roll, not a change
+    // to the world coordinates or the player's aim.
+    if (!play?.paused) {
+      camera.axes(camera.orientation);
+      camera.gameView(dt, motion.matches ? null : play);
+    }
+    const bank = camera.bank?.angle ?? 0;
+    if (!parked && Math.abs(bank - (desktop.bank ?? 0)) > .00006) {
+      desktop.bank = bank;
+      hostMessage({type:"bank",angle:bank});
+    }
+    renderer.updateDetail(settings, dt, !motion.matches);
+    renderer.draw(camera, universe, time, settings);
+    if (renderer.maskWidth !== canvas.width || renderer.maskHeight !== canvas.height) dirty = true;
+  } else if (!closed && !renderingStill) {
+    const held=preparing || play?.paused || (guide.restore && guide.paused && !guide.recording);
     const live=!settings.paused && !held;
     if (live) { time += dt * settings.motionSpeed; settings.cloudTime += dt * settings.motionSpeed * settings.currents; }
     const wasMoving = camera.velocity.some((speed) => Math.abs(speed) > 0.0001);
@@ -580,13 +738,8 @@ function render(now, clip) {
     const blending = (live || dirty) && universe.update(camera.position,settings.palette,live ? dt : 0);
     const observing = renderer.updateScope(settings, dt, !motion.matches);
     const flying = live && (settings.motionSpeed > 0 || settings.autoFlight || keys.size || wasMoving);
-    const playing = play ? !play.paused : games.preview && !chrome.hidden &&
-      (games.drag || (games.impact>=0 ? !games.paused : games.rotating));
-    const sampling = settings.quality === adaptiveQuality && (flying || playing) && !opening && !guide.restore && !exportBusy()
-      && !document.hidden && renderer.detailProgress === 1;
-    const changed = adaptive.observe(sampling ? measured : 0, settings.quality);
     const detailing = !clip && renderer.updateDetail(settings, dt, !motion.matches);
-    if (clip || changed || detailing || dirty || blending || observing || (!held && (turning || hadShutterMotion)) || flying) {
+    if (clip || detailing || dirty || blending || observing || (!held && (turning || hadShutterMotion)) || flying) {
       const previousWidth = canvas.width, previousHeight = canvas.height;
       renderer.draw(camera, universe, time, settings, false, clip);
       if (canvas.width !== previousWidth || canvas.height !== previousHeight) inkingAt = 0;
@@ -601,13 +754,16 @@ function render(now, clip) {
     const wasMoving = portals.moving;
     const viewing=viewer.active;
     const switching = particleInterface.transition || games.trip || games.exchanging;
-    particleInterface.updateTransition(motion.matches,!!renderer.inspection?.layer);
+    particleInterface.updateTransition(motion.matches || desktop?.reduced, !!renderer.inspection?.layer, desktop?.folded);
     if (play) {
       renderer.asteroid = play.update(dt,camera,settings.fov,main.clientWidth,main.clientHeight);
     } else if (games.active) games.update(dt, settings.portalSpeed, !renderer.inspection?.pending,
       clip?.dt ?? Math.max(0,measured/1000));
-    const rows = viewing ? [] : portals.update(dt, motion.matches, chrome.hidden, particleInterface.transition, panels);
-    if (viewing || clip || switching || wasMoving || portals.moving || now >= inkingAt || dirty || panels.drag) {
+    const rows = viewing || desktop ? [] : portals.update(dt, motion.matches, chrome.hidden, particleInterface.transition, panels);
+    // The game HUD only changes on input, a score change or a new message.
+    // Aim, the incoming shot and the debris are independent GPU passes.
+    const refreshInk = now >= inkingAt && !(desktop && play);
+    if (viewing || clip || switching || wasMoving || portals.moving || refreshInk || dirty || panels.drag) {
       const { width, height } = canvas;
       const orbits = settings.hidden || closed || motion.matches ? null : controlOrbits;
       const moving = !opening && !settings.paused;
@@ -626,6 +782,11 @@ function render(now, clip) {
     const room=particleInterface.chillzone;
     const scale=canvas.width/main.clientWidth;
     const roomActive=!viewing && !chrome.hidden && !particleInterface.zone.hidden && !particleInterface.transition;
+    // Chillzone computes the available grid space when drawing its panel.
+    // Keep that same frame's flight portals and grid particles in sync.
+    if (panels.flight.dataset.covered === "true") rows[0] = null;
+    const travel = particleInterface.travel;
+    if (travel?.grid) rows[2] = {...travel,...travel.grid,row:[0,0,0,0]};
     // The guide hides one deck. Hide its shader portals in the same frame.
     if (guide.restore) rows[1-Number(guide.card.dataset.side)] = null;
     if(roomActive) [room.portal,room.gridPortal].forEach((p,i)=>{
@@ -637,8 +798,11 @@ function render(now, clip) {
     });
     if (guide.transfer && !viewing) guide.travel(rows);
     if (games.active && !chrome.hidden && !particleInterface.transition) games.portals(rows);
+    if (desktop && !parked) reportDesktopPanel();
     renderer.steady = motion.matches || (!play && games.rewinding);
     renderer.play = play;
+    // The chosen rock detail is independent of flight timing. Memory limits still apply.
+    renderer.asteroidLevel = Math.min(games.quality, budget.maxAsteroidLevel);
     if (!play) renderer.asteroid = games.asteroid(rows);
     renderer.present(time, settings, opening ? renderer.targets.stars : null,
       canvas.width / main.clientWidth, inkTime, particleInterface.travel, particleInterface.chillzone.videoPreview,
@@ -647,21 +811,29 @@ function render(now, clip) {
     else if (renderer.asteroid && renderer.inspection?.missed) games.setImpact(-1);
     else if (renderer.asteroid && renderer.inspection?.cleared) games.rewind();
     if (renderer.asteroid && renderer.asteroidError) {
-      endGame();
+      discardGame();
+      if (desktop) return hostMessage({ type: "failed" });
       particleInterface.select("universe", true);
       show("Asteroid preview unavailable");
       return;
     }
+    if (desktop?.leaving && !games.active) {
+      // The outgoing rock and its menu have reached the title icon.
+      // Let the host restore its selected deck before hiding this layer.
+      parkDesktop();
+      hostMessage({type:"return"});
+      return;
+    }
     if (opening) {
-      renderer.drawOpening(progress, quietOpening);
+      renderer.drawOpening(progress, quietOpening, openingTime / 1000);
+      if (!preparing) byId("singularity")?.remove();
       openingFrame = openingFrame === undefined ? performance.now() : now;
     }
-    // The opening starts black. Let the first light reach the display
-    // before starting Web Audio or requesting a song.
-    if (!musicQueued && progress >= .05 && !closed && !document.hidden) {
+    // The player is ready, but request audio only after local startup.
+    if (!preparing && !parked && !musicQueued && progress >= .097 && !closed && !document.hidden) {
       musicQueued = true;
       requestAnimationFrame(() => {
-        if (!renderer || document.hidden) {
+        if (!renderer || document.hidden || parked) {
           musicQueued = false;
           return;
         }
@@ -670,7 +842,7 @@ function render(now, clip) {
     }
   }
   dirty = false;
-  if (!closed && !renderingStill && frame === undefined && !document.hidden) frame = requestAnimationFrame(draw);
+  if (!preparing && !parked && !closed && !renderingStill && frame === undefined && !document.hidden) frame = requestAnimationFrame(draw);
 }
 
 function aimAt(event) {
@@ -685,9 +857,14 @@ canvas.addEventListener("pointerdown", (event) => {
     aimAt(event);
   }
   // The travelling deck is inert. A press on it must not start a camera drag.
-  if (games.active && (games.trip || particleInterface.transition)) {
-    const b = games.root.getBoundingClientRect();
+  if (games.trip || particleInterface.transition) {
+    const panel = games.active ? games.root : particleInterface.zone.hidden ?
+      particleInterface.universe : particleInterface.chillzone.controls;
+    const b = panel.getBoundingClientRect();
     if (event.clientX >= b.left && event.clientX <= b.right && event.clientY >= b.top && event.clientY <= b.bottom) return;
+    const grid = particleInterface.travel?.grid;
+    if (grid && event.clientX >= grid.x && event.clientX <= grid.x + grid.width &&
+        event.clientY >= grid.y && event.clientY <= grid.y + grid.height) return;
   }
   main.focus({ preventScroll: true });
   drag = { id: event.pointerId, mouse: event.pointerType === "mouse",
@@ -737,11 +914,12 @@ window.addEventListener("pointermove", (event) => {
     const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
     if (play && !drag.travel && Math.hypot(dx,dy)<4) return;
     if (play) play.point(.5,.5);
-    camera.look(dx * settings.lookGain, dy * settings.lookGain);
+    if (desktop) hostMessage({type:"turn",x:dx*settings.lookGain,y:dy*settings.lookGain});
+    else camera.look(dx * settings.lookGain, dy * settings.lookGain);
     drag.x = event.clientX;
     drag.y = event.clientY;
     drag.travel += Math.hypot(dx, dy);
-    if (drag.mouse && drag.travel >= 4 && !drag.requested && !lockOwner && canvas.requestPointerLock)
+    if (!desktop && drag.mouse && drag.travel >= 4 && !drag.requested && !lockOwner && canvas.requestPointerLock)
       requestLookLock();
     invalidate();
   }
@@ -777,8 +955,19 @@ for (const event of ["pointerup", "pointercancel"]) {
 }
 document.documentElement.addEventListener("pointerleave", () => { pointerY = -100; if (play && !drag) play.aim[2]=0; syncVisibility(); });
 window.addEventListener("keydown", (event) => {
-  if (opening || event.defaultPrevented) return;
+  if (opening || preparing || parked || event.defaultPrevented) return;
   const key = event.key.toLowerCase();
+  if (gameFade) {
+    if (key === "escape" && !event.repeat) endGame();
+    if (key !== "f11") event.preventDefault();
+    return;
+  }
+  if (key === "escape" && pendingGuide) {
+    pendingGuide = false;
+    games.followUp = null;
+    event.preventDefault();
+    return;
+  }
   if (key==="m" && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey &&
       !event.target.matches("input:not([type=range]),textarea,[contenteditable]") && viewer.room.listening.size) {
     event.preventDefault();
@@ -862,7 +1051,7 @@ window.addEventListener("keydown", (event) => {
     if (event.repeat) return;
     if (games.drag) return games.release();
     if (drag) return releaseDrag();
-    if (settings.hidden) return setHidden(false);
+    if (settings.hidden) return desktop ? hostMessage({type:"key", key:"tab"}) : setHidden(false);
     return leaveGames();
   }
   if (games.preview && !games.trip && !particleInterface.transition && !event.target.matches("input") &&
@@ -872,6 +1061,11 @@ window.addEventListener("keydown", (event) => {
     if (key === "arrowleft" || key === "arrowright") {
       if (!event.repeat) games.change(key === "arrowleft" ? -1 : 1);
     } else games.magnify(key === "-" ? -1 : 1);
+    return;
+  }
+  if (desktop && ["f","p","r","f12","tab"].includes(key) && (!isControl || key !== "tab")) {
+    event.preventDefault();
+    if (!event.repeat) hostMessage({type:"key", key});
     return;
   }
   if (key === "escape") {
@@ -893,7 +1087,7 @@ window.addEventListener("keydown", (event) => {
     else if (key === "r") actions.reset();
     else if (key === "f11" || key === "f12") {
       event.preventDefault();
-      if (key === "f11") actions.fullscreen();
+      if (key === "f11") fullscreen();
       else actions.still();
     }
   }
@@ -902,7 +1096,8 @@ window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase())
 window.addEventListener("blur", () => { particleInterface.chillzone.maskHints(); keys.clear(); pointerY = -100; releaseDrag(); games.release(); });
 window.addEventListener("pagehide", () => {
   particleInterface.music.pause();
-  endGame();
+  pendingGuide = false;
+  discardGame();
   releaseDrag();
   guide.stop(true);
   particleInterface.select("universe", true);
@@ -918,7 +1113,6 @@ document.addEventListener("fullscreenchange", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
-    adaptive.resetTiming();
     games.release();
     releaseDrag();
     panels.end(true);
@@ -946,7 +1140,8 @@ canvas.addEventListener("webglcontextlost", (event) => {
   // Old buffers and visibility queries belong to the lost context.
   if (play) play.reset();
   games.release();
-  if (settings.quality === adaptiveQuality && !exportBusy()) adaptive.recover();
+  if (!exportBusy()) budget.recover(renderer?.resident ?? 0);
+  preparing = true;
   releaseDrag();
   if (frame !== undefined) cancelAnimationFrame(frame);
   frame = undefined;
@@ -959,24 +1154,163 @@ canvas.addEventListener("webglcontextlost", (event) => {
 });
 canvas.addEventListener("webglcontextrestored", start);
 
-function start() {
+function startupFailed(error, current) {
+  // A restored context owns a new startup job. Discard stale completions.
+  if (current !== renderer || current?.gl.isContextLost()) return;
+  console.error(error);
+  if (frame !== undefined) cancelAnimationFrame(frame);
+  frame = undefined;
+  main.inert = true;
+  byId("singularity")?.remove();
+  byId("error").textContent = "Could not prepare the graphics resources. Close other graphics apps and reload PUvniverse.";
+  byId("error").hidden = false;
+  if (desktop) hostMessage({ type: "failed" });
+}
+
+// Send hit bounds only when the panel actually moves or changes size.
+function reportDesktopPanel() {
+  const state = play ? play.paused ? 2 : 1 : 0;
+  if (desktop.state !== state) {
+    desktop.state = state;
+    hostMessage({type:"play", playing:Boolean(play), paused:Boolean(play?.paused)});
+  }
+  const gain = play ? 0 : renderer.layerGain ?? 1;
+  if (desktop.gain !== gain) {
+    desktop.gain = gain;
+    hostMessage({type:"fade", gain});
+  }
+  renderer.panelBounds = null;
+  const panel = games.root.getBoundingClientRect();
+  if (!chrome.hidden && games.active && !games.trip && !games.exchanging &&
+      games.impact < 0 && !particleInterface.transition && toast.hidden)
+    renderer.panelBounds = panel;
+  const box = chrome.hidden ? [0,0,0,0] : [panel.left,panel.top,panel.right,panel.bottom];
+  const signature = box.join(",") + ":" + innerWidth + ":" + innerHeight;
+  if (signature === desktop.box) return;
+  desktop.box = signature;
+  const [left,top,right,bottom] = box.map((v,i)=>Math.max(0,Math.min(1,v/(i%2 ? innerHeight : innerWidth))));
+  hostMessage({type:"panel",left,top,right,bottom});
+}
+
+function syncDesktop(data) {
+  settings.quality = qualityOrder[data.particleLevel] ?? mediumQuality;
+  settings.fov = data.fov;
+  settings.lookGain = data.lookGain;
+  settings.exposure = data.exposure;
+  if (settings.overlayOpacity !== data.opacity) dirty = true;
+  settings.overlayOpacity = data.opacity;
+  settings.portalSpeed = data.portalSpeed;
+  desktop.folded = data.folded;
+  desktop.reduced = data.reduced;
+  if (settings.hidden !== data.hidden) {
+    if (data.hidden) {
+      games.release();
+      games.followUp = null;
+      if (desktop.leaving) particleInterface.select("universe", true);
+    }
+    settings.hidden = data.hidden;
+    syncVisibility();
+    dirty = true;
+  }
+  camera.position = data.position;
+  camera.orientation = data.orientation;
+  time = data.time;
+  if (data.light?.length === 24*14*6) {
+    const rgba = desktop.light ??= new Uint8Array(24*14*4);
+    for (let i=0, p=0; i<rgba.length; p+=6,i+=4) {
+      const rgb = parseInt(data.light.slice(p,p+6),16);
+      rgba[i] = rgb>>16;
+      rgba[i+1] = rgb>>8;
+      rgba[i+2] = rgb;
+      rgba[i+3] = 255;
+    }
+    renderer.setIncidentLight(24,14,rgba);
+  }
+  // An active layer already has an animation loop. A camera sample does
+  // not dirty the text mask or force another full canvas upload.
+}
+
+async function enterDesktop(data) {
+  const current = renderer;
+  preparing = true;
+  parked = false;
   try {
-    renderer = new Renderer(canvas);
-    renderer.adaptive = adaptive;
-    if (opening) renderer.prepareOpening();
-    main.inert = opening;
+    budget.hostCeiling = data.ceiling;
+    // A repeat visit with the same one-model budget can reuse the warm
+    // color/depth pair. Explicit memory pressure still trims it immediately.
+    if (budget.maxLevel < 2 && current.inspection.capacity > 1) current.inspection.trim(current.gl, 1);
+    camera.bank = null;
+    syncDesktop(data);
+    current.updateDetail(settings, 0, false);
+    games.setImpact(-1);
+    syncVisibility();
+    toggleGames();
+    await presentDesktop(current);
+  } catch (error) { startupFailed(error, current); }
+}
+
+async function presentDesktop(current) {
+  last = undefined;
+  inkingAt = 0;
+  dirty = true;
+  render(performance.now(), null);
+  if (current.asteroidError) throw current.asteroidError;
+  await current.waitForGPU();
+  if (current !== renderer || current.gl.isContextLost()) return;
+  last = undefined;
+  preparing = false;
+  main.inert = false;
+  hostMessage({ type: "ready" });
+  invalidate();
+}
+
+async function start() {
+  let current = renderer;
+  preparing = true;
+  try {
+    current = renderer = new Renderer(canvas);
+    current.budget = budget;
+    current.prepareInterface();
+    if (opening) current.prepareOpening();
+    main.inert = true;
     byId("error").hidden = true;
     setSwitch("autoFlight", settings.autoFlight);
     setSwitch("paused", settings.paused);
     controlOrbits.clear();
-    invalidate();
-  } catch (error) {
-    console.error(error);
-    renderer = null;
-    main.inert = false;
-    byId("error").textContent = "The browser could not start the PUvniverse renderer.";
-    byId("error").hidden = false;
-  }
+    // Draw the real environment and particle mask once before warming the
+    // private rock surfaces. Do not start a second flight in a parked view.
+    const drawInitial = () => {
+      last = undefined;
+      if (!play && !games.active) render(performance.now(), null);
+      else current.draw(camera, universe, time, settings);
+    };
+    try { drawInitial(); }
+    catch (error) {
+      if (!(error instanceof GraphicsMemoryError) || !budget.recover(current.resident)) throw error;
+      current.updateDetail(settings, 0, false);
+      current.resetClouds();
+      current.releaseTargets(current.targets);
+      current.targets = null;
+      drawInitial();
+    }
+    const memory = desktop?.memory ?? navigator.deviceMemory;
+    const capacity = desktop?.models ?? (memory >= 8 ? 5 : memory >= 4 ? 2 : 1);
+    await current.preload(budget.maxLevel === 0 ? 1 : capacity);
+    if (current !== renderer || current.gl.isContextLost()) return;
+    if (desktop && !parked) return await presentDesktop(current);
+    preparing = false;
+    last = openingFrame = undefined;
+    if (desktop) {
+      hostMessage({ type: "prepared" });
+    } else {
+      // The loading core has already covered the first 1.134 s. The rest
+      // of the sequence runs from that point, independent of load time.
+      if (opening && byId("singularity") && !quietOpening)
+        openingTime = Math.min(.081 * openingDuration, performance.now());
+      main.inert = opening;
+      invalidate();
+    }
+  } catch (error) { startupFailed(error, current); }
 }
 if (document.readyState !== "complete") {
   await new Promise((resolve) => window.addEventListener("load", resolve, { once: true }));

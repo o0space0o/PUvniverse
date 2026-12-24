@@ -28,7 +28,7 @@
         <button type="button" class="guide-link" data-action="guide"><span data-particles>Guide</span></button>
         <a href="https://github.com/o0space0o/PUvniverse"><span data-particles>GitHub</span></a>
         <a href="mailto:o0webspace0o@gmail.com" aria-label="Email support" title="o0webspace0o@gmail.com"><span data-particles>Support</span></a>
-        <span data-particles title="The optional Microsoft Store donation purchase is pending. The app is free on GitHub and in the browser.">Store pending</span>
+        <a href="https://apps.microsoft.com/detail/9MZ6WTZ6CT1P" title="PUvniverse on the Microsoft Store"><span data-particles>Store</span></a>
       </nav>
       <div class="window-actions">
         <button type="button" class="action" data-action="still" aria-label="Generate 4K image" title="Generate 4K image ( F12 )."><span data-particles aria-hidden="true">▣</span></button>
@@ -99,7 +99,7 @@
       <section id="generator" class="panel generator" aria-label="Universe settings">
         <fieldset class="quality-group">
           <legend><span data-particles>Particle quality</span></legend>
-          <div id="qualities"></div>
+          <div id="qualities" class="quality-grid"></div>
         </fieldset>
         <div id="generator-sliders" class="sliders"></div>
         <button type="button" class="panel-button capture" data-action="still">
@@ -151,7 +151,11 @@
             </div>
           </div>
           <div id="game-settings">
-            <button type="button" class="toggle" role="switch" aria-checked="true" data-asteroid="auto"><span data-particles>Auto rotation</span><i aria-hidden="true"></i></button>
+            <div class="asteroid-quality-header">
+              <span id="asteroid-quality-label" data-particles>Asteroid quality</span>
+              <button type="button" class="toggle" role="switch" aria-checked="true" data-asteroid="auto"><span data-particles>Auto rotation</span><i aria-hidden="true"></i></button>
+            </div>
+            <div id="asteroid-qualities" class="quality-grid" role="group" aria-labelledby="asteroid-quality-label"></div>
             <div class="sliders"></div>
             <div class="asteroid-actions">
               <button type="button" class="panel-button" data-asteroid="reset"><span data-particles>Reset controls</span></button>

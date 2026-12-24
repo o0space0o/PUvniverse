@@ -5,6 +5,7 @@
 
 #include <d2d1helper.h>
 #include <dwrite_3.h>
+#include <DirectXPackedVector.h>
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -596,7 +597,7 @@ namespace star
     }
 
     void Graphics::DrawParticleInterface(float dpi, float time, const MenuTravel& menu, const D2D1_RECT_F& electron,
-        const std::array<float, 16>& electronFrame)
+        const std::array<float, 16>& electronFrame, float opacity)
     {
         DrawAsteroid(dpi, menu.asteroid);
         InterfaceConstants constants = {
@@ -624,6 +625,7 @@ namespace star
                 row[15] = std::round(p.bounds.bottom * dpi);
             }
         }
+        constants[175] = opacity;
         std::memcpy(constants + 64, menu.tiles, sizeof menu.tiles);
         std::memcpy(constants + 112, menu.fixedViews, sizeof menu.fixedViews);
         for (size_t i = 0; i < electronFrame.size(); ++i) constants[24 + i] = electronFrame[i];
@@ -677,16 +679,64 @@ namespace star
         context_->OMSetRenderTargets(0, nullptr, nullptr);
     }
 
+    // Sample the small existing bloom target, never the full window. Copy
+    // asynchronously and skip busy frames instead of making Present wait.
+    std::wstring Graphics::GameLight()
+    {
+        if (!menuLight_) return {};
+        const auto now = GetTickCount64();
+        if (now < nextLightSample_) return {};
+        ComPtr<ID3D11Resource> source;
+        menuLight_->GetResource(&source);
+        ComPtr<ID3D11Texture2D> texture;
+        if (FAILED(source.As(&texture))) return {};
+        D3D11_TEXTURE2D_DESC desc{}, previous{};
+        texture->GetDesc(&desc);
+        if (desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT) return {};
+        if (lightSample_) lightSample_->GetDesc(&previous);
+        if (!lightSample_ || previous.Width != desc.Width || previous.Height != desc.Height) {
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = desc.MiscFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            lightPending_ = false;
+            if (FAILED(device_->CreateTexture2D(&desc, nullptr, lightSample_.ReleaseAndGetAddressOf()))) return {};
+        }
+        std::wstring rgb;
+        if (lightPending_) {
+            D3D11_MAPPED_SUBRESOURCE map{};
+            if (FAILED(context_->Map(lightSample_.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map))) return {};
+            constexpr wchar_t hex[] = L"0123456789abcdef";
+            rgb.reserve(24*14*6);
+            for (UINT y=0; y<14; ++y) {
+                const auto row = static_cast<const BYTE*>(map.pData) + ((2*y+1)*desc.Height/28)*map.RowPitch;
+                for (UINT x=0; x<24; ++x) {
+                    const auto pixel = reinterpret_cast<const uint16_t*>(row) + ((2*x+1)*desc.Width/48)*4;
+                    for (int c=0; c<3; ++c) {
+                        const float value = DirectX::PackedVector::XMConvertHalfToFloat(pixel[c]) * menuLightGain_;
+                        const int v = std::isfinite(value) ? int(255.f * std::sqrt(std::clamp(value,0.f,1.f))+.5f) : 0;
+                        rgb += hex[v>>4];
+                        rgb += hex[v&15];
+                    }
+                }
+            }
+            context_->Unmap(lightSample_.Get(), 0);
+            nextLightSample_ = now + 120;
+        }
+        context_->CopyResource(lightSample_.Get(), texture.Get());
+        lightPending_ = true;
+        return rgb;
+    }
+
     void Graphics::CaptureFrame()
     {
         context_->CopyResource(sceneCopy_.Get(), backBuffer_.Get());
     }
 
-    void Graphics::DrawExpansion(float progress, bool quiet)
+    void Graphics::DrawExpansion(float progress, bool quiet, float chargeTime, bool capture)
     {
-        CaptureFrame(); // Reuse the backdrop texture after the interface is composed.
+        if (capture) CaptureFrame(); // Reuse the backdrop texture after the interface is composed.
         const float spacing = std::max(2.0f, std::ceil(std::sqrt(width_ * float(height_) / 380000.0f)));
-        const InterfaceConstants constants = { float(width_), float(height_), progress, quiet ? -spacing : spacing };
+        const InterfaceConstants constants = { float(width_), float(height_), progress, quiet ? -spacing : spacing, chargeTime };
         context_->UpdateSubresource(interfaceConstants_.Get(), 0, nullptr, constants, 0, 0);
         ID3D11RenderTargetView* target = backBufferRtv_.Get();
         ID3D11ShaderResourceView* space = sceneCopyView_.Get();
@@ -723,6 +773,9 @@ namespace star
 
     void Graphics::Shutdown()
     {
+        lightSample_.Reset();
+        lightPending_ = false;
+        nextLightSample_ = 0;
         asteroid_ = {};
         expansionGrainPS_.Reset();
         expansionPS_.Reset();

@@ -14,7 +14,7 @@ namespace star::preferences
         using namespace winrt::Windows::Data::Json;
 
         constexpr wchar_t format[] = L"PUvniverse settings";
-        constexpr int version = 4;
+        constexpr int version = 5;
         constexpr int Introduced(float Settings::*member)
         {
             if (member == &Settings::milkyWay || member == &Settings::coreLight || member == &Settings::farDust) return 3;
@@ -59,16 +59,15 @@ namespace star::preferences
         }
     }
 
-    std::wstring Export(const std::wstring& path, const Settings& settings)
+    std::wstring Encode(const Settings& settings)
     {
         try {
             JsonObject file, values;
             file.SetNamedValue(L"format", JsonValue::CreateStringValue(format));
-            const bool adaptive = settings.quality == Quality::adaptive;
-            file.SetNamedValue(L"version", JsonValue::CreateNumberValue(adaptive ? version : 3));
+            file.SetNamedValue(L"version", JsonValue::CreateNumberValue(settings.quality == Quality::medium ? version : 3));
             for (const auto& field : fields) {
                 const double value = Portable(settings.*field.member, field);
-                if (!ValidControl(field.member, value, field.low, field.high)) return L"Invalid setting";
+                if (!ValidControl(field.member, value, field.low, field.high)) return {};
                 // Files store a multiplier. The slider uses hundredths relative to 1.
                 const double stored = field.member == &Settings::dust
                     ? std::round((1.0 + value) * 100.0) / 100.0 : value;
@@ -83,7 +82,16 @@ namespace star::preferences
             for (auto color : settings.colors) colors.Append(JsonValue::CreateNumberValue(color));
             values.SetNamedValue(L"colors", colors);
             file.SetNamedValue(L"settings", values);
-            const std::string bytes = winrt::to_string(file.Stringify()) + "\n";
+            return std::wstring(file.Stringify());
+        } catch (...) { return {}; }
+    }
+
+    std::wstring Export(const std::wstring& path, const Settings& settings)
+    {
+        try {
+            const auto text = Encode(settings);
+            if (text.empty()) return L"Invalid setting";
+            const std::string bytes = winrt::to_string(text) + "\n";
             std::ofstream out(std::filesystem::path(path), std::ios::binary);
             out.write(bytes.data(), bytes.size());
             out.close();
@@ -102,7 +110,17 @@ namespace star::preferences
             in.seekg(0);
             if (!in.read(bytes.data(), bytes.size())) return L"Cannot read settings file";
             if (bytes.starts_with("\xef\xbb\xbf")) bytes.erase(0, 3);
-            const auto file = JsonObject::Parse(winrt::to_hstring(bytes));
+            return Decode(std::wstring(winrt::to_hstring(bytes)), settings);
+        } catch (...) {
+            return L"Invalid settings file";
+        }
+    }
+
+    std::wstring Decode(const std::wstring& text, Settings& settings)
+    {
+        if (text.size() > size_t(limit)) return L"Settings file too large";
+        try {
+            const auto file = JsonObject::Parse(text);
             if (file.Size() != 3 || file.GetNamedString(L"format") != format)
                 return L"Expected PUvniverse settings";
             const auto fileVersion = file.GetNamedNumber(L"version");
@@ -129,8 +147,9 @@ namespace star::preferences
                     return std::wstring(L"Invalid setting · ") + field.name;
                 next.*field.member = static_cast<float>(value);
             }
+            // The former automatic mode in version 4 resolves to Medium.
             next.quality = Quality(Integer(values.GetNamedNumber(L"quality"),
-                unsigned(fileVersion >= 4 ? Quality::adaptive : Quality::astronomical)));
+                unsigned(fileVersion >= 4 ? Quality::medium : Quality::astronomical)));
             next.palette = Palette(Integer(values.GetNamedNumber(L"palette"), unsigned(Palette::count) - 1));
             next.autoFlight = values.GetNamedBoolean(L"autoFlight");
             next.paused = values.GetNamedBoolean(L"paused");

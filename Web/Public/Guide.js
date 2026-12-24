@@ -260,8 +260,8 @@ export class Guide {
     this.elapsed=this.progress=0;
     this.back.disabled=!this.index;
     this.forward.firstChild.textContent=index===this.steps.length-1?"Finish":"Next";
-    this.field=id;
-    this.initial=id?settings[id]:null;
+    this.field=id==="games" ? undefined : id;
+    this.initial=this.field?settings[this.field]:null;
     this.previewMilkyWay=id==="coreLight" && settings.milkyWay===0;
     if(["telescope","spectrum","spectralMix"].includes(id)) {
       const {telescope,spectrum,spectralMix}=settings;

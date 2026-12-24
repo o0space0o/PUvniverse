@@ -11,7 +11,9 @@ Browsers with Web Locks run one observatory per site and browser profile. A seco
 
 ## First flight
 
-Each refresh shuffles the seven included songs. Streaming begins once the environment appears and playback is allowed. After the 14-second opening, drag to look around. Auto flight starts enabled. If your browser requests reduced motion, press **P** to start moving. If it blocks autoplay, choose **Play** below the electron.
+Each refresh shuffles the seven included songs. The moving point of light stays on screen while the graphics programs, menu particles and first asteroid load. Preparation can extend the 14-second opening. The player requests music once the expansion begins. If your browser blocks autoplay, choose **Play** below the electron.
+
+Auto flight starts at **10 u/s**, with **Adaptive** colors and **Medium** environment quality. If your browser requests reduced motion, press **P** to start moving. Change **Camera → Movement → Overlay opacity** from its 50% default to adjust the haze behind the controls.
 
 Drag through either pole for continuous 360° rotation. With pointer lock enabled you can keep turning past the screen edge. Release the button or press **Esc** to release the pointer. If pointer lock is unavailable, you can continue with another drag.
 
@@ -19,31 +21,47 @@ Use **W A S D** or the arrow keys to travel, **E** and **Q** to move up and down
 
 The field of view starts at its minimum of **0%** (80°) and reaches **100%** (120°). **Binary star** and **Black hole** turn smoothly toward a system once while preserving your flight and pause settings. Drag to take over mid-turn. If no target is in range, the app places one outside your view and remembers it until you refresh.
 
-Hold a menu’s grip until arrows appear, then drag to reposition it. Minimize hides the panels, maximize toggles browser full screen, and close suspends flight until you resume. The workspace scrolls below 960 × 640. Above 1536 × 960, the controls stay centered and space fills the screen.
+Hold a menu’s grip until arrows appear, then drag to reposition it. Universe and Games share the right-hand position. Chillzone remembers its own position during the session. Minimize hides the panels, maximize toggles browser full screen, and close suspends flight until you resume. The workspace scrolls below 960 × 640. On wider displays, the environment fills the screen and you can move a menu to the outer edge.
 
 ## Saving and sharing
 
 - Press **F12** or choose **Generate 4K image** to download a 3840 × 2160 PNG of the environment.
-- Choose **Guide** in the title bar to explore the menus. On any step, **Record 4K** saves a [silent 5.6-second demonstration](../Guide.md#recording-one-step).
-- Choose **Music** to [manage local tracks and playlists](../Guide.md#music-and-the-electron). In **Video**, [preview or export a 4K music video](../Guide.md#recording-a-music-video). Browser encoding requires WebCodecs. A full export also requires access to a local file picker or private browser storage.
+- Choose **Guide** in the title bar for 81 steps covering the menus and 43 settings. Seven steps highlight the Games icon and explain how to play. They leave the game closed. On any step, **Record 4K** saves a [silent 5.6-second demonstration](../Guide.md#recording-one-step).
+- Select **Store** in the title bar to open the [Microsoft Store listing](https://apps.microsoft.com/detail/9MZ6WTZ6CT1P) for Windows.
+- Choose **Music** to [manage local tracks and playlists](../Guide.md#music-and-the-electron). The browser plays the seven included tracks and compatible local recordings. [Music pack purchases and restores](../Guide.md#optional-music-packs-on-windows) require the Microsoft Store edition on Windows.
+- In **Video**, [preview or export a 4K music video](../Guide.md#recording-a-music-video). Browser encoding requires OffscreenCanvas and WebCodecs with H.264 and AAC encoding. A full export also requires access to a local file picker or private browser storage.
 - Open **Universe** to [transfer space, camera and electron settings](../Guide.md#transferring-settings) between compatible Windows and browser versions.
 - Open [Chillzone](../Guide.md#chillzone) for public chat, direct voice, cameras and screen shares. Guest audio starts muted. Press **M** to mute all selected voices or restore the previous mix.
 
 ## Games
 
-Select **Games → Inspect → Launch game** to shoot passing asteroids in the current environment. Click or tap to shoot, drag to look around, and press **P** to pause. The pulsing edge marker shows the launch side and color of the next star. A hit briefly turns the sight amber. Every hit disperses the whole asteroid in one particle burst. **End game** or **Esc** returns to the inspector. See [Playing Shoot the asteroid](../Guide.md#playing-shoot-the-asteroid).
+Choose the gamepad in the title bar. Finish any export or permission request and stop outgoing Chillzone streams first. Opening Games leaves the room. **Games → Inspect → Launch game** fades the menus, preview and electron out and brings the game controls into the same environment. Music and flight continue. **End game** or **Esc** fades the inspector back in. With reduced motion or **Portal motion** at zero, the switch is immediate.
+
+| During a game | Action |
+| --- | --- |
+| Move and click, or tap | Aim and shoot |
+| Arrow keys, **Enter** | Move the sight and fire. Hold **Shift** for smaller steps. |
+| Drag | Look around |
+| **W A S D**, **E**, **Q**, **Shift** | Continue flying |
+| **P** | Pause or resume the game and flight |
+| **Tab** with the play area focused | Hide or show the score and controls |
+| **F12** | Save the environment alone |
+
+The pulsing edge marker shows the launch side and color of the next star. It returns when you can fire again. A hit briefly turns the sight amber. **Surface hit** or **Breakthrough** tells you whether the star pierced the rock. The whole asteroid disperses in one wave. A follow-up shot can hit material that is still attached. See [Playing Shoot the asteroid](../Guide.md#playing-shoot-the-asteroid).
 
 Open **Games → Inspect** to see particles assemble into an asteroid as the menu opens. Choose **Previous** or **Next** to pull the rock through that portal. The replacement emerges from the opposite portal. Drag to turn it and scroll to zoom.
 
 Click the rock to fire at a specific spot or select **Test impact** for a diagonal shot. Fine particles scatter in front of and behind the menu. The timeline marks contact, displays simulation time and changes from **Forward** to **Rewinding** as the burst disperses. Rewind starts automatically within seven seconds of unpaused playback. **Pause** and orbit to examine the impact, **Resume** to continue or **Restore rock** to reset immediately.
 
-In **Games → Settings**, adjust magnification and rotation. **Star power** sets a repeatable strength in the inspector. In play it sets the baseline for stars of varying energy. **Impact speed** sets the playback rate. Both modes briefly slow to one eighth of that rate at contact, then ease back. The camera responds to the strike unless reduced motion is enabled. Both views use the current particle quality and preserve the same impact simulation across levels. Changing pages between **Inspect** and **Settings** preserves the current impact. **Esc** returns to the Universe menu and releases the particle buffers. See the [Games controls](../Guide.md#inspecting-asteroids).
+In **Games → Settings**, adjust magnification and rotation. **Star power** sets a repeatable strength in the inspector and a baseline for stars of varying energy in play. **Impact speed** sets the playback rate. Both modes briefly slow to one eighth of that rate at contact, then ease back. The camera responds to the strike unless reduced motion is enabled.
+
+**Asteroid quality** defaults to **Low** for both views. Choose **Medium**, **High** or **Ultra** for finer detail. The environment keeps its own quality setting. The impact simulation and menu timing stay the same across levels. Switching between **Inspect** and **Settings** preserves the current impact. Press **Esc** in the inspector to return to Universe. The browser keeps prepared asteroid data while memory permits. See the [Games controls](../Guide.md#inspecting-asteroids).
 
 ## Rendering
 
-The WebGL 2 renderer follows the [Windows engine](../Engine.md) for stars, gas, dust, meteors, binary stars and black holes. **Browser** is the default particle quality. It starts at High, lowers detail when frames repeatedly arrive late and waits for smooth flight before increasing detail. Choose **High**, **Ultra** or **Astronomical** for a fixed level. Settings saved with Browser select **Adaptive** on Windows and vice versa.
+The WebGL 2 renderer follows the [Windows engine](../Engine.md) for stars, gas, dust, meteors, binary stars and black holes. **Medium** is the default particle quality. Choose **High**, **Ultra** or **Astronomical** for more detail. Settings from the former Browser and Adaptive modes import as Medium.
 
-Browser mode keeps a steady live pixel budget as detail changes. It normally allows up to 1920 × 1080 pixels or the equivalent at your display’s aspect ratio. If the browser reports 2 GB of memory or less, the limit is 1600 × 900. With more than 4 GB reported, it rises to 2560 × 1440. Recovering from a graphics failure can lower the limit. **4K captures** still use 3840 × 2160 with High particle counts.
+Live rendering uses a device pixel budget. It normally allows up to 1920 × 1080 pixels or the equivalent at your display’s aspect ratio. If the browser reports 2 GB of memory or less, the limit is 1600 × 900. With more than 4 GB reported, it rises to 2560 × 1440. Recovering from a graphics failure can lower the limit. **4K captures** use 3840 × 2160 and the selected particle budget.
 
 The separate **Adaptive** palette follows the colors of each sector. The particle menus adjust to bright backgrounds. Frame rate and individual pixels can vary by graphics driver and display.
 
@@ -62,6 +80,8 @@ Open [the local preview](http://127.0.0.1:8825/). Wrangler runs [Prepare.mjs](Pr
 To test the same local room on Windows, add `-LocalChillzone` to a [Windows build command](../Engine.md#build-for-windows). The preview executable goes to `Build\Preview\Arm64` or `Build\Preview\X64` and connects to the local Worker on port 8825. Regular Windows builds use the production route.
 
 [Worker.js](Worker.js) serves the observatory and routes `/chillzone` WebSockets to a Durable Object for chat, presence and WebRTC signaling. The Worker forwards session descriptions and ICE candidates only between the participants establishing a connection. Media flows between devices using Cloudflare STUN for address discovery. Direct connections expose peer IP addresses. The app uses no SFU or TURN relay.
+
+The Worker also routes `/music-packs/v1/*` to the [Windows album service](Modules/Music%20packs.mjs). This endpoint accepts requests from the Store app and rejects browser requests carrying an Origin header. The service requires private album storage and Store verification. Without those bindings, the service returns an unavailable response before checkout. The public website serves the standard playlist separately. See [Windows music pack delivery](../Tools/Windows%20music%20packs.md) for setup and testing.
 
 After preview approval, an authorized maintainer can deploy the Worker and assets to [o0space0o.app](https://o0space0o.app/) using the route in [wrangler.jsonc](wrangler.jsonc).
 

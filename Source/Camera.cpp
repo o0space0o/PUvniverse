@@ -93,6 +93,16 @@ namespace star
         const auto q = orientation_ * Rotation{x*s, y*s, 0, std::cos(angle * 0.5)};
         const double n = 1.0 / std::sqrt(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w);
         orientation_ = { q.x*n, q.y*n, q.z*n, q.w*n };
+        UpdateAxes();
+    }
+
+    std::array<double, 4> Camera::Orientation() const
+    {
+        return {orientation_.x, orientation_.y, orientation_.z, orientation_.w};
+    }
+
+    void Camera::UpdateAxes()
+    {
         const auto [i,j,k,w] = orientation_;
         right   = { float(1-2*(j*j+k*k)), float(2*(i*j+w*k)), float(2*(i*k-w*j)) };
         up      = { float(2*(i*j-w*k)), float(1-2*(i*i+k*k)), float(2*(j*k+w*i)) };

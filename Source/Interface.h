@@ -4,15 +4,18 @@
 #include "Chillzone.h"
 #include "Camera.h"
 #include "Music.h"
+#include "Music packs.h"
 #include "Video.h"
 
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -31,7 +34,7 @@ namespace star
         uiActionBinaryStar = 1u << 7,
         uiActionBlackHole = 1u << 8,
         uiActionNewSky=512, uiActionSaveSky=1024, uiActionLoadSky=2048, uiActionVideo=4096, uiActionPreview=8192,
-        uiActionRecordGuide=16384
+        uiActionRecordGuide=16384, uiActionGames=32768, uiActionOpenPacks=65536
     };
 
     struct UiFrame
@@ -65,13 +68,36 @@ namespace star
         void EndGuide(Settings&,bool immediate=false);
         void UpdateGuide(Settings&,float dt);
         bool GuidePaused() const { return Guiding() && holdTour_ && !recordingScene_; }
-        bool Typing() const { return Guiding() || editing_>=0 || chillzone_.Typing() || Viewing() || quick_ || drag_.side>=0 || keyFocus_; }
-        bool Viewing() const { return !Inspecting() && !Guiding() && showingRoom_ && chillzone_.Viewing(); }
+        bool Typing() const { return gamesPlaying_ || Guiding() || editing_>=0 || chillzone_.Typing() || Viewing() || quick_ || drag_.side>=0 || keyFocus_; }
+        bool Viewing() const { return !gamesOverlay_ && !Inspecting() && !Guiding() && showingRoom_ && chillzone_.Viewing(); }
         bool Picking() const { return chillzone_.Picking(); }
         bool PickerInput(UINT message, WPARAM key, LPARAM coordinates);
         void ParentMoved() { chillzone_.ParentMoved(); }
         void OpenQuick(float x,float y,const Settings&,bool keyboard=false);
+        void PrepareLocalResources(bool panels) {
+            music_.Preload();
+            if (panels) {
+                chillzone_.Prepare(window_);
+                lesson_.Prepare(window_, -1);
+            }
+        }
+        bool PreparingLocalResources() const {
+            return music_.Preparing() || chillzone_.Preparing() || lesson_.Preparing();
+        }
+        void ReleaseIdlePanels() {
+            chillzone_.ReleaseIdle();
+            lesson_.ReleaseIdle();
+        }
         void StartMusic() { music_.Play(); }
+        void OpenMusicPacks();
+        void SetGamesOverlay(bool visible, bool playing);
+        bool GamesFolded() const { return gamesOverlay_ && menuPhase_ >= 1.f; }
+        void SetGamesOpacity(float opacity)
+        {
+            if (gamesOverlay_ && opacity < 1.f && capturedId_) CancelCapture();
+            gamesOpacity_ = gamesOverlay_ ? std::clamp(opacity, 0.f, 1.f) : 1.f;
+        }
+        void SetGamesLoading(bool loading) { gamesLoading_ = loading; }
         void BeginGuideClip(Settings&,const Camera&,const Universe&,double,bool);
         bool ParticleMotionEnabled() const { return particleMotion_; }
         bool ExportActive() const { return movie_.worker.valid() || clip_.Active(); }
@@ -94,7 +120,8 @@ namespace star
 
         bool IsOverChrome(float dipX, float dipY) const;
         bool IsTitleBarButtonAt(float dipX, float dipY) const;
-        bool TitleBarVisible() const { return titleBarVisible_; }
+        bool IsGamesButtonAt(float dipX, float dipY) const { return HitTestWidget(dipX, dipY) == kIdMiniGames; }
+        bool TitleBarVisible() const { return titleBarVisible_ && gamesOpacity_ >= 1.f; }
         bool WantsHandCursor() const;
 
         uint32_t ConsumeActions();
@@ -136,7 +163,7 @@ namespace star
         static constexpr int kIdBlackHole = 14;
         static constexpr int kIdMiniGames = 16;
         static constexpr int kIdQuality = 21;
-        static constexpr int kQualityCount = int(Quality::adaptive) + 1;
+        static constexpr int kQualityCount = int(Quality::count);
         static constexpr bool IsQuality(int id) { return id >= kIdQuality && id < kIdQuality + kQualityCount; }
         static constexpr int kIdSpeed = 30;
         static constexpr int kIdFieldOfView = 31;
@@ -324,6 +351,14 @@ namespace star
         static int SegmentIndex(float x, const D2D1_RECT_F& rect, int count);
         void SelectSegment(const Widget& widget, int index, Settings& settings);
         float Animate(int id, float target, float deltaTime);
+        enum class MenuGlyph {
+            none, play, pause, note, pulse, plus, up, down, remove, shuffle, save, importFile, exportFile,
+            reset, edit, duplicate, folder, archive, back, download, camera, star, wave, target, layers
+        };
+        MenuGlyph ButtonGlyph(int id) const;
+        void DrawMenuGlyph(ID2D1RenderTarget*, MenuGlyph, float x, float y, float hot, int id);
+        void DrawButtonParticles(ID2D1RenderTarget*, D2D1_RECT_F, int id, float hot, float opacity);
+        float buttonStep_ = 0;
         float HoverAmount(int id) const;
 
         // Drawing helpers
@@ -351,6 +386,9 @@ namespace star
         friend class GuideCapture;
         bool recordingScene_=false, lessonReady_=false;
         Music music_;
+        MusicPacks musicPacks_;
+        bool showingMusicPacks_ = false;
+        enum PackControl { openMusicPacks = 465, backToPlaylist, packPrimary, restorePack = packPrimary + MusicPacks::Count };
         float musicScrub_ = 0.0f;
         ElectronMotion orbit_;
         bool showingRoom_ = false;
@@ -389,6 +427,10 @@ namespace star
         bool fullscreen_ = false;
         bool maximized_ = false;
         bool titleBarVisible_ = true;
+        bool gamesLoading_ = false;
+        bool gamesOverlay_ = false;
+        bool gamesPlaying_ = false;
+        float gamesOpacity_ = 1.f;
 
         int dustWheelDelta_ = 0;
         int hotId_ = 0;
