@@ -27,6 +27,7 @@ namespace star
         constexpr uint32_t kCyan = 0x7FE4FF;
         constexpr uint32_t kViolet = 0x9C8BFF;
         constexpr uint32_t kPositive = 0x6FE3B4;
+        constexpr uint32_t kMusicGold = 0xFFD58D;
         constexpr wchar_t kGenerateImageLabel[] = L"Generate 4K image ( F12 ).";
 
         constexpr float kControlOrbitDuration = 0.80f;
@@ -40,8 +41,8 @@ namespace star
             if (page==CloudsPage) return position<3 ? 0 : position<5 ? 1 : 2;
             return position / (page==ElectronPage ? 3 : 4);
         }
-        constexpr const wchar_t* sections[10][3] = {
-            {},{L"Movement",L"Shortcuts"},{L"Queue",L"Manage",L"Saved"},{L"Sound",L"Motion",L"Energy"},
+        constexpr const wchar_t* sections[10][4] = {
+            {},{L"Movement",L"Shortcuts"},{L"Queue",L"Manage",L"Saved",L"Packs"},{L"Sound",L"Motion",L"Energy"},
             {},{},{L"Starlight",L"Motion"},{L"Gas",L"Dust",L"Distance"},{L"Lens",L"Finish",L"Scope"},{}
         };
         constexpr const wchar_t* bandLabels[] = {L"Near IR",L"Mid IR",L"UV",L"X-ray"};
@@ -76,7 +77,6 @@ namespace star
                 }
             };
 #define STEP_games nullptr,0,0,Lesson::games
-#define PUV_WINDOWS PUV_STEP
 #define STEP_moveMenu nullptr,0,0,Lesson::moveMenu
 #define STEP_spread nullptr,0,0,Lesson::spread
 #define STEP_none nullptr,0,0,Lesson::none
@@ -100,7 +100,6 @@ namespace star
 #undef STEP_none
 #undef STEP_spread
 #undef STEP_moveMenu
-#undef PUV_WINDOWS
 #undef STEP_games
             return sequence;
         }();
@@ -424,12 +423,12 @@ namespace star
             movie_.completed=movie_.total=0;
             ShowToast(result.empty()?L"MP4 saved":result,result.empty());
         }
-        MusicPacks::Result packResult;
-        if (musicPacks_.Finish(packResult)) {
-            if (!packResult.tracks.empty()) {
-                const bool added = music_.AddVerifiedTracks(std::move(packResult.tracks));
-                ShowToast(added ? L"Album added to the queue" : L"The playlist is full", added);
-            } else ShowToast(packResult.message, packResult.success);
+        MusicPacks::Result pack;
+        if (musicPacks_.Finish(pack)) {
+            if (pack.success && !pack.tracks.empty()) {
+                const bool added=music_.AddVerifiedTracks(std::move(pack.tracks));
+                ShowToast(added ? L"Download ready · added to queue" : L"Make room in your queue first",added);
+            } else ShowToast(pack.message,pack.success);
         }
         buttonStep_ = std::clamp(deltaTime, 0.f, .05f);
         if (Inspecting()) UpdateInspection(settings, deltaTime);
@@ -1700,8 +1699,16 @@ namespace star
         }
         else
         {
-            FillRounded(rt, shifted, 10.f, Rgba(0x739AD9, (.055f + .12f * hover + (pressed ? .065f : 0.f)) * opacity));
-            StrokeRounded(rt, Inset(shifted, .5f, .5f), 10.f, Rgba(hover > .35f ? kCyan : 0x9CC0E2, .14f + .13f * hover), 1.f);
+            const bool library = id>=400 && id<=444;
+            const bool active = id==417 || (id>=400 && id<=404 && listStart_+id-400==music_.Index()) ||
+                (id==420 && editing_==3) || (id>=430 && id<=434 && savedName_==label);
+            const uint32_t accent = active || hover>.35f ? kMusicGold : id>=430 ? 0xC39BFF :
+                id==408 ? 0xFFB878 : id==412 || id==410 ? 0x70F4C0 : 0x72EAFF;
+            const uint32_t edge = library ? accent : hover>.35f ? kCyan : 0x9CC0E2;
+            const float light = active ? .19f : library ? .085f : .055f;
+            FillRounded(rt, shifted, 10.f, Rgba(library?accent:0x739AD9, (light + .12f * hover + (pressed ? .065f : 0.f)) * opacity));
+            StrokeRounded(rt, Inset(shifted, .5f, .5f), 10.f,
+                Rgba(edge,active?.57f:library?.21f+.31f*hover:.14f+.13f*hover),1.f);
             DrawButtonParticles(rt, shifted, id, hover, opacity);
 
             auto textRect = shifted;
@@ -1709,10 +1716,10 @@ namespace star
             if (glyph != MenuGlyph::none && textWidth + 26.f <= rect.right - rect.left) {
                 constexpr float iconSpace = 19.f;
                 const float start = cx - (textWidth + iconSpace) * .5f;
-                DrawMenuGlyph(rt, glyph, start + 5.5f, cy + offsetY, hover, id);
+                DrawMenuGlyph(rt, glyph, start + 5.5f, cy + offsetY, hover, id, library?accent:0);
                 textRect.left += iconSpace;
             }
-            DrawText(rt, label, format, textRect, kInk, .91f + .08f * hover);
+            DrawText(rt, label, format, textRect, library && (active || hover>.35f) ? kMusicGold : kInk, .91f + .08f * hover);
         }
     }
 
@@ -1775,7 +1782,7 @@ namespace star
         FillRounded(rt,field,8,Rgba(0x101A32,s.overlayOpacity));
         StrokeRounded(rt,field,8,Rgba(editing_==editor?kCyan:0xffffff,editing_==editor?.85f:.13f));
         AddWidget(games?kGameSearch:600+side*20,WidgetType::button,field);
-        auto hint=editing_==editor?query+L"|":!query.empty()?query:(games?L"Search games":side?L"Search universe":L"Search flight");
+        auto hint=editing_==editor?query+L"|":!query.empty()?query:(games?L"Search games":side?L"Search universe":nav.page==MusicPage && nav.leaf[MusicPage]==3?L"Search songs":L"Search flight");
         auto textBounds=Inset(field,9,0);
         if (games && editing_==editor && !query.empty()) {
             // Scroll the text, never the input or grip, to keep the caret in view.
@@ -1805,6 +1812,10 @@ namespace star
             else {
                 nav.page=nav.target;
                 nav.leaf[nav.page]=nav.nextLeaf;
+                if (!side && !Guiding()) {
+                    album_=nav.nextAlbum;
+                    songFocus_=nav.nextSong;
+                }
             }
         }
         const int page=nav.page,leaf=nav.leaf[page];
@@ -1814,12 +1825,15 @@ namespace star
             if(OptionLeaf(page,total)==leaf) rowsHeight+=ControlRowHeight(item);
             ++total;
         }
-        nav.count=page==MusicPage ? 3 : total ? OptionLeaf(page,total-1)+1 : 1;
+        nav.count=page==MusicPage ? 4 : total ? OptionLeaf(page,total-1)+1 : 1;
         const float start=nav.count>1?191.f:138.f;
         float height=side?kUniversePanelHeight:kFlightPanelHeight;
         if(page) height=start+55+rowsHeight;
         if(page==CameraPage && leaf) height+=188;
-        if(page==MusicPage) height=leaf==0?524.f:leaf==1?472.f:487.f;
+        if(page==MusicPage) {
+            height=leaf==0?524.f:leaf==1?472.f:487.f;
+            if(leaf==3 && album_>=0 && !Guiding()) height=268.f+34.f*MusicPacks::Tracks(album_);
+        }
         if(page==ColorsPage) {
             height=488;
             if(!lastColors_ && !Guiding()) lastColors_=s;
@@ -1845,7 +1859,7 @@ namespace star
             };
             for (int p=first;p<first+slots;p++) {
                 match(pageNames[p],p);
-                for(int i=0;i<3 && sections[p][i];i++) match(sections[p][i],p,i);
+                for(int i=0;i<int(std::size(sections[p])) && sections[p][i];i++) match(sections[p][i],p,i);
                 int n=0;
                 for (const auto& spec : options) if(spec.page==p) {
                     const auto alias=spec.member==&Settings::spectrum ? L"Spectrum" :
@@ -1865,8 +1879,16 @@ namespace star
                 for (auto text:{L"Auto flight",L"Pause motion",L"Flight speed",L"Field of view",L"Binary star",L"Black hole",L"Reset view"}) match(text,Home);
                 match(L"Keyboard guide",CameraPage,1);
                 match(L"Playlist",MusicPage);
+                for (int a=0;a<MusicPacks::Count;++a) {
+                    const auto title=MusicPacks::Title(a);
+                    if (contains(title) || contains(L"Albums") || contains(L"GitHub"))
+                        nav.matches.push_back({std::wstring(title)+(a==2?L" · 18+":L" · Pack"),MusicPage,3,a});
+                    for (int n=0;n<MusicPacks::Tracks(a);++n) {
+                        auto track=MusicPacks::SongTitle(a,n);
+                        if (contains(track)) nav.matches.push_back({std::wstring(track)+(a==2?L" · 18+":L""),MusicPage,3,a,n});
+                    }
+                }
                 match(L"Saved playlists",MusicPage,2);
-                match(L"Music packs",MusicPage,1,L"Albums");
                 match(L"Play next",MusicPage);
                 for (auto text:{L"Rename",L"Duplicate",L"Shuffle",L"Add tracks",L"Save",L"Import",L"Export",L"Restore songs"}) match(text,MusicPage,1);
                 for (auto text:{L"Song",L"Quality",L"Export MP4",L"Preview",L"4K",L"Big Bang"}) match(text,VideoPage);
@@ -1893,7 +1915,7 @@ namespace star
                 DrawText(rt,indicator.c_str(),segmentFormat_.Get(),{l+cell,body,r-cell,body+48},kInkSoft);
             }
             for(int i=0;i<n;i++){
-                int id=pageId+side*5+(level==3?3:0)+i;
+                int id=pageId+side*pageStride+(level==3?4:0)+i;
                 float a=l+spacing*i;
                 D2D1_RECT_F target{a,body,a+cell,body+48};
                 bool active=!loop && i==current,hot=hotId_==id || keyFocus_==id;
@@ -1916,7 +1938,7 @@ namespace star
             body=y+132;
             links(searching?2:1,nav.count,searching?nav.resultOffset:leaf);
         }
-        if(!searching && page==MusicPage && leaf!=1) {
+        if(!searching && page==MusicPage && (leaf==0 || leaf==2)) {
             if(leaf==2 && !listsRead_) ReadPlaylists();
             int pages=((leaf==2?int(lists_.size()):music_.Count())+4)/5;
             int& index=leaf==2?savedStart_:listStart_;
@@ -2045,6 +2067,10 @@ namespace star
         editing_=-1;
         nav.query.clear();
         nav.resultOffset=0;
+        if (!side) {
+            nav.nextAlbum=nav.nextSong=confirmPack_=-1;
+            if (page==MusicPage && leaf==3) musicPacks_.Refresh();
+        }
         nav.slot=page?page:(nav.page?nav.page:(side?ColorsPage:CameraPage));
         nav.returning=!page || (page==nav.page && leaf<nav.leaf[page]);
         nav.target=page;
@@ -2116,7 +2142,7 @@ namespace star
                 } else text.clear();
             } else if (editing_<2 && key==VK_RETURN && !nav.matches.empty()) {
                 auto& item=nav.matches[nav.resultOffset*5];
-                Navigate(editing_,item.destination,item.sheet);
+                OpenResult(editing_,item);
             } else if (editing_<2) { nav.resultOffset=0; nav.query.clear(); }
             editing_=-1;
             return true;
@@ -2221,11 +2247,140 @@ namespace star
         catch(...) { ShowToast(L"Could not start video export",false); }
     }
 
-    void Interface::OpenMusicPacks()
+    void Interface::OpenResult(int side, const Navigation::Match& item)
     {
-        musicPacks_.Refresh();
-        showingMusicPacks_ = true;
-        Navigate(0,MusicPage,1);
+        Navigate(side,item.destination,item.sheet);
+        if (!side && item.album>=0) {
+            navigation_[0].nextAlbum=item.album;
+            navigation_[0].nextSong=item.song;
+        }
+    }
+
+    void Interface::PackAction(int id)
+    {
+        auto& nav=navigation_[0];
+        if (Guiding() || nav.elapsed<1 || nav.page!=MusicPage || nav.leaf[MusicPage]!=3 || !nav.query.empty()) return;
+        if (id==packBack || id<packDownload) {
+            // Change the visible record only at the midpoint of the Packs portal transit.
+            nav.nextAlbum=id==packBack ? -1 : id-packBrowse;
+            nav.nextSong=confirmPack_=-1;
+            nav.target=MusicPage;
+            nav.nextLeaf=nav.link=3;
+            nav.level=1;
+            nav.returning=id==packBack;
+            nav.swapped=false;
+            nav.elapsed=0;
+            return;
+        }
+        const int album=id>=songDownload ? album_ : id-packDownload;
+        const int song=id>=songDownload ? id-songDownload : -1;
+        if (album<0 || album>=MusicPacks::Count || song>=MusicPacks::Tracks(album)) return;
+        if (musicPacks_.Busy()) { ShowToast(L"Finish the current download first",false); return; }
+        const bool local=musicPacks_.Ready(album,song);
+        if (local && MusicPacks::InQueue(album,music_,song)) { ShowToast(L"Already in the queue",true); return; }
+        if (album==2 && (id!=confirmPack_ || GetTickCount64()>=confirmUntil_)) {
+            confirmPack_=id;
+            confirmUntil_=GetTickCount64()+12000;
+            ShowToast(L"18+ · Lyrics reference marijuana",false);
+            return;
+        }
+        confirmPack_=-1;
+        if (!musicPacks_.Start(window_,album,local ? MusicPacks::Action::add : MusicPacks::Action::acquire,song))
+            ShowToast(L"Could not start the download",false);
+    }
+
+    void Interface::DrawPacks(Graphics& g, ID2D1RenderTarget* rt, float opacity, float x, float y, float width)
+    {
+        constexpr uint32_t accents[] = {0x72EAFF, 0xC39BFF, 0xFFB878, 0x70F4C0};
+        static_assert(std::size(accents) == MusicPacks::Count);
+        constexpr uint32_t gold = kMusicGold;
+        const float right = x + width;
+        const float t = particleMotion_ ? particleTime_ : 0.f;
+        const auto card = [&](int id, D2D1_RECT_F bounds, uint32_t accent, bool selected = false) {
+            AddWidget(id, WidgetType::button, bounds);
+            const float heat = Animate(id, HoverAmount(id) || keyFocus_ == id ? 1.f : 0.f, buttonStep_);
+            const bool pressed = capturedId_ == id && hotId_ == id;
+            const auto ink = selected || heat > .4f ? gold : accent;
+            FillRounded(rt,bounds,10,Rgba(0x050D22,.53f*opacity));
+            FillRounded(rt,bounds,10,Rgba(ink,(.095f+.15f*heat+(pressed?.14f:0.f))*opacity));
+            StrokeRounded(rt,Inset(bounds,.5f,.5f),9.5f,Rgba(ink,selected?.84f:.25f+.42f*heat),selected?1.35f:1.f);
+            DrawButtonParticles(rt,bounds,id,heat,opacity);
+            return heat;
+        };
+        // Size the actual glyph run inside its reserved column, leaving the action and focus ring clear.
+        const auto fit = [&](const wchar_t* text, IDWriteTextFormat* format, D2D1_RECT_F box, uint32_t ink) {
+            ComPtr<IDWriteTextLayout> layout;
+            const float w = box.right - box.left;
+            const UINT32 length = UINT32(wcslen(text));
+            if (w <= 0 || FAILED(g.DWriteFactory()->CreateTextLayout(text,length,format,w,box.bottom-box.top,&layout))) return;
+            DWRITE_TEXT_METRICS metrics{};
+            if (SUCCEEDED(layout->GetMetrics(&metrics)) && metrics.width > w-1.f)
+                layout->SetFontSize(format->GetFontSize()*(w-1.f)/metrics.width,{0,length});
+            DrawOutlinedText(rt,layout.Get(),{box.left,box.top},ink,1.f,.95f);
+        };
+        const auto action = [&](int a, int n, float top) {
+            const bool pack = n < 0;
+            const int id = pack ? packDownload+a : songDownload+n;
+            const bool local = musicPacks_.Ready(a,n);
+            const bool queued = local && MusicPacks::InQueue(a,music_,n);
+            const bool current = musicPacks_.Active()==a && musicPacks_.ActiveSong()==n;
+            const bool confirm = confirmPack_==id && GetTickCount64()<confirmUntil_;
+            const bool selected = current || confirm || (!pack && n==songFocus_);
+            const float heat = card(id,{pack?right-50:x,top,right,top+(pack?51.f:30.f)},accents[a],selected);
+            const auto ink = selected || heat>.4f ? gold : queued ? kPositive : accents[a];
+            const float cx = right-(pack?25.f:17.f), cy = top+(pack?16.f:15.f);
+            const auto glyph = confirm ? MenuGlyph::confirm : queued ? MenuGlyph::queued :
+                local ? MenuGlyph::plus : MenuGlyph::download;
+            if (current) {
+                for (int i=0;i<12;++i) {
+                    const float angle = t*4.f-i*.48f;
+                    if (auto* brush = ColorBrush(rt,ink,1.f-.072f*i))
+                        rt->FillEllipse(D2D1::Ellipse({cx+6*std::cos(angle),cy+6*std::sin(angle)},.96f,.96f),brush);
+                }
+            } else if (pack || !confirm) DrawMenuGlyph(rt,glyph,cx,cy,heat,id,ink);
+            const auto caption = current ? std::to_wstring(musicPacks_.Progress())+L"%" :
+                std::wstring(confirm ? L"18+" : queued ? L"Queued" : local ? L"Add" : L"Pack");
+            if (pack) {
+                fit(caption.c_str(),keyFormat_.Get(),{right-49,top+26,right-1,top+46},ink);
+            } else {
+                const wchar_t number[]{L'0',wchar_t(L'1'+n),0};
+                DrawText(rt,number,keyFormat_.Get(),{x+3,top,x+28,top+30},ink);
+                const float end = current ? right-53 : right-32;
+                fit(MusicPacks::SongTitle(a,n),smallFormat_.Get(),{x+31,top,end,top+30},selected?gold:kInk);
+                if (current || confirm) fit(caption.c_str(),keyFormat_.Get(),
+                    {end+1,top,current?right-26:right-3,top+30},ink);
+            }
+        };
+        if (album_>=0 && !Guiding()) {
+            const auto accent = accents[album_];
+            const float h = card(packBack,{x,y,x+73,y+30},accent);
+            DrawMenuGlyph(rt,MenuGlyph::back,x+15,y+15,h,packBack,h>.4f?gold:accent);
+            DrawText(rt,L"Packs",segmentFormat_.Get(),{x+22,y,x+68,y+30},kInk);
+            fit(MusicPacks::Title(album_),labelFormat_.Get(),{x+83,y,right,y+30},accent);
+            DrawText(rt,album_==2 ? L"18+ · Lyrics reference marijuana" : L"Choose a song to download",
+                smallFormat_.Get(),{x+1,y+31,right,y+53},album_==2?gold:kInkSoft);
+            for (int n=0;n<MusicPacks::Tracks(album_);++n) action(album_,n,y+56+n*34.f);
+            return;
+        }
+        DrawText(rt,L"Music packs · GitHub",toastFormat_.Get(),{x+1,y,right,y+20},kInk);
+        for (int a=0;a<MusicPacks::Count;++a) {
+            const float top=y+24+55.f*a, edge=right-55;
+            const int count=MusicPacks::Tracks(a);
+            const float heat=card(packBrowse+a,{x,top,edge,top+51},accents[a]);
+            const auto ink = heat>.4f ? gold : accents[a];
+            DrawAlbumRecord(rt,x+24,top+25.5f,a,accents[a],heat);
+            const float textX=x+48;
+            float w,h;
+            MeasureText(g,MusicPacks::Title(a),toastFormat_.Get(),512,w,h);
+            const bool arrow = w+20 < edge-textX;
+            fit(MusicPacks::Title(a),toastFormat_.Get(),{textX,top+5,edge-(arrow?18.f:6.f),top+26},heat>.4f?gold:kInk);
+            if (arrow) DrawMenuGlyph(rt,MenuGlyph::forward,edge-11,top+16,heat,packBrowse+a,ink);
+            auto info=std::to_wstring(count)+(count==1?L" song · ":L" songs · ")+FormatNumber(L"%.1f MB",MusicPacks::Bytes(a)/1048576.f);
+            if (a==2) info+=L" · 18+";
+            fit(info.c_str(),smallFormat_.Get(),{textX,top+25,edge-5,top+45},ink);
+            action(a,-1,top);
+        }
+        DrawText(rt,L"Save a playlist to keep the songs",tooltipFormat_.Get(),{x,y+243,right,y+266},kInkSoft);
     }
 
     void Interface::ReadPlaylists()
@@ -2264,44 +2419,15 @@ namespace star
             DrawButton(g,rt,id,D2D1::RectF(x+i*step,top,x+(i+1)*step-6,top+31),name,false,0,opacity);
         };
         auto title=[&](const std::wstring& name,float top) {
-            DrawText(rt,name.c_str(),labelFormat_.Get(),D2D1::RectF(x,top,x+width,top+24),kInkSoft);
+            const auto ink = leaf==2 ? 0xC39BFFu : 0x72EAFFu;
+            DrawMenuGlyph(rt,leaf==2?MenuGlyph::folder:MenuGlyph::note,x+9,top+12,0,410+leaf,ink);
+            DrawText(rt,name.c_str(),labelFormat_.Get(),D2D1::RectF(x+23,top,x+width,top+24),kInkSoft);
         };
+        if (leaf==3) return DrawPacks(g,rt,opacity,x,y,width);
         if (leaf==2) {
             title(lists_.empty()?L"No playlists saved yet":L"Saved on this device",y);
             for(int i=0;i<5 && savedStart_+i<int(lists_.size());i++)
                 button(430+i,lists_[savedStart_+i].c_str(),0,1,y+32+i*38);
-            return;
-        }
-        if (leaf==1 && showingMusicPacks_ && !Guiding()) {
-            const bool preview = musicPacks_.Preview();
-            title(preview ? L"Music pack preview · no charge" : L"Music packs", y);
-            if (musicPacks_.Available()) {
-                for (int i = 0; i < MusicPacks::Count; ++i) {
-                    const float top = y + 30.f + i * 62.f;
-                    DrawMenuGlyph(rt, MenuGlyph::archive, x + 7.f, top + 11.f, 0.f, packPrimary + i);
-                    const std::wstring name = std::wstring(MusicPacks::Title(i)) + L" · 5 songs";
-                    DrawText(rt, name.c_str(), labelFormat_.Get(), {x + 21, top, x + width, top + 22}, kInk);
-                    if (musicPacks_.Busy()) {
-                        if (musicPacks_.Active() == i) {
-                            const int progress = musicPacks_.Progress();
-                            const std::wstring status = progress == 0 ? L"Preparing album…" :
-                                progress == 100 ? L"Verifying tracks…" : std::to_wstring(progress) + L"% downloaded";
-                            title(status, top + 24);
-                            const D2D1_RECT_F track{x, top + 48, x + width * progress / 100.f, top + 55};
-                            if (progress) DrawButtonParticles(rt, track, packPrimary + i, 1.f, opacity);
-                        }
-                        continue;
-                    }
-                    const bool ready = musicPacks_.Ready(i);
-                    button(packPrimary + i, ready ? L"Add to queue" : preview ? L"Test download" : L"Get album",
-                        0, ready || preview ? 1 : 2, top + 23);
-                    if (!ready && !preview) button(restorePack + i, L"Restore", 1, 2, top + 23);
-                }
-            } else {
-                title(L"Open the Microsoft Store edition", y + 38);
-                title(L"to purchase or restore albums.", y + 61);
-            }
-            button(backToPlaylist, L"Back to playlists", 0, 1, y + 230);
             return;
         }
         if (leaf) {
@@ -2313,7 +2439,7 @@ namespace star
             button(421,L"Duplicate",0,2,y+195);
             if(!savedName_.empty()) button(422,L"Rename",1,2,y+195);
             else button(423,L"Saved lists",1,2,y+195);
-            if (!Guiding()) button(openMusicPacks,L"Music packs",0,1,y+238);
+            title(L"Local files stay on this device",y+238);
             return;
         }
         auto shortName=[&](const std::wstring& title,float limit){
@@ -2340,7 +2466,6 @@ namespace star
             auto& item=music_.At(index);
             auto text=shortName(item.title,width-75-(item.duration>0?54:0)-(!item.resource && item.path.empty()?55:0));
             if(!item.resource && item.path.empty()) text=L"Locate · "+text;
-            if(index==music_.Index()) FillRounded(rt,{x,y+38+i*38,x+width-39,y+69+i*38},10,Rgba(0x438cff,.32f*opacity));
             const float top=y+38+i*38;
             if(item.duration>0) {
                 int seconds=int(item.duration);
@@ -2454,15 +2579,12 @@ namespace star
                 int n=nav.resultOffset*5+command-3;
                 if (n<int(nav.matches.size())) {
                     auto& item=nav.matches[n];
-                    if (!side && item.destination == MusicPage && item.label == L"Music · Music packs") {
-                        musicPacks_.Refresh();
-                        showingMusicPacks_ = true;
-                    }
-                    Navigate(side,item.destination,item.sheet);
+                    OpenResult(side,item);
                 }
             }
             return;
         }
+        if(id>=packBrowse && id<songDownload+8) return PackAction(id);
         if(id>=450 && id<=461) {
             if(id==459) {movie_.cancel=true;return;}
             if(movie_.worker.valid()) return;
@@ -2497,18 +2619,6 @@ namespace star
             music_.Edit(id==406?-1:id==407?1:id==408?2:3);
             listStart_=music_.Index()/5*5;
         }
-        if (id == openMusicPacks) {
-            musicPacks_.Refresh();
-            showingMusicPacks_ = true;
-        }
-        if (id == backToPlaylist) showingMusicPacks_ = false;
-        if (id >= packPrimary && id < packPrimary + MusicPacks::Count) {
-            const int index = id - packPrimary;
-            const auto action = musicPacks_.Ready(index) ? MusicPacks::Action::add : MusicPacks::Action::acquire;
-            musicPacks_.Start(window_, index, action);
-        }
-        if (id >= restorePack && id < restorePack + MusicPacks::Count)
-            musicPacks_.Start(window_, id - restorePack, MusicPacks::Action::restore);
         if (id==410) {
             const auto paths=ChooseTracks(window_);
             if(paths.empty()) return;
@@ -2843,11 +2953,11 @@ namespace star
             settings.quality = qualityTiers[id - kIdQuality];
             return;
         }
-        if(id>=pageId && id<pageId+10) {
-            int side=(id-pageId)/5,index=(id-pageId)%5;
+        if(id>=pageId && id<pageId+2*pageStride) {
+            int side=(id-pageId)/pageStride,index=(id-pageId)%pageStride;
             auto& nav=navigation_[side];
             if(nav.elapsed<1) return;
-            if(index>=3) TurnList(index==3?-1:1);
+            if(index>=4) TurnList(index==4?-1:1);
             else if(!nav.query.empty()) ToolAction(601+side*20+index,settings);
             else if(index!=nav.leaf[nav.page]){
                 Navigate(side,nav.page,index); nav.level=1;nav.link=index;
@@ -3154,7 +3264,7 @@ namespace star
         const Widget* widget = FindWidget(capturedId_ ? capturedId_ : hotId_);
         if(!widget || !IsDustSlider(widget->id)) dustWheelDelta_ = 0;
         if(quick_) {quick_=false;return true;}
-        if (navigation_[0].page==MusicPage && navigation_[0].leaf[MusicPage]!=1 && navigation_[0].query.empty()
+        if (navigation_[0].page==MusicPage && (navigation_[0].leaf[MusicPage]==0 || navigation_[0].leaf[MusicPage]==2) && navigation_[0].query.empty()
             && Contains(docks_[0].content,x,y) && FindWidget(gripId)) {
             TurnList(wheelDelta>0?-1:1); return true;
         }

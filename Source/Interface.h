@@ -89,7 +89,6 @@ namespace star
             lesson_.ReleaseIdle();
         }
         void StartMusic() { music_.Play(); }
-        void OpenMusicPacks();
         void SetGamesOverlay(bool visible, bool playing);
         bool GamesFolded() const { return gamesOverlay_ && menuPhase_ >= 1.f; }
         void SetGamesOpacity(float opacity)
@@ -233,7 +232,7 @@ namespace star
         static constexpr float kChromeInset = 16.0f;
         static constexpr float kLeftWidth = 292.0f;
         static constexpr float kFlightPanelHeight = 452.0f;
-        static constexpr int gripId=70, quickId=700, pageId=670;
+        static constexpr int gripId=70, quickId=700, pageId=670, pageStride=6;
         struct Dock {
             D2D1_RECT_F bounds{}, content{};
             float dx=0,dy=0;
@@ -270,11 +269,12 @@ namespace star
             int page = 0, target = 0, slot = 0;
             int leaf[10]{}, nextLeaf=0, count=1, resultOffset=0;
             std::wstring query;
-            struct Match { std::wstring label; int destination, sheet; };
+            struct Match { std::wstring label; int destination, sheet, album=-1, song=-1; };
             std::vector<Match> matches;
             float elapsed = 1;
             bool returning = false;
             int level=0, link=0, destination=0;
+            int nextAlbum=-1, nextSong=-1;
             bool swapped=true;
         } navigation_[2];
         static constexpr int kIdGuide=15;
@@ -353,10 +353,12 @@ namespace star
         float Animate(int id, float target, float deltaTime);
         enum class MenuGlyph {
             none, play, pause, note, pulse, plus, up, down, remove, shuffle, save, importFile, exportFile,
-            reset, edit, duplicate, folder, archive, back, download, camera, star, wave, target, layers
+            reset, edit, duplicate, folder, back, download, camera, star, wave, target, layers,
+            equalizer, queued, confirm, forward
         };
         MenuGlyph ButtonGlyph(int id) const;
-        void DrawMenuGlyph(ID2D1RenderTarget*, MenuGlyph, float x, float y, float hot, int id);
+        void DrawMenuGlyph(ID2D1RenderTarget*, MenuGlyph, float x, float y, float hot, int id, uint32_t accent = 0);
+        void DrawAlbumRecord(ID2D1RenderTarget*, float x, float y, int album, uint32_t accent, float hot);
         void DrawButtonParticles(ID2D1RenderTarget*, D2D1_RECT_F, int id, float hot, float opacity);
         float buttonStep_ = 0;
         float HoverAmount(int id) const;
@@ -387,8 +389,12 @@ namespace star
         bool recordingScene_=false, lessonReady_=false;
         Music music_;
         MusicPacks musicPacks_;
-        bool showingMusicPacks_ = false;
-        enum PackControl { openMusicPacks = 465, backToPlaylist, packPrimary, restorePack = packPrimary + MusicPacks::Count };
+        enum PackControl { packBrowse = 465, packDownload = 469, packBack = 473, songDownload = 474 };
+        int album_ = -1, songFocus_ = -1, confirmPack_ = -1;
+        ULONGLONG confirmUntil_ = 0;
+        void OpenResult(int side, const Navigation::Match& item);
+        void PackAction(int id);
+        void DrawPacks(Graphics&, ID2D1RenderTarget*, float, float, float, float);
         float musicScrub_ = 0.0f;
         ElectronMotion orbit_;
         bool showingRoom_ = false;

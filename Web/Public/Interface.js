@@ -415,6 +415,123 @@ function inspectionAction(ctx,button,time,opacity) {
   focus(ctx,button,13);
 }
 
+// The same mask is sampled into particles for the records, symbols and type.
+const albumInk=["#72eaff","#c39bff","#ffb878","#70f4c0"];
+const librarySymbols=Object.fromEntries(Object.entries({
+  download:"M0 -7V3M-4 -1L0 3L4 -1M-6 3V6H6V3",
+  add:"M-5 0H5M0 -5V5",check:"M-6 0L-2 4L6 -5",
+  confirm:"M-6 -4L0 -7L6 -4V0Q6 4 0 7Q-6 4 -6 0ZM-3 0L-1 2L3 -2",
+  back:"M6 0H-6M-1 -5L-6 0L-1 5",
+  note:"M-2 4V-5L5 -7V2M-2 -2L5 -4M-2 4a2 2 0 1 1 0 -.1M5 2a2 2 0 1 1 0 -.1",
+  folder:"M-6 5V-5H-1L1 -3H6V5ZM-6 -1H6",
+  shuffle:"M-6 -4H-4Q-2 -4 0 0T4 4H6L4 2M4 6L6 4M-6 4H-4L-2 2M2 -2L4 -4H6L4 -6M4 -2L6 -4",
+  save:"M-6 -6H3L6 -3V6H-6ZM-3 -6V-2H2V-6M-3 6V1H3V6",
+  import:"M-6 -1V6H6V-1M0 -7V2M-3 -1L0 2L3 -1",
+  export:"M-6 -1V6H6V-1M0 2V-7M-3 -4L0 -7L3 -4",
+  copy:"M-2 -2H6V6H-2ZM-4 2H-6V-6H2V-4",
+  rename:"M-6 6L-5 2L3 -6L6 -3L-2 5ZM1 -4L4 -1",
+  up:"M0 5V-5M-4 -1L0 -5L4 -1",down:"M0 -5V5M-4 1L0 5L4 1",
+  remove:"M-5 -5L5 5M-5 5L5 -5"
+}).map(([name,d])=>[name,new Path2D(d)]));
+
+function record(ctx,cx,cy,album,time,scale) {
+  const accent=albumInk[album];
+  ctx.save();
+  ctx.translate(cx,cy);
+  ctx.scale(scale,scale);
+  const a=time*.74+album*1.6;
+  dot(ctx,0,0,16,accent+"2e");
+  dot(ctx,0,0,15,"#030819");
+  for(let i=0;i<5;i++) {
+    const radius=14.75-2.02*i;
+    ctx.beginPath();
+    ctx.arc(0,0,radius,0,2*Math.PI);
+    ctx.strokeStyle=i===0?"#ffe09ed6":accent+"56";
+    ctx.lineWidth=i===0?1.12:.7;
+    ctx.stroke();
+    for(let j=0;j<2;j++) {
+      const t=a+Math.PI*j+.055*i;
+      ctx.beginPath();
+      ctx.arc(0,0,radius,t,t+.52);
+      ctx.strokeStyle=j?accent:"#ffdf9a";
+      ctx.stroke();
+    }
+  }
+  ctx.rotate([-.46,.75,-.91,.34][album]);
+  for(let i=0;i<58;i++) {
+    const angle=i*Math.PI/29+time*.55;
+    const px=19*Math.cos(angle), py=6.5*Math.sin(angle);
+    if(py<0 && Math.abs(px)<14) continue;
+    dot(ctx,px,py,i%29===0?1.35:.63,i%29===0?ink:accent);
+  }
+  dot(ctx,0,0,5.5,accent+"9e");
+  dot(ctx,0,0,3.8,accent);
+  dot(ctx,0,0,1.8,"#101732");
+  glint(ctx,14.7*Math.cos(a),14.7*Math.sin(a),accent);
+  ctx.restore();
+}
+
+function libraryButton(ctx,button,time,opacity) {
+  const {x,y,width:w,height:h}=box(button);
+  const {library:kind,album,number,symbol}=button.dataset;
+  const hot=button.matches(":enabled:is(:hover,:focus-visible)");
+  const live=kind==="playing" || kind==="now";
+  const active=hot || live || button.getAttribute("aria-pressed")==="true" || symbol==="busy" || symbol==="confirm";
+  const base=albumInk[album] || (kind==="remove"?"#ffa499":kind==="folder"?"#baa8ff":cyan);
+  const accent=active?"#ffdb93":symbol==="check"?"#83f5c5":base;
+  const cy=y+h/2+Number(button.matches(":active"));
+  const small=w<62;
+  ctx.save();
+  const fill=gradient(ctx,x,y,x+w,y+h,[[0,accent+(hot?"73":active?"59":"36")],[.6,"#08152bcd"],[1,accent+"22"]]);
+  rounded(ctx,x+.5,y+.5,w-1,h-1,9,"#050d2287",null,opacity);
+  rounded(ctx,x+.5,y+.5,w-1,h-1,9,fill,accent+(active?"be":"4c"),opacity);
+  ctx.lineJoin=ctx.lineCap="round";
+  if(kind==="album") {
+    record(ctx,x+23,cy,Number(album),time,1);
+    line(ctx,accent,1.35,[x+w-10,cy-3],[x+w-7,cy],[x+w-10,cy+3]);
+  } else if(kind==="record") {
+    record(ctx,x+17,cy,Number(album),time,.65);
+  } else if(kind==="playing") {
+    const playing=button.closest(".tools").dataset.playing==="yes";
+    for(let i=0;i<5;i++) {
+      const height=playing?2.1+4.4*Math.abs(Math.sin(time*4.6+i*1.5)):1.5;
+      line(ctx,accent,1.6,[x+7+3*i,cy-height],[x+7+3*i,cy+height]);
+    }
+  } else if(kind!=="next") {
+    if(number) {
+      ctx.font='600 10.5px Oxanium, sans-serif';
+      ctx.textAlign="center";
+      ctx.textBaseline="middle";
+      ctx.fillStyle=accent;
+      outlinedText(ctx,number,x+14,cy,22,2);
+    }
+    const cx=kind==="pack"?x+w/2:number?x+w-15:x+(small?9:13);
+    ctx.translate(cx,kind==="pack"?cy-9:cy);
+    if(symbol==="busy") {
+      for(let i=0;i<12;i++){
+        const a=time*4-i*.48;
+        ctx.globalAlpha=1-i*.072;
+        dot(ctx,6*Math.cos(a),6*Math.sin(a),1.05,accent);
+      }
+    } else {
+      const path=kind==="now" ? symbols[button.closest(".tools").dataset.playing==="yes"?"pause":"resume"] :
+        librarySymbols[symbol||kind] || symbols[kind];
+      const size=kind==="pack"?1.14:small?.74:kind==="restore"?.72:.9;
+      ctx.scale(size,size);
+      ctx.strokeStyle="#020811f2";
+      ctx.lineWidth=3.5;
+      ctx.stroke(path);
+      ctx.strokeStyle=accent;
+      ctx.lineWidth=1.55;
+      ctx.stroke(path);
+      if(symbol==="download") dot(ctx,0,-7+10*((time*.68)%1),1.18,ink);
+      else if(hot) dot(ctx,8*Math.cos(time*2),8*Math.sin(time*2),1.02,ink);
+    }
+  }
+  ctx.restore();
+  focus(ctx,button,9);
+}
+
 const backings = new WeakMap();
 function panelGlass(panel, w, h) {
   let layer=backings.get(panel);
@@ -1130,6 +1247,7 @@ export class ParticleInterface {
     for (const control of panel.querySelectorAll(".slider")) slider(ctx, control, opacity);
     for (const button of panel.querySelectorAll(".panel-button")) {
       if (panel===this.games.root && this.games.inspect.contains(button)) inspectionAction(ctx,button,time,opacity);
+      else if(button.dataset.library) libraryButton(ctx,button,time,opacity);
       else panelButton(ctx,button,opacity);
     }
     for (const button of panel.querySelectorAll(".flight-actions button")) {

@@ -8,19 +8,17 @@ namespace star
     {
         using Glyph = MenuGlyph;
         if (id >= 400 && id <= 404)
-            return listStart_ + id - 400 == music_.Index() && music_.Playing() ? Glyph::play : Glyph::note;
+            return listStart_ + id - 400 == music_.Index() && music_.Playing() ? Glyph::equalizer : Glyph::note;
         if (id >= 430 && id <= 434) return Glyph::folder;
         if (id >= 440 && id <= 444) return Glyph::plus;
-        if (id >= packPrimary && id < packPrimary + MusicPacks::Count)
-            return musicPacks_.Ready(id - packPrimary) ? Glyph::plus : Glyph::download;
-        if ((id >= restorePack && id < restorePack + MusicPacks::Count) || (id >= 301 && id <= 309))
+        if (id >= 301 && id <= 309)
             return Glyph::reset;
         switch (id) {
         case 325: case 420: case 422: return Glyph::edit;
         case 330: case 351: case 412: return Glyph::save;
         case 331: case 354: case 413: return Glyph::importFile;
         case 332: case 353: case 414: case 460: return Glyph::exportFile;
-        case 335: case backToPlaylist: case kAsteroidReturn: return Glyph::back;
+        case 335: case kAsteroidReturn: return Glyph::back;
         case 350: case 454: case kAsteroidImpact: return Glyph::star;
         case 352: case 423: return Glyph::folder;
         case 406: return Glyph::up;
@@ -29,26 +27,25 @@ namespace star
         case 410: return Glyph::plus;
         case 411: return Glyph::shuffle;
         case 415: case kGameReset: return Glyph::reset;
-        case 417: return music_.Playing() ? Glyph::pause : Glyph::play;
+        case 417: return music_.Playing() ? Glyph::equalizer : Glyph::note;
         case 421: return Glyph::duplicate;
         case 451: return Glyph::note;
         case 453: return Glyph::wave;
         case 458: return Glyph::camera;
         case 461: return Glyph::target;
-        case openMusicPacks: return Glyph::archive;
         case kGameSelect: return Glyph::layers;
         case kAsteroidRotate: return asteroid_.rotating ? Glyph::pause : Glyph::reset;
         default: return Glyph::none;
         }
     }
 
-    void Interface::DrawMenuGlyph(ID2D1RenderTarget* rt, MenuGlyph glyph, float cx, float cy, float hot, int id)
+    void Interface::DrawMenuGlyph(ID2D1RenderTarget* rt, MenuGlyph glyph, float cx, float cy, float hot, int id, uint32_t accent)
     {
         // Keep the glyph fixed. Only its sampled light runs along the strokes.
         const float time = particleMotion_ ? particleTime_ * 4.0f : 0.f;
         const float seed = float(id % 19) * .49f;
         auto* shadow = ColorBrush(rt, 0x07121F, .85f);
-        auto* ink = ColorBrush(rt, hot > .3f ? 0xBFF7FF : 0xB9DCF8, .9f);
+        auto* ink = ColorBrush(rt, accent ? accent : hot > .3f ? 0xBFF7FF : 0xB9DCF8, .9f);
         if (!shadow || !ink) return;
         auto point = [&](float x, float y) {
             const float light = .5f + .5f * std::cos(time - x * .49f - y * .21f + seed);
@@ -97,7 +94,25 @@ namespace star
         case Glyph::save:
             box(-5,-5,5,5); line(-2,-5,-2,-1); line(-2,-1,2,-1); line(2,-1,2,-5); line(-2,3,2,3);
             break;
-        case Glyph::importFile: case Glyph::download: case Glyph::exportFile:
+        case Glyph::download: {
+            const float bottom = 1.f + 1.35f * std::sin(time + seed);
+            line(0,bottom-8,0,bottom); line(-4,bottom-4,0,bottom); line(4,bottom-4,0,bottom);
+            line(-6,3,-6,6); line(-6,6,6,6); line(6,6,6,3);
+            break;
+        }
+        case Glyph::queued: line(-5,0,-1,4); line(-1,4,6,-4); break;
+        case Glyph::confirm: loop(6,6.3f); line(0,-3,0,0); point(0,3); break;
+        case Glyph::forward: line(-2,-4,2,0); line(2,0,-2,4); break;
+        case Glyph::equalizer:
+            for (int i=0; i<5; ++i) {
+                const float energy = particleMotion_ ? music_.Bands()[i % 3] : 0.f;
+                const float level = 1.2f + 1.3f * (1.f + std::sin(time * 1.8f + i * 1.7f)) +
+                    2.4f * std::min(1.f, energy);
+                const float x = 2.7f * (i-2);
+                line(x,-level,x,level);
+            }
+            break;
+        case Glyph::importFile: case Glyph::exportFile:
             up(glyph == Glyph::exportFile ? 1.f : -1.f); line(-5,5,-5,6); line(-5,6,5,6); line(5,6,5,5);
             break;
         case Glyph::reset:
@@ -109,8 +124,6 @@ namespace star
         case Glyph::folder:
             line(-5,-1,-5,-4); line(-5,-4,-1,-4); line(-1,-4,1,-2); line(1,-2,5,-2);
             line(5,-2,5,4); line(5,4,-5,4); line(-5,4,-5,-1); break;
-        case Glyph::archive:
-            box(-5,-5,5,5); line(-5,-2,5,-2); line(-1,1,1,1); break;
         case Glyph::back: line(-5,0,5,0); line(-5,0,-1,-4); line(-5,0,-1,4); break;
         case Glyph::camera:
             box(-5,-4,5,4); line(-2,0,2,0); line(0,-2,0,2); break;
@@ -122,6 +135,52 @@ namespace star
             line(-5,0,0,-4); line(0,-4,5,0); line(5,0,0,4); line(0,4,-5,0); break;
         }
         ink->SetOpacity(1.f);
+    }
+
+    void Interface::DrawAlbumRecord(ID2D1RenderTarget* rt, float cx, float cy, int album, uint32_t accent, float hot)
+    {
+        const float t = (particleMotion_ ? particleTime_ : 0.f) + album * 1.63f;
+        const float tilt = -.47f + .11f * std::sin(t * .7f);
+        const float ct = std::cos(tilt), st = std::sin(tilt);
+        auto* gold = ColorBrush(rt, 0xFFCE80);
+        auto* color = ColorBrush(rt, accent);
+        auto* white = ColorBrush(rt, 0xFFF9E5);
+        auto* base = ColorBrush(rt, 0x071025);
+        if (!gold || !color || !white || !base) return;
+        auto dot = [&](ID2D1SolidColorBrush* ink, float x, float y, float size, float opacity) {
+            ink->SetOpacity(opacity);
+            rt->FillEllipse(D2D1::Ellipse({cx+x,cy+y},size,size),ink);
+        };
+        // Orbit the record in two passes so the rear arc disappears behind the grooves.
+        auto orbit = [&](float offset) {
+            for (int i=0; i<=48; ++i) {
+                const float a = offset + i * .06545f;
+                const float u = 19.5f * std::cos(a), v = 5.f * std::sin(a);
+                const float sparkle = std::max(0.f, 1.f - 18.f * (1.f - std::cos(a - t * 1.55f)));
+                dot(sparkle > .6f ? white : color, ct*u-st*v, st*u+ct*v,
+                    .53f + .57f*sparkle, .63f+.21f*hot+.15f*sparkle);
+            }
+        };
+        orbit(3.141593f);
+        dot(base,0,0,15,1);
+        for (int i=0; i<72; ++i) {
+            const float angle = i * .08726646f;
+            const float u = std::cos(angle), v = std::sin(angle);
+            const float shine = .5f + .5f * std::cos(2.f*angle - t*1.7f);
+            dot(gold,15*u,15*v,.7f,.5f+.5f*shine);
+            for (int ring=0; ring<3; ++ring) {
+                const float r = 7.f + 2.7f * ring;
+                dot(ring == 1 ? gold : color,r*u,r*v,.52f,.14f+.53f*shine*shine);
+            }
+        }
+        dot(color,0,0,5.4f,.42f);
+        dot(color,0,0,3.8f,.95f);
+        dot(base,0,0,1.8f,1);
+        dot(white,0,0,.8f,.95f);
+        orbit(0);
+        const float a = t*.85f;
+        dot(white,15*std::cos(a),15*std::sin(a),1.1f,1);
+        gold->SetOpacity(1); color->SetOpacity(1); white->SetOpacity(1);
     }
 
     void Interface::DrawButtonParticles(ID2D1RenderTarget* rt, D2D1_RECT_F rect, int id, float hot, float opacity)

@@ -1,11 +1,75 @@
 import { DurableObject } from "cloudflare:workers";
-import { musicPack } from "./Modules/Music packs.mjs";
+import albums from "./Public/Shared/Albums.js";
 
 const desktopOrigin = "https://chillzone.puvniverse.invalid";
 const roomLimit = 64;
 const voiceLimit = 6;
 const maxVideoTiles = 12;
 const viewersPerSource = 6;
+
+// A release host may ignore Range. Discard the prefix and stop reading at the
+// last MP3 byte, without buffering the archive or exposing neighbouring tracks.
+function trackStream(body, { offset, size }) {
+  const reader = body.getReader();
+  const end = offset + size;
+  let position = 0;
+  return new ReadableStream({
+    async pull(controller) {
+      while (position < end) {
+        const { done, value } = await reader.read();
+        if (done) throw Error("Truncated release");
+        const start = position;
+        position += value.byteLength;
+        if (position <= offset) continue;
+        controller.enqueue(value.subarray(Math.max(0, offset - start), end - start));
+        if (position >= end) {
+          controller.close();
+          await reader.cancel();
+        }
+        break;
+      }
+    },
+    cancel() { return reader.cancel(); },
+  });
+}
+
+// Only catalogue entries are public. Never forward a client URL, headers or
+// cookies to GitHub. All ranges refer to stored (uncompressed) ZIP entries.
+async function albumDownload(url, method) {
+  const album = albums.find(item => url.pathname === "/albums/" + item.file);
+  const index = /^\?track=(0|[1-9]\d*)$/.exec(url.search)?.[1];
+  const song = album?.songs[index];
+  if (!album || (url.search && !song)) return new Response(null, { status: 404 });
+  if (method !== "GET" && method !== "HEAD") {
+    return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+  const size = song?.size ?? album.size;
+  const range = song && song.offset + "-" + (song.offset + size - 1);
+  const headers = { Accept: "application/octet-stream", "User-Agent": "PUvniverse", "Accept-Encoding": "identity" };
+  if (song) headers.Range = "bytes=" + range;
+  try {
+    const source = await fetch("https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/" + album.file, {
+      method, redirect: "follow", headers,
+    });
+    const length = Number(source.headers.get("Content-Length"));
+    const full = source.status === 200 && length === album.size;
+    const partial = song && source.status === 206 && length === size &&
+      source.headers.get("Content-Range") === "bytes " + range + "/" + album.size;
+    if ((full || partial) && (method === "HEAD" || source.body)) {
+      const body = method === "HEAD" ? null : song && full ? trackStream(source.body, song) : source.body;
+      const name = song ? "Track-" + (Number(index) + 1) + ".mp3" : album.file;
+      return new Response(body, { headers: {
+        "Accept-Ranges": "none",
+        "Content-Type": song ? "audio/mpeg" : "application/zip", "Content-Length": String(size),
+        "Content-Disposition": 'attachment; filename="' + name + '"',
+        "Cache-Control": "public, max-age=86400, immutable",
+        "Cross-Origin-Resource-Policy": "same-origin", "X-Content-Type-Options": "nosniff",
+      } });
+    }
+    await source.body?.cancel();
+  } catch { /* Do not forward upstream errors or signed release URLs. */ }
+  return new Response(null, { status: 502 });
+}
 
 function send(socket, packet) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(packet));
@@ -36,7 +100,7 @@ function description(sdp, type, kind) {
 export default {
   fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/music-packs/v1/")) return musicPack(request, env);
+    if (url.pathname.startsWith("/albums/")) return albumDownload(url, request.method);
     if (url.pathname !== "/chillzone") return env.ASSETS.fetch(request);
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("WebSocket required", { status: 426 });

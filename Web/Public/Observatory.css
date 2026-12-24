@@ -444,8 +444,34 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 .tools .slider + .panel-button { margin-top:3px; }
 .tools .flight-guide { margin:5px 0 7px; }
 
-.tools .queue-line .panel-button { height:30px; }
-.tools .queue-line .panel-button:last-child { font-size:11px; }
+/* Measurements are also the hit boxes for the particle mask. */
+.tools .panel-button[data-library] { padding-inline:25px 7px; height:32px; }
+.tools .panel-button[data-library] span { flex:1; text-align:left; }
+.tools .panel-button:is([data-library=album],[data-library=pack]) { height:51px; }
+.tools .panel-button[data-library=album] {
+  flex-direction:column; padding:0 12px 0 46px; gap:3px; align-items:stretch;
+}
+.tools .panel-button[data-library=album] span { flex:none; font-size:12px; line-height:16px; }
+.tools .panel-button[data-library=album] span+span { color:#a0eaff; font-size:10.5px; font-weight:540; }
+.tools [data-library=album][data-album="1"] span+span { color:#d5b9ff; }
+.tools [data-library=album][data-album="2"] span+span { color:#ffc58c; }
+.tools [data-library=album][data-album="3"] span+span { color:#83f6cd; }
+.tools .panel-button[data-library]:enabled:is(:hover,:focus-visible) span { color:#ffdf9c; }
+.tools .panel-button[data-library=pack] { padding:24px 2px 0; font-size:10.5px; }
+.tools .panel-button:is([data-library=pack],[data-library=next]) span { text-align:center; }
+.tools .panel-button[data-library=next] { padding:0; color:#b7ecff; }
+.tools .panel-button:is([data-library=track],[data-library=back],[data-library=now]) { height:30px; }
+.tools .panel-button[data-library=track] { padding-inline:28px; }
+.tools .panel-button[data-library=track]:disabled { color:#bfcee1; }
+.tools .panel-button[data-library=back] { color:#a3edff; }
+.tools .panel-button[data-library=record] { padding-left:34px; }
+.tools .panel-button:is([data-library=now],[data-library=playing]) { color:#ffe4ab; }
+.tools .album-title { color:#f9f3dc; font-weight:650; }
+.tools .lyrics-warning { color:#ffcb9c; }
+.tools .queue-line .panel-button[data-library] { height:30px; }
+.tools .panel-button:is([data-library=up],[data-library=down],[data-library=remove]) { font-size:11px; }
+.tools .panel-button:is([data-library=up],[data-library=down],[data-library=remove]),
+.tools .tools-row:has([data-library=remove]) .panel-button { padding-inline:16px 3px; }
 
 .guide-link { background:none; padding:0; border:0; color:#99e8ff; }
 .guide-link:hover { color:white; }

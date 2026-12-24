@@ -26,9 +26,11 @@ Hold a menu’s grip until arrows appear, then drag to reposition it. Universe a
 ## Saving and sharing
 
 - Press **F12** or choose **Generate 4K image** to download a 3840 × 2160 PNG of the environment.
-- Choose **Guide** in the title bar for 81 steps covering the menus and 43 settings. Seven steps highlight the Games icon and explain how to play. They leave the game closed. On any step, **Record 4K** saves a [silent 5.6-second demonstration](../Guide.md#recording-one-step).
+- Choose **Guide** in the title bar for 82 steps covering the menus, music packs and 43 settings. Seven steps highlight the Games icon and explain how to play. They leave the game closed. On any step, **Record 4K** saves a [silent 5.6-second demonstration](../Guide.md#recording-one-step).
 - Select **Store** in the title bar to open the [Microsoft Store listing](https://apps.microsoft.com/detail/9MZ6WTZ6CT1P) for Windows.
-- Choose **Music** to [manage local tracks and playlists](../Guide.md#music-and-the-electron). The browser plays the seven included tracks and compatible local recordings. [Music pack purchases and restores](../Guide.md#optional-music-packs-on-windows) require the Microsoft Store edition on Windows.
+- Choose **Music** to [manage local tracks and playlists](../Guide.md#music-and-the-electron). The browser plays the seven included songs and local MP3 or WAV recordings.
+- Open **Music → Packs** and select a rotating record or title to browse its tracks. Select a song’s row to add it, or use the separate download arrow above **Pack** for the [whole pack](../Guide.md#adding-a-music-pack). **Search songs** finds pack names and track titles. *Deep field solitude* requires 18+ confirmation because its lyrics reference marijuana.
+- The browser verifies downloads from GitHub through Cloudflare. A plus sign means **Add** from the local cache, a checkmark means **Queued**, and the animated wave marks the playing track. To keep the queue and downloaded tracks in site storage, name the playlist in **Music → Manage** and choose **Save**.
 - In **Video**, [preview or export a 4K music video](../Guide.md#recording-a-music-video). Browser encoding requires OffscreenCanvas and WebCodecs with H.264 and AAC encoding. A full export also requires access to a local file picker or private browser storage.
 - Open **Universe** to [transfer space, camera and electron settings](../Guide.md#transferring-settings) between compatible Windows and browser versions.
 - Open [Chillzone](../Guide.md#chillzone) for public chat, direct voice, cameras and screen shares. Guest audio starts muted. Press **M** to mute all selected voices or restore the previous mix.
@@ -80,8 +82,6 @@ Open [the local preview](http://127.0.0.1:8825/). Wrangler runs [Prepare.mjs](Pr
 To test the same local room on Windows, add `-LocalChillzone` to a [Windows build command](../Engine.md#build-for-windows). The preview executable goes to `Build\Preview\Arm64` or `Build\Preview\X64` and connects to the local Worker on port 8825. Regular Windows builds use the production route.
 
 [Worker.js](Worker.js) serves the observatory and routes `/chillzone` WebSockets to a Durable Object for chat, presence and WebRTC signaling. The Worker forwards session descriptions and ICE candidates only between the participants establishing a connection. Media flows between devices using Cloudflare STUN for address discovery. Direct connections expose peer IP addresses. The app uses no SFU or TURN relay.
-
-The Worker also routes `/music-packs/v1/*` to the [Windows album service](Modules/Music%20packs.mjs). This endpoint accepts requests from the Store app and rejects browser requests carrying an Origin header. The service requires private album storage and Store verification. Without those bindings, the service returns an unavailable response before checkout. The public website serves the standard playlist separately. See [Windows music pack delivery](../Tools/Windows%20music%20packs.md) for setup and testing.
 
 After preview approval, an authorized maintainer can deploy the Worker and assets to [o0space0o.app](https://o0space0o.app/) using the route in [wrangler.jsonc](wrangler.jsonc).
 

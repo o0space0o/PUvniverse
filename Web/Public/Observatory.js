@@ -258,7 +258,7 @@ function importSettings(body,refresh) {
   },show);
 }
 
-const portals = new Portals(settings,makeSlider,openPage,invalidate);
+const portals = new Portals(settings,makeSlider,openPage,invalidate,library);
 const games = particleInterface.games = new Games(particleInterface,motion,()=>leaveGames(),invalidate,makeSlider,()=>controlOrbits.clear());
 const panels = particleInterface.panels = new Panels(particleInterface,invalidate,()=>controlOrbits.clear());
 const viewer = particleInterface.viewer = particleInterface.chillzone.viewer = new Viewer(particleInterface,()=>{
@@ -267,7 +267,7 @@ const viewer = particleInterface.viewer = particleInterface.chillzone.viewer = n
 });
 function openPage(name,body,leaf,refresh,listPages) {
   if(name==="Video") movie.open(body,refresh);
-  if(name==="Music") library.open(body,leaf,refresh,listPages);
+  if(name==="Music") library.open(body,leaf,refresh,listPages,!!settings.touring);
   if(name==="Colors") colors(settings,body,refresh,show,invalidate,colorState);
   if(name==="Universe") {
     const change=seeds=>{

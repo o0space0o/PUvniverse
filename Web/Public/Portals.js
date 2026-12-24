@@ -1,6 +1,7 @@
 import { bounds } from "./Layout.js";
 import { qualityNames } from "./Quality.js";
 import controls from "./Shared/Controls.js";
+import albums from "./Shared/Albums.js";
 
 export function defaults() {
   return Object.fromEntries(controls.map(([,id,,, ,v]) => [id, v]));
@@ -55,7 +56,7 @@ function searchActions(side) {
 }
 const destinations = {
   Camera:["Movement","Shortcuts"],
-  Music:["Queue","Manage","Saved"],
+  Music:["Queue","Manage","Saved","Packs"],
   Electron:["Sound","Motion","Energy"],
   Stars:["Starlight","Motion"],
   Clouds:["Gas","Dust","Distance"],
@@ -169,7 +170,7 @@ function pageRow(links,travel) {
 }
 
 export class Portals {
-  constructor(settings, makeSlider, open, invalidate) {
+  constructor(settings, makeSlider, open, invalidate, library) {
     this.settings = settings;
     this.panels = pages.map((names, side) => {
       const host = document.getElementById(side ? "generator" : "flight");
@@ -195,8 +196,13 @@ export class Portals {
           ...list.map(([,id,title],i)=>[title,name,pageFor(name,i),controlAliases[id]]));
       }
       index.push(...searchActions(side));
-      const navigate = (name,leaf,focus=false,trip=null) => {
+      if (!side) for (const album of albums) {
+        index.push([album.title,"Music",3,"Albums GitHub "+album.file,album]);
+        for (const song of album.songs) index.push([song.title,"Music",3,null,album,song]);
+      }
+      const navigate = (name,leaf,focus=false,trip=null,album=null,song=null) => {
         if (state.elapsed < 1) return;
+        if (!side && !settings.touring && !trip?.loop) library.browse(album,song);
         state.clearSearch=!trip;
         state.trip=trip;
         state.slot = Math.max(0,names.indexOf(name||state.selected));
@@ -220,6 +226,10 @@ export class Portals {
           state.clearSearch=false;
         }
         state.selected = name;
+        if (!side) {
+          search.placeholder=name==="Music" && state.leaf===3?"Search songs":"Search flight";
+          search.setAttribute("aria-label",search.placeholder);
+        }
         const query = searchKey(search.value);
         const results = query ? index.filter(([label,,,alias])=>searchKey(label).includes(query) ||
           (alias && searchKey(alias).includes(query))) : [];
@@ -250,8 +260,15 @@ export class Portals {
         host.append(body);
         if (query) {
           if (!results.length) body.append(ink("No matching controls"));
-          for (const [title,page,n] of results.slice(leaf*5,leaf*5+5))
-            action(body,!page||title===page?title:page+" · "+title,()=>navigate(page,n,true));
+          for (const [title,page,n,,album,song] of results.slice(leaf*5,leaf*5+5)) {
+            const label=album ? title+(album.adult?" · 18+":song?"":" · Pack") :
+              !page||title===page?title:page+" · "+title;
+            const result=action(body,label,()=>navigate(page,n,true,null,album,song));
+            if(album) {
+              result.dataset.library=song?"note":"record";
+              result.dataset.album=albums.indexOf(album);
+            }
+          }
         } else {
           const slider=([,id,label,min,max,initial])=>{
             const flyby = id === "meteors" || id === "flybyMatch";
@@ -292,6 +309,8 @@ export class Portals {
             state.listnav=pageLinks(body,title,pages,at,null,turn);
             return turn;
           };
+          if(name==="Music" && leaf===3) body.openPack=(album,trigger)=>
+            navigate(name,leaf,trigger.matches(":focus-visible"),{level:"subnav",index:leaf,reverse:!album},album);
           open(name,body,leaf,refresh,listPages);
         }
         state.tick = body.tick;

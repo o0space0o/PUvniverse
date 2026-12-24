@@ -1,6 +1,6 @@
 # PUvniverse
 
-**[Fly in your browser](https://o0space0o.app/)** · **[Download for Windows](#get-puvniverse)** · [Games](#games) · [User guide](Guide.md) · [Release notes](https://github.com/o0space0o/PUvniverse/releases)
+**[Fly in your browser](https://o0space0o.app/)** · **[Download for Windows](#get-puvniverse)** · [Games](#games) · [Music packs](#download-music-packs) · [User guide](Guide.md) · [Release notes](https://github.com/o0space0o/PUvniverse/releases)
 
 PUvniverse is a real-time space observatory for Windows and the web. Fly through layers of glowing gas, follow two stars around their shared center, or watch a black hole bend the starlight behind it. Each launch or refresh creates a new environment.
 
@@ -31,7 +31,7 @@ Opening PUvniverse again on Windows brings the existing window forward. In brows
 3. **Make the view yours.** Try **Deep blue** in **Colors**, then adjust **Dark dust** in **Clouds** and **Bloom** in **Optics**. Choose **Universe → Save environment** to revisit this environment on the same device.
 4. **Capture the moment.** Press **F12** or choose **Generate 4K image** to save a 3840 × 2160 PNG without the controls. Windows saves it in `Pictures\PUvniverse`. Your browser downloads it.
 
-Choose **Guide** in the title bar for an interactive tour. It covers 43 settings, points out Games and restores your settings when you finish or exit. The [written guide](Guide.md) covers the controls, including how to transfer your space, camera and electron settings.
+Choose **Guide** in the title bar for an 82-step tour on Windows and the web. It covers 43 settings, introduces Games and music packs, and restores your settings when you finish or exit. The [written guide](Guide.md) covers the controls, including how to transfer your space, camera and electron settings.
 
 ### Flight controls
 
@@ -78,11 +78,26 @@ Each launch or refresh shuffles the seven included tracks. The browser streams t
 
 Listen for a beat and watch the bright strands tumble. Adjust the motion, color and response to bass and treble in **Electron**.
 
-The Microsoft Store edition supports [optional five-song music packs](Guide.md#optional-music-packs-on-windows) where available. Check the Store for local pricing. The GitHub executable and browser have no album checkout. Two songs on *Voices in orbit* are also in the included playlist.
-
 Open **Video**, choose a song and frame your flight. Include the electron or the Big Bang opening if you like. **Preview** shows the opening seconds. **Export MP4** renders the full flight at 3840 × 2160 and 30 frames per second. Chat, guest video and microphone audio stay out of the recording.
 
 Windows uses Media Foundation for encoding. Browser video export requires OffscreenCanvas and WebCodecs with H.264 and AAC encoding. See the [video guide](Guide.md#recording-a-music-video) for quality levels and file sizes.
+
+### Download music packs
+
+Open **Music → Packs**. Select a rotating record or its title to browse the songs, then choose a row to add one track. The separate download arrow above **Pack** adds the whole pack. **Search songs** finds pack names and song titles. Try *Friends* or *Tony*.
+
+The packs are free on GitHub. PUvniverse verifies downloads before adding them to the queue. A plus sign means **Add** from this device, a checkmark means **Queued**, and the animated wave marks the playing track. To keep the queue, enter a playlist name in **Music → Manage** and choose **Save**.
+
+**Deep field solitude is for adults only (18+) because its lyrics reference marijuana.** The app asks you to confirm **I am 18+** or **18+** before adding music from this pack.
+
+| Pack download | MP3s | Tracks in order |
+| --- | --- | --- |
+| [Lost in space · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/22.12.26.zip) | 8 | Lost in Space · Dit is Gecirkeld · Tweemaan · Vanbinnomheen · Verergens · Return to My Name · Uiter kracht · Verdwaald in de Ruimte |
+| [Voices in orbit · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/23.12.26.zip) | 7 | The Voice You've Searched For · La Voix de l'Inconnu · Réveil du vieux gramophone · Rhythm of the Stars · The Echo You Imagined · Imagine One · Pew-Pew |
+| [Deep field solitude · 18+ · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/24.12.26.zip) | 5 | Calm in My Own Company · Calm in My Own Company ( v2. ) · Deep Field Solitude · Forgetting Distant Stars · I Trust It Now |
+| [Friends · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/Friends.zip) | 1 | Tony |
+
+The four packs contain 21 tracks. Seven already come with the app, leaving 14 additional songs. To [add tracks manually](Guide.md#adding-a-music-pack), extract a ZIP above, choose **Music → Manage → Add track**, select the MP3 files and save your playlist.
 
 ## Chillzone
 

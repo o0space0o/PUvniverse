@@ -57,6 +57,25 @@ const controls = readFileSync(new URL("../Shared/Controls.inc", import.meta.url)
   });
 writeFileSync(new URL("Controls.js", publicShared), "export default " + JSON.stringify(controls, null, 2) + ";\n");
 
+// Share the verified byte ranges with Windows. Never unpack paths supplied by a ZIP.
+const albums=[];
+for (const line of readFileSync(new URL("../Shared/Music%20packs.inc",import.meta.url),"utf8").split(/\r?\n/)) {
+  if (!line || line.startsWith("//")) continue;
+  const [,kind,values]=/^PUV_(ALBUM|SONG|END)\((.*)\)$/.exec(line);
+  const fields=JSON.parse("["+values+"]");
+  if (kind==="ALBUM") {
+    const [title,file,size,digest]=fields;
+    albums.push({title,file,size,digest,adult:file==="24.12.26.zip",songs:[]});
+  } else if (kind==="SONG") {
+    const [title,size,ms,digest,offset]=fields;
+    const album=albums.at(-1),last=album.songs.at(-1);
+    if (offset<0 || size<=0 || offset+size>album.size || (last && last.offset+last.size>offset) ||
+        !/^[a-f0-9]{64}$/.test(digest)) throw Error("Invalid track range for "+title);
+    album.songs.push({title,size,ms,digest,offset});
+  } else if (!albums.at(-1).songs.length) throw Error("Empty music pack");
+}
+writeFileSync(new URL("Albums.js",publicShared),"export default "+JSON.stringify(albums,null,2)+";\n");
+
 const guide = readFileSync(new URL("../Shared/Guide.inc", import.meta.url), "utf8")
   .trim().split(/\r?\n/).map(line=>{
     const [,page,id,text]=/^PUV_GUIDE\((\w+), (\w+), "(.+)"\)$/.exec(line);
@@ -67,8 +86,7 @@ if(guide.length!==controls.length || new Set(guide.map(([id])=>id)).size!==contr
   throw new Error("Missing or repeated guide content");
 writeFileSync(new URL("Guide.js",publicShared),"export default "+JSON.stringify(Object.fromEntries(guide),null,2)+";\n");
 
-const tour=readFileSync(new URL("../Shared/Tour.inc",import.meta.url),"utf8").trim().split(/\r?\n/)
-.filter(line=>!line.startsWith("PUV_WINDOWS(")).map(line=>{
+const tour=readFileSync(new URL("../Shared/Tour.inc",import.meta.url),"utf8").trim().split(/\r?\n/).map(line=>{
   const section=/^PUV_SECTION\((\w+)\)$/.exec(line);
   if(section) return [section[1]];
   const [,page,leaf,id,fields]=/^PUV_STEP\((\w+), (-?\d+), (\w+), (.+)\)$/.exec(line);

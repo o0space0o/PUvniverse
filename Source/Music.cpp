@@ -89,13 +89,7 @@ namespace star
 
     namespace
     {
-#ifdef PUV_ALBUM_CHECK
-        constexpr wchar_t library[] = L"Software\\PUvniverse\\Album check tracks";
-#elif defined(PUV_LOCAL_ALBUMS)
-        constexpr wchar_t library[] = L"Software\\PUvniverse\\Album preview tracks";
-#else
         constexpr wchar_t library[] = L"Software\\PUvniverse\\Tracks";
-#endif
         std::wstring KnownPath(const std::wstring& key)
         {
             wchar_t path[32768]{};
@@ -183,10 +177,19 @@ namespace star
         return true;
     }
 
+    bool Music::SameRecording(const Entry& item, const wchar_t* digest, const wchar_t* title, float duration)
+    {
+        // The bundled tracks retain their stable playlist IDs. Local files
+        // always use content hashes, even when titles or lengths coincide.
+        return item.resource ? item.duration == duration && !_wcsicmp(item.title.c_str(), title) : item.key == digest;
+    }
+
     bool Music::AddVerifiedTracks(std::vector<Entry> tracks)
     {
         const auto find = [&](const Entry& track) {
-            return std::find_if(queue_.begin(), queue_.end(), [&](const Entry& item) { return item.key == track.key; });
+            return std::find_if(queue_.begin(), queue_.end(), [&](const Entry& item) {
+                return SameRecording(item, track.key.c_str(), track.title.c_str(), track.duration);
+            });
         };
         const auto additional = std::count_if(tracks.begin(), tracks.end(), [&](const Entry& track) {
             return find(track) == queue_.end();
@@ -198,7 +201,7 @@ namespace star
                 track.path.c_str(), DWORD((track.path.size() + 1) * sizeof(wchar_t)));
             auto slot = find(track);
             if (slot == queue_.end()) queue_.push_back(std::move(track));
-            else *slot = std::move(track);
+            else if (!slot->resource) *slot = std::move(track);
         }
         if (current_.samples.empty() && voice_ == nullptr && playing_) ChangeTrack(track_);
         return true;

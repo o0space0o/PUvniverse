@@ -1,6 +1,6 @@
 # PUvniverse user guide
 
-[Get PUvniverse](README.md#get-puvniverse) · [Flight and menus](#finding-a-control) · [Games](#inspecting-asteroids) · [Settings](#transferring-settings) · [Music](#music-and-the-electron) · [Music packs](#optional-music-packs-on-windows) · [Video](#recording-a-music-video) · [Chillzone](#chillzone)
+[Get PUvniverse](README.md#get-puvniverse) · [Flight and menus](#finding-a-control) · [Games](#inspecting-asteroids) · [Settings](#transferring-settings) · [Music](#music-and-the-electron) · [Music packs](#adding-a-music-pack) · [Video](#recording-a-music-video) · [Chillzone](#chillzone)
 
 The Windows app and [browser observatory](https://o0space0o.app/) open with a 14-second flight through the Big Bang. The moving point of light can linger while PUvniverse prepares the menus, environment and asteroid particles. This extra loading time varies by device. The controls become available when the particles settle. With reduced motion enabled, the environment appears gradually and starts paused. Press **P** to begin flying.
 
@@ -13,7 +13,7 @@ The browser cannot check free system RAM. In browsers with Web Locks, a second t
 
 ## Taking the tour
 
-Choose **Guide** in the title bar. The tour has **81 steps in the browser** and **82 on Windows**, including 43 settings. Seven steps highlight the gamepad and explain asteroid inspection and play. The tour leaves Games closed and fires no shots. Windows includes an extra step explaining optional music packs. It opens no checkout.
+Choose **Guide** in the title bar. The tour has **82 steps** on Windows and in the browser, including 43 settings and a lesson on [downloading music packs](#adding-a-music-pack). Seven steps highlight the gamepad and explain asteroid inspection and play. The tour leaves Games closed and fires no shots.
 
 The tour advances automatically. Each lesson lasts 5.6 seconds, with a little extra time for menu transitions. Choose **Pause** to study a step and **Play** to resume. Use **Back** and **Next** or the left and right arrow keys to move between steps. **Home** and **End** jump to the first and last steps. **Finish**, **Exit** and **Esc** restore your settings and menus. Flight continues from your current position and heading. Reduced motion starts the tour paused.
 
@@ -170,22 +170,49 @@ The transport below the electron controls playback, track selection, repeat, mut
 
 On Windows, keep your original recordings in place. The app remembers where to find them. A browser can keep copies in site storage. Clearing that storage removes the saved copies and lists. Removing a song from a playlist leaves its original file intact. Playlist exports exclude audio data and local file paths.
 
-### Optional music packs on Windows
+**Music → Manage → Restore songs** replaces the current queue with the seven included songs. Save your playlist first if you want to keep its order and local tracks.
 
-Open **Music → Manage → Music packs** in the [Microsoft Store edition](https://apps.microsoft.com/detail/9MZ6WTZ6CT1P). Purchases and restores depend on the Store listing for your account and the online album service. The standalone GitHub executable directs you to the Store edition. In the browser, **Store** in the title bar opens the Windows listing. The website has no purchase or restore option.
+### Adding a music pack
 
-| Pack | Five recordings |
+Open **Music → Packs** to browse the four free GitHub packs. **Search songs** matches both pack names and song titles on your device. Try *Friends* to find the pack or *Tony* to find its song.
+
+- **One song** — Select the rotating record or the pack title on the left. Choose a song’s row to add it. Select **Packs** to return to the collection.
+- **Whole pack** — Use the separate control on the right, with a download arrow above **Pack**. This adds the pack’s songs to your queue.
+
+| Symbol | Meaning |
 | --- | --- |
-| Lost in space | Lost in Space, Dit is Gecirkeld, Tweemaan, Vanbinnomheen, Verergens |
-| Voices in orbit | The Voice You've Searched For, La Voix de l'Inconnu, Réveil du vieux gramophone, Rhythm of the Stars, The Echo You Imagined |
+| Download arrow | Download and verify the selection before adding it. |
+| Plus sign · **Add** | Add music already on this device to the queue. |
+| Checkmark · **Queued** | The selection is already in your queue. |
+| Animated wave | This track is playing. |
 
-**Rhythm of the Stars** and **The Echo You Imagined** are also among the seven included recordings. You can play them from the standard queue.
+**Deep field solitude is for adults only (18+) because its lyrics reference marijuana.** If you’re at least 18, confirm **I am 18+** for a song or **18+** for the whole pack.
 
-1. Choose **Get album** to see the Microsoft Store price and decide whether to purchase. If the signed-in Store account already owns the album, use **Restore** to request a download without opening checkout.
-2. Keep the app open while it downloads and verifies the five MP3 files. They go into the **PUvniverse albums** folder in your Windows Music library.
-3. Choose **Add to queue** to use the verified local files. Then choose **Back to playlists → Save** to keep your queue. An exported playlist contains references to the tracks. It does not transfer the recordings or Store ownership.
+Open **Music → Queue** to review your selection. To keep the queue in its current order, go to **Music → Manage**, enter a playlist name and choose **Save**. Reopen it later in **Music → Saved**.
 
-**Restore songs** in **Manage** puts the seven included songs back in the queue. It leaves downloaded albums on disk.
+On **Windows**, PUvniverse verifies the download and saves the MP3s under `Music\PUvniverse albums`, in a folder named after the pack. Leave the files there so saved playlists can find them. In the **browser**, saving a playlist keeps copies of the downloaded songs in site storage. Clearing that storage removes the copies and the saved list.
+
+#### Manual download
+
+You can also download the ZIP files directly from GitHub. The four packs contain 21 tracks, including the seven that come with the app. **Bold** titles are already in the starting queue.
+
+| Track | [Lost in space · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/22.12.26.zip) | [Voices in orbit · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/23.12.26.zip) | [Deep field solitude · 18+ · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/24.12.26.zip) |
+| --- | --- | --- | --- |
+| 1 | Lost in Space | The Voice You've Searched For | Calm in My Own Company |
+| 2 | Dit is Gecirkeld | La Voix de l'Inconnu | Calm in My Own Company ( v2. ) |
+| 3 | Tweemaan | Réveil du vieux gramophone | Deep Field Solitude |
+| 4 | Vanbinnomheen | **Rhythm of the Stars** | Forgetting Distant Stars |
+| 5 | Verergens | **The Echo You Imagined** | I Trust It Now |
+| 6 | **Return to My Name** | **Imagine One** | |
+| 7 | **Uiter kracht** | **Pew-Pew** | |
+| 8 | **Verdwaald in de Ruimte** | | |
+
+The fourth pack, [Friends · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/Friends.zip), contains one track, *Tony*.
+
+1. Download the ZIP you want and extract it into a folder you want to keep. In Windows, right-click the ZIP and choose **Extract All**.
+2. Open **Music → Manage → Add track** in PUvniverse. **Import** opens a saved playlist file instead.
+3. Select the extracted MP3 files. You can select several at once. If the seven included songs are still in your queue, skip tracks 6–8 of *Lost in space* and tracks 4–7 of *Voices in orbit* to avoid duplicates.
+4. Open **Queue** to check the track order. To reposition the current track, choose **Up** or **Down** on Windows, or **Move ↑** or **Move ↓** in the browser. Return to **Manage**, enter a playlist name and choose **Save**. Reopen it later in **Music → Saved**.
 
 ## Recording a music video
 
@@ -200,6 +227,8 @@ Open **Video**, choose a song and frame the flight. Video quality starts at **Me
 All three use 3840 × 2160 at 30 frames per second with H.264 and 48 kHz AAC stereo. Watch the frame count and estimated time remaining. Actual size and speed depend on the scene, hardware and encoder. Keep the app open until it finishes. **Cancel export** stops the job. Windows uses Media Foundation. The browser needs WebGL 2, OffscreenCanvas and WebCodecs with H.264 and AAC encoding. Long exports may require extra local storage.
 
 ## Chillzone
+
+> **Webcam feeds are unmonitored.** The public room may contain adult content. You’re responsible for what you choose to share and watch.
 
 Open the speech bubble for public chat under your assigned guest name. On Windows, Chillzone requires Microsoft Edge WebView2. Everyone in the room can read the messages. Media uses direct peer connections. Peers can see your public IP address. Some networks block direct calls. There is no media relay. Chat can still work independently.
 

@@ -22,15 +22,15 @@ The Windows app can run without a web deployment. Games requires the Microsoft E
 | [Source](Source/) | Windows application, camera, environment, rendering, particle controls, music and video export |
 | [Shaders](Shaders/) | Direct3D 11 star, gas, interface and image processing passes |
 | [Resources](Resources/) | Embedded Windows resources, including the Oxanium typeface |
-| [Web](Web/) | Browser application, Games modules, WebGL 2 renderer, Chillzone and album services |
-| [Shared](Shared/) | Control definitions, tour content, music catalogues, Windows Chillzone scripts and shared shader code |
-| [Tools](Tools/) | Windows Games bundling and private album preparation |
+| [Web](Web/) | Browser application, Games modules, WebGL 2 renderer and Chillzone service |
+| [Shared](Shared/) | Control definitions, tour content, track list, Windows Chillzone scripts and shared shader code |
+| [Tools](Tools/) | Bundling Games for Windows |
 
 ### Guide and settings
 
-[Controls.inc](Shared/Controls.inc) defines the ranges and defaults for 43 settings. [Guide.inc](Shared/Guide.inc) supplies their explanations. [Tour.inc](Shared/Tour.inc) combines these sections with 38 common lessons and one Windows-only music packs lesson. The result is 81 steps in the browser and 82 on Windows. The seven Games steps highlight the gamepad while leaving the game closed. Recording one lesson captures its 5.6-second presentation with the interface and no sound.
+[Controls.inc](Shared/Controls.inc) defines the ranges and defaults for 43 settings. [Guide.inc](Shared/Guide.inc) supplies their explanations. [Tour.inc](Shared/Tour.inc) combines these sections with 39 other lessons for 82 steps on Windows and in the browser. Both platforms include the music packs lesson. The seven Games steps highlight the gamepad while leaving the game closed. Recording one lesson captures its 5.6-second presentation with the interface and no sound.
 
-[Settings.js](Web/Public/Settings.js) and [Preferences.cpp](Source/Preferences.cpp) read and write the portable settings. A Medium selection uses file format 5. High, Ultra and Astronomical use format 3. Format 4’s automatic mode maps to Medium. The format covers the environment, flight, camera and electron. Session-only Games controls, playlists, album ownership, Chillzone identity and video options stay outside it.
+[Settings.js](Web/Public/Settings.js) and [Preferences.cpp](Source/Preferences.cpp) read and write the portable settings. A Medium selection uses file format 5. High, Ultra and Astronomical use format 3. Format 4’s automatic mode maps to Medium. The format covers the environment, flight, camera and electron. Session-only Games controls, playlists, Chillzone identity and video options stay outside it.
 
 ## Rendering budgets
 
@@ -113,7 +113,7 @@ The renderer prepares the menu and asteroid programs, checks shader completion a
 
 Windows checks free physical memory and commit headroom above a 2 GiB reserve. It can defer Games until the user opens it or prepare one or five bodies. In the browser, reported memory of at least 8 GB selects five bodies, at least 4 GB selects two, and a smaller or unavailable estimate selects one. The lowest environment ceiling also limits preparation to one body. Memory pressure can evict unused bodies and release idle surfaces. A lost graphics context requires a fresh warm-up.
 
-Windows prepares the first shuffled song and, with additional headroom, loads the local Chillzone and guide panels without joining a room. A stalled or unavailable Windows component cannot trap the user in the opening. The website streams audio after startup. Camera, microphone, shared screens, networking, private downloads and 4K recording buffers are activated by their respective features.
+Windows prepares the first shuffled song and, with additional headroom, loads the local Chillzone and guide panels without joining a room. The website starts streaming audio once the expansion begins. Camera, microphone, shared screens and 4K recording buffers are activated by their respective features.
 
 Asteroid quality is independent of the environment’s Medium default. Inspection, play and preloading start at Low. Low, Medium, High and Ultra request square color and depth targets with sides of 384, 640, 1024 and 1280 pixels respectively. All four levels use the same elapsed time for menu travel. Memory limits can cap the requested size. A tier change resizes only these targets, preserving the mass samples and impact history.
 
@@ -159,11 +159,11 @@ The body keeps its own depth map. Released grains draw across the full viewport.
 
 [Music tracks.inc](Shared/Music%20tracks.inc) defines seven standard recordings and the identifiers used to relink older playlists. Windows embeds the originals. [Prepare.mjs](Web/Prepare.mjs) generates short, content-addressed audio sections for the browser. Startup shuffles the standard queue. Opening a saved playlist preserves its order.
 
-[Music packs.inc](Shared/Music%20packs.inc) defines two separate five-song album manifests. It lists file sizes and digests for verification. The final two tracks of *Voices in orbit* also appear in the standard queue. The public audio build uses only the standard track list.
+**Music → Packs** offers four free downloads from the dedicated [GitHub music release](https://github.com/o0space0o/PUvniverse/releases/tag/music-2026.12). The left menu’s search field matches pack names and song titles. Select a record to browse individual tracks, or use **Pack** to download the whole album. Both clients require separate 18+ confirmation before downloading music from *Deep field solitude* because it contains references to marijuana. The [music pack guide](Guide.md#adding-a-music-pack) lists all 21 tracks, including the seven recordings shared with the standard queue.
 
-[Music packs.cpp](Source/Music%20packs.cpp) checks the installed package identity before enabling Store actions. It checks service readiness before requesting checkout. **Restore** skips the purchase request. For either download, the [album service](Web/Modules/Music%20packs.mjs) verifies the signed-in account’s ownership of the specific product with Microsoft before reading the private object. The client verifies each file before installation and again when adding local files to the queue. Playlist exports carry identifiers and titles only, with timing and ordering information.
+[Music packs.inc](Shared/Music%20packs.inc) supplies archive sizes, track byte ranges and SHA-256 digests. On Windows, [Music packs.cpp](Source/Music%20packs.cpp) verifies the downloaded ZIP and the extracted MP3 files before installing a full pack under `Music\PUvniverse albums`. For an individual download, the client checks the selected MP3 against its catalog entry before adding it to the queue. The app uses GitHub for music delivery and requires no Microsoft Store purchase for the packs.
 
-The [delivery setup](Tools/Windows%20music%20packs.md) is separate from the public website build. Deploying the website alone does not publish an album or make it purchasable.
+[Music.cpp](Source/Music.cpp) remembers the paths of local MP3 and WAV files on Windows. [Library.js](Web/Public/Library.js) can keep copies in browser storage when the user saves a list. A playlist export carries track identifiers, titles, durations and order. The audio and local file paths remain on the device.
 
 ## Distant light
 

@@ -403,11 +403,11 @@ namespace star
                 return true;
             }
         }
-        if(id>=pageId && id<pageId+10 && (dx || key==VK_HOME || key==VK_END)){
-            int side=(id-pageId)/5;
+        if(id>=pageId && id<pageId+2*pageStride && (dx || key==VK_HOME || key==VK_END)){
+            int side=(id-pageId)/pageStride;
             auto& n=navigation_[side];
             if(n.elapsed<1) return true;
-            bool list=id>=pageId+3 && id<=pageId+4;
+            bool list=id>=pageId+4 && id<=pageId+5;
             int at=list?(n.leaf[2]==2?savedStart_:listStart_)/5:n.query.empty()?n.leaf[n.page]:n.resultOffset;
             int count=list?((n.leaf[2]==2?int(lists_.size()):music_.Count())+4)/5:n.count;
             if(count<2) return true;
@@ -415,7 +415,7 @@ namespace star
             if(at==to) return true;
             if(list) TurnList(to-at);
             else if(!n.query.empty()) ToolAction(600+side*20+(dx<0?1:2),settings),n.destination=to;
-            else ActivateButton(pageId+5*side+to,settings);
+            else ActivateButton(pageId+pageStride*side+to,settings);
             return true;
         }
         if(w->type==WidgetType::slider && IsFlybySlider(id) && (key==VK_HOME || key==VK_END)){

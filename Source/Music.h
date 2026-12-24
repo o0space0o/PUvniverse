@@ -28,6 +28,7 @@ namespace star
         void Edit(int command);
         void PlayNext(int index);
         bool AddLocal(const std::wstring& path,const std::wstring& expected={});
+        static bool SameRecording(const Entry& item, const wchar_t* digest, const wchar_t* title, float duration);
         bool AddVerifiedTracks(std::vector<Entry> tracks);
         static std::wstring Fingerprint(const std::wstring& path);
         bool LoadList(const std::wstring& path);

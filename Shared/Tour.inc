@@ -8,7 +8,7 @@ PUV_STEP(Home, 0, none, "Find a system", "Turn smoothly toward a binary star or 
 PUV_SECTION(Camera)
 PUV_STEP(Music, 0, none, "Your queue", "Pick a song, use +1 to play it next, or move and remove tracks. Add opens local MP3 and WAV files.")
 PUV_STEP(Music, 1, none, "Manage playlists", "Name and save a list locally. Export shares the order. Import and relink missing files with Add.")
-PUV_WINDOWS(Music, 1, none, "Music packs", "After the tour, open Manage and Music packs. In the Store edition, Restore checks an album you already own.")
+PUV_STEP(Music, 3, none, "Music packs", "Choose Pack for the full album, or open a record for one song. Search by title. Save the playlist to keep it.")
 PUV_STEP(Music, 2, none, "Saved playlists", "Open a saved list here. Rename and Duplicate are available on the editing page.")
 PUV_STEP(Music, 0, none, "Playback", "Use previous, play, next and repeat below the electron. Drag to seek or change volume.")
 PUV_SECTION(Electron)
