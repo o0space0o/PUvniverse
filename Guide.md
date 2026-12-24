@@ -109,6 +109,35 @@ These are artistic false-color simulations. The bands draw on the temperature an
 
 **Stars → Starlight → Twinkle** starts at **0.60×**. **Restore defaults** in **Stars** or **Optics** resets the sliders in that group during the current session.
 
+## Inspecting asteroids
+
+Select the gamepad in the title bar to open **Games**. The right menu contains **Library**, **Inspect** and **Settings**. In the browser preview, particles stream from the gamepad with the menu and assemble into a rotating asteroid. Both **Inspect** and **Settings** show it against the live environment. The earlier Windows build shows it between the menus. Flight continues in the background. If you’re sharing your microphone, camera or screen in Chillzone, stop sharing before you open Games.
+
+- Use **Previous** and **Next** in **Inspect** to compare Basalt ridge, Iron shard, Cinder shelf, Split crown and Frost vein. With the preview in focus, you can also use the arrow keys. In the browser, the selected portal draws in the current rock and any debris. The next rock assembles from the opposite portal.
+- Drag the rock to turn it. Scroll or press **+** and **−** to zoom. **Pause** stops the rock’s rotation independently of flight. **Rotate** resumes it.
+- In the **browser preview**, click a spot on the rock to shoot there. Pause the rotation and try clipping an edge, then shoot the thick center. Every hit disperses the entire asteroid. The star’s path, power and the material under the surface change the shape and speed of the burst. A click outside the rock does nothing. Each shot uses a color from the environment’s shooting stars.
+- Select **Test impact** for a diagonal shot. Watch for the first spray as the star hits, then a second spray if it breaks through. In the browser, **drag to orbit** during the impact or while paused. Scroll to zoom in on the exposed interior. Try looking at the far side to see whether there is an exit hole. **Resume** continues the same shot. Reduced motion starts paused. You can switch between **Inspect** and **Settings** without losing the shot.
+- In the browser, watch for the instant of contact. The shot slows to one eighth of the selected **Impact speed** while the first grains break free. A pressure wave crosses the surface and the exposed rock inside. The shot then returns smoothly to the selected speed. Reduced motion disables the camera kick and ripple.
+- The asteroid recoils as the wave travels through it. An off-center strike also tilts it. Loose grains scatter individually and stay fine even up close. Watch them pass in front of and behind the menu glass.
+- The timeline shows the phase, simulation time in seconds and playback direction. A tick marks contact. When **Forward** changes to **Rewinding**, the marker moves left and the timer counts down.
+- The inspector rewinds automatically as the burst thins out, after at most seven seconds of unpaused playback. You can pause and orbit in either direction. **Restore rock** resets the specimen immediately at the current viewing angle. Choosing another asteroid starts a fresh inspection.
+- In **Settings**, adjust auto rotation, rotation speed (0.25–2×), zoom (65–120%) and impact speed (0.5–1.5×). In the browser, **Star power** (0.25–1.5×) controls how deeply the next shot travels. **Impact speed** controls playback. Turn off auto rotation, set impact speed to 0.5× and click the same spot at two power levels, restoring the rock between shots. **Reset controls** restores the Games defaults. These preferences last for the current session and stay out of exported environment settings.
+- Use **Search games** to find a control. Hold the grip to drag the menu. **Return** or **Esc** brings back the Universe menu. The inspection stays out of 4K environment stills.
+
+## Playing Shoot the asteroid
+
+In the browser preview, open **Games → Inspect → Launch game**. The panels step aside while you continue flying through the same environment. The five rocks pass one at a time in shuffled order. Adjust **Star power**, **Impact speed**, rotation and zoom in **Games → Settings** before launch.
+
+- Move the particle sight and click to shoot. You can also tap the rock, or move the sight with the arrow keys and press **Enter**. Hold **Shift** with an arrow key for smaller adjustments.
+- Drag to look around. The usual **W A S D**, **E**, **Q**, **Shift** and **F** flight controls still work.
+- Watch the pulsing particles on the left or right edge. They mark where the next star will launch. Its color matches the pulse. A brighter pulse signals a stronger star. Each shot varies around **Star power**.
+- Both the inspector and live game use the particle quality you choose for the environment. **Browser** adjusts detail as performance changes. **High**, **Ultra** and **Astronomical** give you fixed levels. Changing the level preserves the damage and the paths of flying debris.
+- A hit briefly turns the sight amber. The impact slows down just as it does in **Inspect**. Flight, aiming and music keep their usual pace. Every contact counts. Shots through empty space keep flying.
+- Try a glancing strike. Watch the asteroid tilt and scatter into fine particles all the way to the far rim.
+- The camera banks gently with the pass unless you prefer reduced motion.
+- Press **P** to pause or resume the game and flight together. **Tab** hides or shows the score and controls. **F11** toggles full screen. **F12** saves the underlying environment without the game.
+- Choose **End game** or press **Esc** to return to the same inspection. Launch again for a new score.
+
 ## Transferring settings
 
 Open **Universe** on the right and choose **Export settings**. On the other device or edition, choose **Universe → Import settings** and select the `.puvsettings` file. Use compatible versions of PUvniverse. The app checks the whole file before applying it.

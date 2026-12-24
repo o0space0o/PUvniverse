@@ -24,8 +24,10 @@ float3 PortalColorMap(float t, float temperature)
 
 float3 PortalLight(float3 sky, float2 coord, float4 row, float time, float count)
 {
-    // A negative stride distinguishes the six Chillzone portals from the five sky controls.
+    // The right deck shares one row. A negative stride selects Chillzone,
+    // and Games offsets the hover index so its three portals keep full width.
     if (row.z < 0.0) { count = 6.0; row.z = -row.z; }
+    else if (count == 5.0 && row.w >= 10.0) { count = 3.0; row.w -= 10.0; }
     if (row.z < 1.0 || abs(coord.y - row.y) > 22.0) return sky;
     float slot = floor((coord.x - row.x) / row.z);
     if (slot < 0.0 || slot >= count) return sky;

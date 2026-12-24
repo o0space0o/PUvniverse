@@ -12,6 +12,7 @@ import binaryOrbit from "./Shared/Binary%20orbit.js";
 import blackHoleShader from "./Shared/Black%20hole.js";
 import electronShader from "./Shared/Electron.js";
 import interfaceParticles from "./Shared/Interface%20particles.js";
+import rockLight from "./Shared/Asteroid%20light.js";
 
 // WebGL 2 port of the desktop particle, atlas, and post-processing shaders.
 
@@ -1435,9 +1436,126 @@ vec3 PageLight(vec3 sky, vec2 p, vec4 row, float count) {
     return PortalLight(sky,center+(p-center)/radius,row,interfaceFrame.y,count);
 }
 
-vec3 ParticleInterface(vec3 scene)
+// Games uses the environment's emission families and cooled particle wake.
+#define TRANSIT_FRAGMENT
+${encounters}
+#undef TRANSIT_FRAGMENT
+uniform sampler2D RockPreview;
+uniform vec4 rockView, rockSpin, rockCanvas;
+${rockLight}
+
+// The sight and missed shots live in field pixels. Their positions do not
+// depend on how often the particle menu mask is refreshed.
+uniform bool drifting;
+uniform vec4 aimDot;
+uniform vec4 flyshots[3];
+uniform vec4 flyOrigins[3]; // Firing position, strength and approach time.
+uniform vec4 shotSource; // Next launch position, material and strength.
+vec3 GameLight(vec3 scene, vec2 position)
+{
+    float scale = interfaceFrame.x;
+    vec2 source = (position-shotSource.xy*target.xy)/scale;
+    if (shotSource.w>0. && max(abs(source.x),abs(source.y))<34.) {
+        // Mirror both arcs toward the field. The central bead is the
+        // actual launch point, even when the camera rolls or the HUD hides.
+        source.x *= shotSource.x<.5 ? 1. : -1.;
+        float strength = smoothstep(.20,1.55,shotSource.w);
+        float beat = .5+.5*cos(interfaceFrame.y*(3.3+1.6*strength));
+        float surge = beat*beat*(.54+.46*strength);
+        float radius = length(source);
+        float angle = atan(abs(source.y),source.x+.00001);
+        float dots = 0., outline = 0.;
+        for (int i=0; i<2; ++i) {
+            float arc = 12.+6.*float(i)+1.75*surge;
+            float stepAngle = 2.95/arc;
+            float index = clamp(floor(angle/stepAngle+.5),0.,4.+float(i));
+            vec2 d = vec2(radius-arc,(angle-index*stepAngle)*arc);
+            float d2 = dot(d,d);
+            dots += exp(-1.06*d2)*(1.-.104*index)*(1.-.16*float(i));
+            outline += exp(-.18*d2);
+        }
+        float rr = dot(source,source);
+        float core = exp(-.23*rr);
+        float glow = exp(-.022*rr);
+        vec3 hue = MeteorMaterial(shotSource.z);
+        float halo = exp(-.0058*rr)*(.22+.12*strength+.14*surge);
+        float wave = exp(-.28*pow(abs(radius-7.-1.6*surge),2.));
+        float beads = pow(.5+.5*cos(angle*16.),3.)*wave;
+        vec3 light = mix(hue,vec3(1.),.32)*(dots*(1.53+.58*surge)+beads*.64)
+                   + hue*(exp(-.092*rr)+glow*(.58+.35*surge)+halo)
+                   + vec3(1.,.98,.93)*core*(1.23+.46*surge);
+        // Keep a dark separation from luminous clouds underneath the halo.
+        float glare = max(scene.r,max(scene.g,scene.b));
+        float bed = max(exp(-.0029*rr),min(1.,outline));
+        scene = scene*(1.-bed*(.82+.17*smoothstep(.15,.8,glare)))+light;
+    }
+    for (int i=0; i<3; i++) {
+        vec4 shot = flyshots[i];
+        if (shot.z<=0.) continue;
+        vec4 launch = flyOrigins[i];
+        vec2 start = launch.xy*target.xy;
+        vec2 ray = shot.xy*target.xy-start;
+        float chord = length(ray);
+        vec2 direction = chord>.0001 ? ray/chord : vec2(launch.x<.5 ? 1. : -1.,0.);
+        float duration = max(.001,launch.w);
+        float speed = chord/duration;
+        float diagonal = length(target.xy);
+        float span = .13*diagonal;
+        // A miss crosses the aim at exactly the nominal contact time.
+        // On very short rays, accelerate beyond it so even the last bit
+        // of the trail has left the viewport before its slot is reused.
+        float coast = max(0.,shot.z-duration)/max(.001,.82-duration);
+        float travel = speed*shot.z + coast*coast*max(0.,1.16*diagonal-.82*speed);
+        vec2 delta = position-start-direction*travel;
+        float side = abs(dot(delta,vec2(-direction.y,direction.x)));
+        float along = -dot(delta,direction);
+        if (side > 6.*scale || along < -6.*scale || along>min(span,travel)+6.*scale) continue;
+        float strength = smoothstep(.20,1.55,launch.z);
+        vec3 light = MeteorSample(vec2(along,side),MeteorMaterial(shot.w),
+            vec3(1.16+.52*strength,max(.73,(.75+.23*strength)*scale),span),
+            vec4(.62,shot.z,.058,.33),vec2(1.),-2.);
+        scene += light*smoothstep(-scale,scale,travel-along);
+    }
+    if (aimDot.z<.5) return scene;
+    vec2 p = (position-aimDot.xy*target.xy)/scale;
+    if (max(abs(p.x),abs(p.y))>23.) return scene;
+    float r = length(p);
+    float hit = max(0.,aimDot.w);
+    float pulse = 1.8*min(0.,aimDot.w) + .43*sin(interfaceFrame.y*3.);
+    vec3 cyan = mix(vec3(.39,.91,1.),vec3(1.,.72,.35),aimDot.z>1.5 ? 1. : min(1.,hit*2.));
+    float orbit = 11.+pulse;
+    float a = atan(p.y,p.x+.00001);
+    float tick = 36.*a/6.2831853;
+    float sweep = .65+.35*cos(3.*a-interfaceFrame.y*1.72);
+    vec2 ring = vec2((fract(tick+.5)-.5)*1.95,r-orbit);
+    float dots = exp(-dot(ring,ring)*1.94)*sweep;
+    // The points at each compass bearing frame an open center.
+    vec2 q = vec2(max(abs(p.x),abs(p.y)),min(abs(p.x),abs(p.y)));
+    float k = clamp(floor((q.x-12.-pulse)*.5+.5),0.,3.);
+    vec2 arm = vec2(q.x-12.-pulse-2.*k,q.y);
+    float tips = exp(-dot(arm,arm)*1.4)*(1.-.15*k);
+    float core = exp(-r*r*.32);
+    float edge = exp(-.28*(r-orbit)*(r-orbit))+exp(-.38*dot(arm,arm));
+    float glint = exp(-r*r*.061);
+    float halo = .73*edge+.88*exp(-r*r*.078);
+    vec3 ink = cyan*(1.38*dots+1.6*tips+.43*glint) + vec3(1.32)*core;
+    if (aimDot.z>1.5) ink = cyan*(1.34*dots+.31*glint)+vec3(1.1)*core;
+    if (hit>0.) {
+        vec2 axis=abs(p);
+        axis -= vec2(5.+6.*(1.-hit));
+        ink += vec3(1.,.69,.32)*exp(-dot(axis,axis)*.36)*hit*1.9;
+    }
+    return scene*(1.-min(.92,halo)) + ink;
+}
+vec3 ParticleInterface(vec3 scene,vec2 offsetLens)
 {
     vec2 position = vec2(gl_FragCoord.x, target.y - gl_FragCoord.y);
+    if (drifting) {
+        vec4 dust = texelFetch(FieldGrains,ivec2(gl_FragCoord.xy+offsetLens*vec2(1.,-1.)),0);
+        scene = scene*(1.-dust.a)+dust.rgb;
+    }
+    scene = InspectRock(scene, position,offsetLens);
+    if (aimDot.z>=0.) scene = GameLight(scene,position);
     if (all(greaterThanEqual(position, menuBounds.xy)) && all(lessThan(position, menuBounds.zw))) return scene;
     for(int i=0;i<3;++i)
         if(all(greaterThanEqual(position,moving[i].xy)) && all(lessThan(position,moving[i].zw)) && (i!=2 || !pinned(position))) return scene;
@@ -1506,6 +1624,20 @@ vec3 ParticleInterface(vec3 scene)
     vec3 highContrast = mix(lightInk, vec3(0.055, 0.074, 0.13), smoothstep(0.55, 0.78, brightness));
     vec3 pixelParticle = mix(pixelColor, highContrast, fine * max(0.58 + 0.20 * edge, smoothstep(0.40, 0.68, brightness)));
     vec3 result = InterfaceInk(particles, backdrop, pixelParticle, pixel, fine, edge, footprint);
+    // The projected Z of each grain determines which side of the glass
+    // it passes. Keep ink and focus strokes clear on both sides.
+    if(hasGrains && underGlass>0.) {
+        vec2 sampleAt=(position+offsetLens)*target.zw;
+        sampleAt.y=1.-sampleAt.y;
+        float nearWeight=textureLod(FrontGrains,sampleAt,0.).r;
+        float protect=max(max(glyph,fine),smoothstep(.72,.96,pixel.a));
+        if(nearWeight>0. && protect<1.) {
+            vec4 fleck=textureLod(FieldGrains,sampleAt,0.);
+            vec3 grain=fleck.rgb/max(.001,fleck.a);
+            vec3 front=mix(scene,grain,darkBed.a);
+            result=mix(result,front,(1.-protect)*nearWeight*underGlass);
+        }
+    }
     if(position.y<48.0*interfaceFrame.x) return result;
     result = PortalLight(result, position/interfaceFrame.x, portalRows[0], interfaceFrame.y, 4.0);
     result = PortalLight(result, position/interfaceFrame.x, portalRows[1], interfaceFrame.y, 5.0);
@@ -1516,7 +1648,9 @@ vec3 ParticleInterface(vec3 scene)
 
 void main()
 {
-    vec3 scene = FinalPS(FullscreenVaryings(uv)).rgb;
-    outputColor = vec4(interfaceFrame.x > 0.0 ? ParticleInterface(scene) : scene, 1.0);
+    vec2 offsetLens = ImpactOffset(vec2(gl_FragCoord.x,target.y-gl_FragCoord.y));
+    vec2 sampleUv = uv + offsetLens*vec2(target.z,-target.w);
+    vec3 scene = FinalPS(FullscreenVaryings(sampleUv)).rgb;
+    outputColor = vec4(interfaceFrame.x > 0.0 ? ParticleInterface(scene,offsetLens) : scene, 1.0);
 }
 `;

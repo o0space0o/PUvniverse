@@ -1,4 +1,6 @@
 import * as shader from "./Scene%20shaders.js";
+import { impactLens } from "./Impact timing.js";
+import { Asteroid, strikeUniforms } from "./Asteroid.js";
 import { travelVertex, travelFragment } from "./Menu%20travel.js";
 import { diskOrientation, projectHoles, systemSlots } from "./Universe.js";
 import { adaptiveQuality, profiles, tiers } from "./Quality.js";
@@ -57,13 +59,13 @@ function compile(gl, kind, source) {
 
 // Submit all links in a batch before querying status so the driver can
 // compile independent particle, cloud and lighting passes in parallel.
-function program(gl, name, vertex, fragment, feedback) {
+function program(gl, name, vertex, fragment, feedback, layout = gl.INTERLEAVED_ATTRIBS) {
   const object = gl.createProgram();
   const vs = compile(gl, gl.VERTEX_SHADER, vertex);
   const fs = compile(gl, gl.FRAGMENT_SHADER, fragment);
   gl.attachShader(object, vs);
   gl.attachShader(object, fs);
-  if (feedback) gl.transformFeedbackVaryings(object, feedback, gl.INTERLEAVED_ATTRIBS);
+  if (feedback) gl.transformFeedbackVaryings(object, feedback, layout);
   gl.linkProgram(object);
   return { object, name, vs, fs };
 }
@@ -661,11 +663,76 @@ export class Renderer {
     this.burst = this.grains = null;
   }
 
+  prepareInspection() {
+    return this.inspection ??= new Asteroid(this.gl, program, finishProgram);
+  }
+
   present(time, settings, destination = null, scale = 0, inkTime = 0, travel = null, video = null, electron = null, electronFrame = null, portals = [], tiles = [], capture = null) {
     const gl = this.gl;
     const { final } = this.programs;
     const { width, height, scene, up } = this.targets;
+    const pose = scale > 0 && !destination && !capture && this.asteroid;
+    const play = pose && this.play;
+    let rock = null, trailing = false;
+    if (pose && !this.asteroidError) {
+      try {
+        const inspection = this.prepareInspection();
+        trailing = inspection.background(this,play);
+        if (pose[2]>0) rock = inspection.render(this,pose,target,play,trailing,settings.exposure,scale);
+      } catch (error) {
+        this.inspection?.release(gl);
+        if (!this.inspection?.draw) this.inspection = null;
+        this.asteroidError = error;
+      }
+    } else if (!pose) {
+      if (!this.play) this.inspection?.release(gl);
+      this.asteroidError = null;
+    }
     this.pass(final, destination, [scene, up[0]]);
+    if (play) {
+      gl.uniform4fv(final.uniform.aimDot,play.aim);
+      gl.uniform4fv(final.uniform.flyshots,play.traces);
+      gl.uniform4fv(final.uniform.flyOrigins,play.origins);
+      if (play.ready) gl.uniform4fv(final.uniform.shotSource,play.source);
+      else gl.uniform4f(final.uniform.shotSource,0,0,0,0);
+    } else gl.uniform4f(final.uniform.aimDot,0,0,-1,0);
+    const transit = rock && this.inspection.pulling;
+    const debris = transit || rock && this.inspection.time >= (play ? 0 : .30);
+    gl.uniform1i(final.uniform.inTransit,Boolean(transit));
+    gl.uniform1i(final.uniform.hasGrains,Boolean(debris || trailing));
+    gl.uniform1i(final.uniform.FrontGrains,debris || trailing ? 8 : 0);
+    gl.uniform1i(final.uniform.FieldGrains,debris || trailing ? 6 : 0);
+    gl.uniform1i(final.uniform.drifting,Boolean(trailing && !debris));
+    if (debris || trailing) {
+      gl.activeTexture(gl.TEXTURE8);
+      gl.bindTexture(gl.TEXTURE_2D,this.inspection.front);
+      gl.activeTexture(gl.TEXTURE6);
+      gl.bindTexture(gl.TEXTURE_2D,this.targets.stars.texture);
+    }
+    if (rock) {
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, rock);
+      gl.uniform1i(final.uniform.RockPreview, 5);
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D,this.inspection.depth);
+      gl.uniform1i(final.uniform.inspectionDepth,7);
+      gl.uniform4f(final.uniform.rockBounds, pose[12]*scale, pose[13]*scale, pose[14]*scale, pose[15]*scale);
+      gl.uniform1f(final.uniform.rockCorner, pose[11]*scale);
+      gl.uniform1f(final.uniform.rockExtent, this.inspection.extent);
+      gl.uniform2f(final.uniform.rockEmission, pose[17] ?? .63, pose[18] ?? this.inspection.time);
+      gl.uniform4f(final.uniform.rockView, pose[0]*scale, pose[1]*scale, pose[2]*scale, pose[3]);
+      gl.uniform4f(final.uniform.rockSpin, pose[4], pose[5], pose[6], this.inspection.time);
+      const source = this.inspection.path?.source;
+      gl.uniform3f(final.uniform.rockSource, source?.[0] ?? 0, source?.[1] ?? .5, this.inspection.path?.contact ?? .30);
+      strikeUniforms(gl, final.uniform, this.inspection.path, true);
+      gl.uniform4f(final.uniform.rockCanvas, 0, 0, this.inspection.path?.entry ?? 0, this.inspection.path?.exit ?? 0);
+    } else {
+      gl.uniform1i(final.uniform.RockPreview, 0);
+      gl.uniform1i(final.uniform.inspectionDepth,0);
+      gl.uniform4fv(final.uniform.rockView, zero);
+    }
+    impactLens(gl,final.uniform,rock && !transit && !this.steady ? this.inspection.path : null,
+      this.inspection?.time,pose,scale);
     gl.uniform4f(final.uniform.target, width, height, 1 / width, 1 / height);
     gl.uniform4f(final.uniform.postParams, settings.exposure, settings.bloom, .34*(settings.sharpen??1), .28*(settings.vignette??1));
     gl.uniform4f(final.uniform.grade,settings.grain??1,settings.halation??1,0,0);

@@ -9,6 +9,9 @@ namespace star
     {
     public:
         enum class Device { none, microphone, camera };
+        enum class Capture { idle, pending, sharing };
+        Capture LocalCapture() const;
+        void Retract();
         bool Picking() const;
         Device Permission() const;
         void Answer(bool allow);

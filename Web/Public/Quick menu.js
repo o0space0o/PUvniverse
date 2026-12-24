@@ -48,12 +48,12 @@ export class QuickMenu {
     };
     window.addEventListener("contextmenu",e=>{
       e.preventDefault();
-      if (e.target===document.getElementById("field") || root.contains(e.target)) open(e.clientX,e.clientY);
+      if (e.target===document.getElementById("field") || e.target===scene.games.stage || root.contains(e.target)) open(e.clientX,e.clientY);
     });
     window.addEventListener("pointerdown",e=>{
       if (root.hidden || root.contains(e.target)) return;
       this.close(false);
-      if (e.target.id==="field" && e.button===0) e.stopPropagation();
+      if ((e.target.id==="field" || e.target===scene.games.stage) && e.button===0) e.stopPropagation();
     },true);
     window.addEventListener("keydown",e=>{
       if (e.key==="ContextMenu" || (e.shiftKey && e.key==="F10")) {
@@ -94,7 +94,7 @@ export class QuickMenu {
   place(x,y) {
     const {root,scene}=this;
     const stage=scene.main.getBoundingClientRect();
-    const blockers=[scene.title,scene.panels.flight,scene.universe,scene.chillzone.controls,scene.music.host]
+    const blockers=[scene.title,scene.panels.flight,scene.universe,scene.games.root,scene.chillzone.controls,scene.music.host]
       .filter(el=>el.dataset.covered!=="true" && el.getClientRects().length).map(el=>el.getBoundingClientRect());
     const w=root.offsetWidth,h=root.offsetHeight;
     const xs=[x,x-w,10,innerWidth-w-10],ys=[y,y-h,10,innerHeight-h-10];

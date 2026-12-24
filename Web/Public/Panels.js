@@ -25,12 +25,12 @@ export class Panels {
     this.clear = clear;
     this.items = new Map();
     const flight = this.flight = document.getElementById("flight");
-    for (const host of [flight, scene.universe, scene.zone]) {
+    for (const host of [flight, scene.universe, scene.zone, scene.games.root]) {
       const room = host === scene.zone;
       const button = document.createElement("button");
       button.type = "button";
       button.className = "move-grip";
-      const name = room ? "Chillzone" : host === flight ? "flight" : "universe";
+      const name = room ? "Chillzone" : host === flight ? "flight" : host === scene.games.root ? "Games" : "universe";
       button.setAttribute("aria-label", "Hold to drag " + name + " menu");
       button.title = "Hold to drag · Arrow keys to move · Home to reset";
       if (room) scene.chillzone.controls.prepend(button);
@@ -119,11 +119,28 @@ export class Panels {
     this.invalidate();
   }
 
+  shareRight(toGames) {
+    const {universe, games} = this.scene;
+    const from = this.items.get(toGames ? universe : games.root);
+    const to = this.items.get(toGames ? games.root : universe);
+    to.x = from.x;
+    to.y = from.y;
+  }
+
   // The guide temporarily uses the original composition. Retain the user's
   // chosen dock offsets across page swaps, hiding, resizing and recording.
   position(host, height = host.offsetHeight) {
     const item = this.items.get(host);
     const {main, chrome, music, zone, chillzone} = this.scene;
+    if (host === this.scene.games.root) {
+      // Anchor the search field and the portal row to the full inspection
+      // height even when the much shorter library or results are showing.
+      height = Math.min(784, chrome.clientHeight - 32);
+      if (item.height !== height) {
+        item.height = height;
+        host.style.setProperty("--deck", height + "px");
+      }
+    }
     const touring = chrome.inert;
     if (this.drag?.item === item && (touring || host.inert || item.button.closest("[inert],[hidden]"))) this.end(true);
     const half = chrome.clientWidth / 2;

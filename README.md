@@ -60,6 +60,14 @@ Particle quality defaults to **Adaptive** on Windows and **Browser** on the web.
 - **Stars → Motion** controls the continuous meteor shower, trail length and wide-view boost. Watch for occasional close passes near a black hole.
 - **Optics → Scope** blends visible light with simulated near-infrared, mid-infrared, ultraviolet or X-ray views.
 
+## Games
+
+In the browser preview, select **Games → Inspect → Launch game** to shoot asteroids while flying. Move the particle sight and click to fire. Press **P** to pause or **Esc** to return. See [Playing Shoot the asteroid](Guide.md#playing-shoot-the-asteroid).
+
+In the browser, open **Games → Inspect** to compare five rotating asteroids. The **Previous** and **Next** portals draw in one rock and assemble the next. Click a ridge or choose **Test impact** for a diagonal shot. Each hit sends one shockwave through the whole asteroid. Watch the rock recoil and fine particles scatter in front of and behind the menu. The timeline shows when the shot rewinds automatically. **Pause** lets you study the debris from any angle. **Restore rock** resets the specimen immediately.
+
+**Games → Settings** lets you slow the action, adjust magnification or stop automatic rotation. See [Inspecting asteroids](Guide.md#inspecting-asteroids) for the controls.
+
 ## Music and 4K video
 
 Each launch or refresh shuffles the seven included tracks. The browser streams the current song in short sections after the first light appears. If it waits for permission to play audio, choose **Play** below the electron. Add local MP3 and WAV files in **Music**. Saved playlists keep their own order.

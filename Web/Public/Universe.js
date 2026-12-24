@@ -291,6 +291,7 @@ export class Camera {
 
   reset() {
     this.turn = null;
+    this.bank = null;
     this.position = [...initialPosition];
     this.flightTime = 0;
     this.velocity = [0, 0, 0];
@@ -344,13 +345,49 @@ export class Camera {
     const q = compose(this.orientation, [x*s, y*s, 0, Math.cos(angle * 0.5)]);
     const n = 1 / Math.hypot(...q);
     this.orientation = q.map(value => value * n);
-    const [i,j,k,w] = this.orientation;
+    this.axes(this.orientation);
+  }
+
+  axes([i,j,k,w]) {
     this.right = [1-2*(j*j+k*k), 2*(i*j+w*k), 2*(i*k-w*j)];
     this.up = [2*(i*j-w*k), 1-2*(i*i+k*k), 2*(j*k+w*i)];
     this.forward = [2*(i*k+w*j), 2*(j*k-w*i), 1-2*(i*i+j*j)];
   }
 
-  update(dt, settings, forward, strafe, lift, boost, universe, time) {
+  // Roll the optical frame only. Flight, steering and input keep their
+  // original quaternion even after many passes and repeated impacts.
+  gameView(dt, play) {
+    if (play === null) {
+      this.bank = null; // Reduced motion.
+      return this.orientation;
+    }
+    const bank = this.bank ??= {angle:0, speed:0};
+    let target = 0;
+    if (play?.pass?.pass?.visible) {
+      const pose = play.pose;
+      const x = 2*pose[0]/pose[14]-1, y = 2*pose[1]/pose[15]-1;
+      const rim = Math.min(1, Math.max(0, (Math.max(Math.abs(x),Math.abs(y))-.7)*2));
+      target = .047*(x+.48*y)*remaining(rim);
+    }
+
+    // Exact critically damped response over this frame. Ease back to the
+    // unbanked view when the player returns to the inspector.
+    const rate = play ? 3.4 : 5.8;
+    const decay = Math.exp(-rate*dt);
+    const offset = bank.angle-target, slope = bank.speed + rate*offset;
+    bank.angle = target + (offset + slope*dt)*decay;
+    bank.speed = (bank.speed - rate*slope*dt)*decay;
+    if (!play && Math.abs(bank.angle)+Math.abs(bank.speed)<1e-5) this.bank = null;
+    if (!this.bank || !bank.angle) return this.orientation;
+    const half = bank.angle*.5;
+    const view = compose(this.orientation,[0,0,Math.sin(half),Math.cos(half)]);
+    this.axes(view);
+    return view;
+  }
+
+  update(dt, settings, forward, strafe, lift, boost, universe, time, play) {
+    if (play?.paused) return;
+    if (this.bank) this.axes(this.orientation);
     if (settings.autoFlight && !settings.paused) {
       const t = this.flightTime + .5 * dt;
       this.flightTime += dt;
@@ -366,9 +403,10 @@ export class Camera {
     const travel = settings.paused ? [0, 0, 0] : this.move(dt, exposure, settings, forward, strafe, lift, boost);
     if (this.turn) this.steer(dt, universe, time);
     const fraction = exposure / Math.max(dt, 0.0001);
+    const view = play || this.bank ? this.gameView(dt,play) : this.orientation;
     const [i,j,k,w] = this.previous;
-    const [x,y,z,d] = compose([-i,-j,-k,w], this.orientation);
-    this.previous = this.orientation;
+    const [x,y,z,d] = compose([-i,-j,-k,w], view);
+    this.previous = view;
     const sine = Math.hypot(x,y,z);
     const scale = sine < 1e-12 ? 0 : 2 * fraction * Math.atan2(sine, Math.abs(d)) / (d < 0 ? -sine : sine);
     this.shutterRotation = [x*scale, y*scale, z*scale];

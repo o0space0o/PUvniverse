@@ -351,7 +351,9 @@ namespace star
         {
             auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
             flightInput_.forward = static_cast<float>(held('W') || held(VK_UP)) - static_cast<float>(held('S') || held(VK_DOWN));
-            flightInput_.strafe = static_cast<float>(held('D') || held(VK_RIGHT)) - static_cast<float>(held('A') || held(VK_LEFT));
+            const bool arrows = !ui_.Inspecting();
+            flightInput_.strafe = static_cast<float>(held('D') || (arrows && held(VK_RIGHT))) -
+                                  static_cast<float>(held('A') || (arrows && held(VK_LEFT)));
             flightInput_.lift = static_cast<float>(held('E') || held(VK_SPACE)) - static_cast<float>(held('Q') || held(VK_CONTROL));
             flightInput_.boost = held(VK_SHIFT);
         }

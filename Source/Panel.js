@@ -7,6 +7,7 @@ const panel = new Chillzone(document.body, document.querySelector("meta[name=roo
 // The engine normally accepts clicks only on the visible particle controls.
 // WebView2 can place its own chooser anywhere in the composition surface.
 let picking = false;
+let localCapture = "idle";
 panel.room.picker = source => {
   picking = source !== "done";
   bridge.postMessage("picker " + source);
@@ -215,6 +216,14 @@ function startMask(x,y,width,height) {
 function paint(now) {
   if(!pixels) return;
   if(demoTime<0) frame=requestAnimationFrame(paint);
+  // Keep the host aware of local devices even between shared mask updates.
+  if(demo===-2) {
+    const state=panel.room.calls.size ? "sharing" : panel.room.request || panel.confirm?.publish ? "pending" : "idle";
+    if(state!==localCapture) {
+      localCapture=state;
+      bridge.postMessage("capture "+state);
+    }
+  }
   const busy=viewer.active || drag || panel.trip || panel.gridTrip || panel.room.watched.length || panel.room.video.srcObject;
   if (drawing || viewer.active!==size.viewing || (demoTime<0 && now-previous<(busy?30:53))) return;
   pending=false;
@@ -328,6 +337,7 @@ bridge.addEventListener("message",event=>{
     cancelAnimationFrame(frame);
     end(true);
     panel.close();
+    localCapture="idle";
     if(pixels) bridge.releaseBuffer(pixels.buffer);
     pixels=null;
     // startMask restores the backing store when a new shared buffer arrives.
@@ -335,6 +345,11 @@ bridge.addEventListener("message",event=>{
     demoTime=-1;
     panel.demoTime=undefined;
     pending=false;
+  } else if(type==="retract") {
+    cancelDrag();
+    panel.maskHints();
+    if (usesPanelKeys(document.activeElement)) document.activeElement.blur();
+    invalidate();
   } else if(type==="key") handleKey(args[0]);
   else if(type==="reset") resetPosition();
   else if(type==="cancel") cancelDrag();

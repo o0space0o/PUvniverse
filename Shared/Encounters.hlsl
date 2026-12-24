@@ -8,6 +8,19 @@
 #define rsqrt inversesqrt
 #endif
 
+#ifndef METEOR_MATERIAL_DEFINED
+#define METEOR_MATERIAL_DEFINED
+// Visible meteoritic emission families. Mix them in linear light.
+float3 MeteorMaterial(float u)
+{
+    if (u < 0.29) return float3(1.00, 0.24, 0.012); // sodium
+    if (u < 0.55) return float3(0.01, 0.96, 0.54);  // magnesium
+    if (u < 0.79) return float3(0.045, 0.30, 1.00); // iron line blend
+    if (u < 0.92) return float3(0.46, 0.055, 1.00); // ionized calcium
+    return float3(0.12, 1.00, 0.035);                // nickel
+}
+#endif
+
 #ifdef TRANSIT_FRAGMENT
 float MeteorEnvelope(float life)
 {
@@ -93,16 +106,6 @@ float TransitWeight(float2 head, float distanceToHead, float trail)
         if (weight > 0.999) break;
     }
     return encounterInfo.y > 0.5 ? front : 1.0 - front;
-}
-
-// Visible meteoritic emission families. Mix them in linear light.
-float3 MeteorMaterial(float u)
-{
-    if (u < 0.29) return float3(1.00, 0.24, 0.012); // sodium
-    if (u < 0.55) return float3(0.01, 0.96, 0.54);  // magnesium
-    if (u < 0.79) return float3(0.045, 0.30, 1.00); // iron line blend
-    if (u < 0.92) return float3(0.46, 0.055, 1.00); // ionized calcium
-    return float3(0.12, 1.00, 0.035);                // nickel
 }
 
 void SetMeteorVertex(uint vertexId, uint slot, inout StarVaryings o)

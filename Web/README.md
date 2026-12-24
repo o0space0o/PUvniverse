@@ -29,6 +29,16 @@ Hold a menu’s grip until arrows appear, then drag to reposition it. Minimize h
 - Open **Universe** to [transfer space, camera and electron settings](../Guide.md#transferring-settings) between compatible Windows and browser versions.
 - Open [Chillzone](../Guide.md#chillzone) for public chat, direct voice, cameras and screen shares. Guest audio starts muted. Press **M** to mute all selected voices or restore the previous mix.
 
+## Games
+
+Select **Games → Inspect → Launch game** to shoot passing asteroids in the current environment. Click or tap to shoot, drag to look around, and press **P** to pause. The pulsing edge marker shows the launch side and color of the next star. A hit briefly turns the sight amber. Every hit disperses the whole asteroid in one particle burst. **End game** or **Esc** returns to the inspector. See [Playing Shoot the asteroid](../Guide.md#playing-shoot-the-asteroid).
+
+Open **Games → Inspect** to see particles assemble into an asteroid as the menu opens. Choose **Previous** or **Next** to pull the rock through that portal. The replacement emerges from the opposite portal. Drag to turn it and scroll to zoom.
+
+Click the rock to fire at a specific spot or select **Test impact** for a diagonal shot. Fine particles scatter in front of and behind the menu. The timeline marks contact, displays simulation time and changes from **Forward** to **Rewinding** as the burst disperses. Rewind starts automatically within seven seconds of unpaused playback. **Pause** and orbit to examine the impact, **Resume** to continue or **Restore rock** to reset immediately.
+
+In **Games → Settings**, adjust magnification and rotation. **Star power** sets a repeatable strength in the inspector. In play it sets the baseline for stars of varying energy. **Impact speed** sets the playback rate. Both modes briefly slow to one eighth of that rate at contact, then ease back. The camera responds to the strike unless reduced motion is enabled. Both views use the current particle quality and preserve the same impact simulation across levels. Changing pages between **Inspect** and **Settings** preserves the current impact. **Esc** returns to the Universe menu and releases the particle buffers. See the [Games controls](../Guide.md#inspecting-asteroids).
+
 ## Rendering
 
 The WebGL 2 renderer follows the [Windows engine](../Engine.md) for stars, gas, dust, meteors, binary stars and black holes. **Browser** is the default particle quality. It starts at High, lowers detail when frames repeatedly arrive late and waits for smooth flight before increasing detail. Choose **High**, **Ultra** or **Astronomical** for a fixed level. Settings saved with Browser select **Adaptive** on Windows and vice versa.

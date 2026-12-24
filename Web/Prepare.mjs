@@ -11,9 +11,10 @@ for (const name of ["Chillzone.js", "Realtime.js"]) {
 }
 
 // Share the particle rendering formulas between Windows and WebGL.
-for (const name of ["Expansion", "Black hole", "Binary orbit", "Cloud colors", "Cloud shapes", "Cloud sites", "Cloud flow", "Starlight", "Spectrum", "Distance", "Encounters", "Electron", "Portals", "Transfer", "Interface particles"]) {
+for (const name of ["Expansion", "Asteroid", "Asteroid light", "Black hole", "Binary orbit", "Cloud colors", "Cloud shapes", "Cloud sites", "Cloud flow", "Starlight", "Spectrum", "Distance", "Encounters", "Electron", "Portals", "Transfer", "Interface particles"]) {
   const folder = name === "Electron" ? "Modules/" : "../Shared/";
-  const source = readFileSync(new URL(folder + name + ".hlsl", import.meta.url), "utf8");
+  const impact = name.startsWith("Asteroid") ? readFileSync(new URL("../Shared/Impact.hlsl", import.meta.url), "utf8") + "\n" : "";
+  const source = impact + readFileSync(new URL(folder + name + ".hlsl", import.meta.url), "utf8");
   writeFileSync(new URL("Public/Shared/" + name + ".js", import.meta.url),
     "export default " + JSON.stringify(source) + ";\n");
 }

@@ -3,7 +3,17 @@ Texture2D<float4> InterfaceMask : register(t0);
 Texture2D<float4> Scene : register(t1);
 Texture2D<float4> MenuLight : register(t2);
 Texture2D<float4> PortalSky : register(t3);
+Texture2D<float4> RockPreview : register(t4);
 SamplerState LinearClamp : register(s0);
+
+cbuffer AsteroidFrame : register(b4)
+{
+    float4 rockView;
+    float4 rockSpin;
+    float4 rockCanvas;
+};
+#include "../Shared/Impact.hlsl"
+#include "../Shared/Asteroid light.hlsl"
 
 cbuffer InterfaceFrame : register(b3)
 {
@@ -68,6 +78,7 @@ float3 PageLight(float3 sky,float2 p,float4 row,float count)
 float4 ParticleInterfacePS(Vertex vertex) : SV_Target
 {
     float3 scene = Scene.SampleLevel(LinearClamp, vertex.uv, 0).rgb;
+    scene = InspectRock(scene, vertex.position.xy);
     if (all(vertex.position.xy >= menuBounds.xy) && all(vertex.position.xy < menuBounds.zw))
         return float4(scene, 1.0);
     if ((all(vertex.position.xy >= moving[0].xy) && all(vertex.position.xy < moving[0].zw)) ||

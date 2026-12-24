@@ -137,7 +137,8 @@ namespace star
         auto& dock=docks_[side];
         const bool touring=Guiding();
         const float inset=GutterX()+16,top=GutterY()+64,half=viewWidth_/2-inset-w;
-        float maxX=std::max(0.f,half-10),maxY=std::max(0.f,viewHeight_-GutterY()-top-h-12);
+        const float reach=asteroid_.shown ? 104.f : 10.f;
+        float maxX=std::max(0.f,half-reach),maxY=std::max(0.f,viewHeight_-GutterY()-top-h-12);
         const float homeX=touring?0.f:-inset;
         const float homeY=touring?0.f:std::clamp((viewHeight_-h)*.5f-top,0.f,maxY);
         if(!side && gridShown_) {

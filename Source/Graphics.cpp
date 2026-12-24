@@ -1,11 +1,14 @@
 #include "Graphics.h"
 
+#include "Memory budget.h"
 #include "Resources.h"
 
 #include <d2d1helper.h>
 #include <dwrite_3.h>
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <new>
 #include <type_traits>
 #include <vector>
 
@@ -17,6 +20,23 @@ namespace star
     {
         // Both uploads must span the full buffer, including the three audio vectors.
         using InterfaceConstants = float[176];
+
+        constexpr UINT asteroidWidth = 1024;
+        constexpr UINT asteroidSide = 257;
+        constexpr UINT asteroidFaces = 6;
+        constexpr UINT asteroidSkin = asteroidFaces * asteroidSide * asteroidSide;
+        constexpr UINT asteroidLinks = asteroidFaces * (asteroidSide - 1) * (2 * asteroidSide + 1);
+        constexpr UINT asteroidCount = 527360;
+        constexpr UINT asteroidStride = 12 * sizeof(float);
+        static_assert(asteroidSkin == 396294 && asteroidCount % 64 == 0);
+
+        struct RayVector
+        {
+            double x, y, z;
+            RayVector operator-(RayVector v) const { return {x-v.x, y-v.y, z-v.z}; }
+            double Dot(RayVector v) const { return x*v.x + y*v.y + z*v.z; }
+            RayVector Cross(RayVector v) const { return {y*v.z-z*v.y, z*v.x-x*v.z, x*v.y-y*v.x}; }
+        };
 
         std::wstring FormatError(const wchar_t* step, HRESULT hr)
         {
@@ -320,9 +340,265 @@ namespace star
         menuLightGain_ = gain;
     }
 
+    bool Graphics::CreateAsteroid()
+    {
+        // Budget the catalogue, color and depth surfaces, links and upload copy.
+        if (!MemoryAvailable(48 * MiB)) return false;
+        auto& rock = asteroid_;
+        std::wstring error;
+        if (!LoadShader(IDR_SHADER_ASTEROID_CS, L"AsteroidCS", rock.seed, error) ||
+            !LoadShader(IDR_SHADER_ASTEROID_VS, L"AsteroidVS", rock.vertex, error) ||
+            !LoadShader(IDR_SHADER_ASTEROID_PS, L"AsteroidPS", rock.pixel, error))
+        {
+            OutputDebugStringW(error.c_str());
+            return false;
+        }
+
+        D3D11_BUFFER_DESC frame{};
+        frame.ByteWidth = sizeof(rock.previous);
+        frame.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        if (FAILED(device_->CreateBuffer(&frame, nullptr, &rock.constants))) return false;
+
+        D3D11_BUFFER_DESC sites{};
+        sites.StructureByteStride = asteroidStride;
+        sites.ByteWidth = asteroidCount * sites.StructureByteStride;
+        sites.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+        sites.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+        ComPtr<ID3D11Buffer> buffer;
+        if (FAILED(device_->CreateBuffer(&sites, nullptr, &buffer)) ||
+            FAILED(device_->CreateUnorderedAccessView(buffer.Get(), nullptr, &rock.output)) ||
+            FAILED(device_->CreateShaderResourceView(buffer.Get(), nullptr, &rock.particles))) return false;
+
+        // Adjacent rows form one strip. A cut at every row end also isolates
+        // the six faces. All specimens and orientations reuse these links.
+        {
+            std::unique_ptr<UINT[]> indices(new (std::nothrow) UINT[asteroidLinks]);
+            if (!indices) return false;
+            UINT* next = indices.get();
+            for (UINT face = 0; face < asteroidFaces; ++face)
+                for (UINT y = 0; y + 1 < asteroidSide; ++y)
+                {
+                    const UINT start = (face * asteroidSide + y) * asteroidSide;
+                    for (UINT x = 0; x < asteroidSide; ++x)
+                    {
+                        *next++ = start + x;
+                        *next++ = start + x + asteroidSide;
+                    }
+                    *next++ = D3D11_32BIT_INDEX_STRIP_CUT_VALUE;
+                }
+            D3D11_BUFFER_DESC links{};
+            links.ByteWidth = asteroidLinks * sizeof(UINT);
+            links.Usage = D3D11_USAGE_IMMUTABLE;
+            links.BindFlags = D3D11_BIND_INDEX_BUFFER;
+            const D3D11_SUBRESOURCE_DATA data{ indices.get(), 0, 0 };
+            if (FAILED(device_->CreateBuffer(&links, &data, &rock.links))) return false;
+        }
+
+        D3D11_TEXTURE2D_DESC surface{};
+        surface.Width = surface.Height = asteroidWidth;
+        surface.MipLevels = surface.ArraySize = surface.SampleDesc.Count = 1;
+        surface.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        surface.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> color, depth;
+        if (FAILED(device_->CreateTexture2D(&surface, nullptr, &color)) ||
+            FAILED(device_->CreateRenderTargetView(color.Get(), nullptr, &rock.target)) ||
+            FAILED(device_->CreateShaderResourceView(color.Get(), nullptr, &rock.image))) return false;
+        surface.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        surface.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        if (FAILED(device_->CreateTexture2D(&surface, nullptr, &depth)) ||
+            FAILED(device_->CreateDepthStencilView(depth.Get(), nullptr, &rock.depth))) return false;
+        D3D11_DEPTH_STENCIL_DESC loose{};
+        loose.DepthEnable = TRUE;
+        loose.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+        loose.DepthFunc = D3D11_COMPARISON_LESS;
+        return SUCCEEDED(device_->CreateDepthStencilState(&loose, &rock.dustDepth));
+    }
+
+    bool Graphics::TraceAsteroid(std::array<float, 12>& frame)
+    {
+        // Read a single face at a time, only when a shot needs a new chord.
+        auto& rock = asteroid_;
+        constexpr UINT faceBytes = asteroidSide * asteroidSide * asteroidStride;
+        if (!rock.readback)
+        {
+            if (!MemoryAvailable(faceBytes)) return false;
+            D3D11_BUFFER_DESC desc{};
+            desc.ByteWidth = faceBytes;
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(device_->CreateBuffer(&desc, nullptr, &rock.readback))) return false;
+        }
+
+        // Invert RockRotate in reverse order. The ray originates at the
+        // center, so the first crossing is negative and the last positive.
+        const double yaw = frame[4], pitch = frame[5];
+        const double z = -.48 * std::sin(pitch) - .36 * std::cos(pitch);
+        const double length = std::sqrt(.80*.80 + .48*.48 + .36*.36);
+        const RayVector ray{(.80 * std::cos(yaw) - z * std::sin(yaw)) / length,
+                            (.48 * std::cos(pitch) - .36 * std::sin(pitch)) / length,
+                            (.80 * std::sin(yaw) + z * std::cos(yaw)) / length};
+        const RayVector plane = std::abs(ray.x) > std::abs(ray.y) ?
+            RayVector{-ray.z, 0, ray.x} : RayVector{0, ray.z, -ray.y};
+        double entry = 0, exit = 0;
+        const auto intersect = [&](RayVector a, RayVector b, RayVector c) {
+            // Two-sided Möller–Trumbore on the exact index strip diagonal.
+            const auto e = b-a, f = c-a, p = ray.Cross(f);
+            const double det = e.Dot(p);
+            if (std::abs(det) < 1e-14) return;
+            const double u = -a.Dot(p) / det;
+            if (u < -1e-8 || u > 1.0 + 1e-8) return;
+            const auto q = e.Cross(a);
+            const double v = ray.Dot(q) / det;
+            if (v < -1e-8 || u+v > 1.0 + 1e-8) return;
+            const double t = f.Dot(q) / det;
+            entry = std::min(entry, t);
+            exit = std::max(exit, t);
+        };
+
+        ComPtr<ID3D11Resource> sites;
+        rock.particles->GetResource(&sites);
+        for (UINT face = 0; face < asteroidFaces; ++face)
+        {
+            const D3D11_BOX box{face * faceBytes, 0, 0, (face+1) * faceBytes, 1, 1};
+            context_->CopySubresourceRegion(rock.readback.Get(), 0, 0, 0, 0, sites.Get(), 0, &box);
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context_->Map(rock.readback.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
+            const auto vertex = [&](UINT i) -> RayVector {
+                const auto p = static_cast<const float*>(mapped.pData) + i * (asteroidStride / sizeof(float));
+                return {p[0], p[1], p[2]};
+            };
+            for (UINT y = 0; y + 1 < asteroidSide; ++y)
+            {
+                auto a = vertex(y * asteroidSide), b = vertex((y+1) * asteroidSide);
+                double sa = plane.Dot(a), sb = plane.Dot(b);
+                for (UINT x = 1; x < asteroidSide; ++x)
+                {
+                    const UINT i = y * asteroidSide + x;
+                    const auto c = vertex(i), d = vertex(i + asteroidSide);
+                    const double sc = plane.Dot(c), sd = plane.Dot(d);
+                    // Skip whole quads strictly on one side of the ray plane.
+                    if (!(sa > 0 && sb > 0 && sc > 0 && sd > 0) &&
+                        !(sa < 0 && sb < 0 && sc < 0 && sd < 0))
+                    {
+                        intersect(a, b, c);
+                        intersect(c, b, d);
+                    }
+                    a = c; b = d; sa = sc; sb = sd;
+                }
+            }
+            context_->Unmap(rock.readback.Get(), 0);
+        }
+        if (!(entry < 0 && exit > 0) || !std::isfinite(entry) || !std::isfinite(exit)) return false;
+        frame[10] = float(entry);
+        frame[11] = float(exit);
+        return true;
+    }
+
+    void Graphics::DrawAsteroid(float dpi, std::array<float, 12> frame)
+    {
+        auto& rock = asteroid_;
+        if (frame[2] <= 0.0f)
+        {
+            if (rock.target || rock.unavailable) rock = {};
+            return;
+        }
+        if (rock.unavailable) return;
+        if (!rock.target && !CreateAsteroid())
+        {
+            // Release any partial allocation. Retry only on the next opening.
+            rock = {};
+            rock.unavailable = true;
+            return;
+        }
+
+        for (int i = 0; i < 3; ++i) frame[i] *= dpi;
+        frame[8] = float(asteroidWidth);
+        frame[9] = 0.f;
+        const auto& last = rock.previous;
+        const bool seed = last[2] == 0.0f || last[3] != frame[3];
+        const bool poseChanged = seed || last[4] != frame[4] || last[5] != frame[5];
+        frame[10] = poseChanged ? 0.f : last[10];
+        frame[11] = poseChanged ? 0.f : last[11];
+        if (frame == last) return;
+        const bool project = poseChanged || last[7] != frame[7];
+        ID3D11Buffer* constants = rock.constants.Get();
+        ID3D11Buffer* empty = nullptr;
+        if (seed)
+        {
+            context_->UpdateSubresource(constants, 0, nullptr, frame.data(), 0, 0);
+            ID3D11UnorderedAccessView* output = rock.output.Get();
+            context_->CSSetShader(rock.seed.Get(), nullptr, 0);
+            context_->CSSetConstantBuffers(4, 1, &constants);
+            context_->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
+            context_->Dispatch(asteroidCount / 64, 1, 1);
+            output = nullptr;
+            context_->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
+            context_->CSSetConstantBuffers(4, 1, &empty);
+            context_->CSSetShader(nullptr, nullptr, 0);
+        }
+        const bool trace = frame[7] >= 0.f && frame[10] >= 0.f;
+        if (trace && !TraceAsteroid(frame))
+        {
+            rock = {};
+            rock.unavailable = true;
+            return;
+        }
+        rock.previous = frame;
+        if (!seed || trace) context_->UpdateSubresource(constants, 0, nullptr, frame.data(), 0, 0);
+        // Position, zoom and opacity only affect the final interface composite.
+        if (!project) return;
+        const D3D11_VIEWPORT viewport{ 0, 0, frame[8], frame[8], 0, 1 };
+        context_->RSSetViewports(1, &viewport);
+        context_->RSSetState(rasterizer_.Get());
+        context_->IASetInputLayout(nullptr);
+        context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        const float transparent[4]{};
+        ID3D11RenderTargetView* target = rock.target.Get();
+        context_->ClearRenderTargetView(target, transparent);
+        context_->ClearDepthStencilView(rock.depth.Get(), D3D11_CLEAR_DEPTH, 1, 0);
+        context_->OMSetRenderTargets(1, &target, rock.depth.Get());
+        context_->OMSetDepthStencilState(nullptr, 0); // Default LESS with depth writes.
+        context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        ID3D11ShaderResourceView* particles = rock.particles.Get();
+        context_->VSSetShader(rock.vertex.Get(), nullptr, 0);
+        context_->VSSetShaderResources(0, 1, &particles);
+        context_->VSSetConstantBuffers(4, 1, &constants);
+        context_->PSSetShader(rock.pixel.Get(), nullptr, 0);
+        context_->PSSetConstantBuffers(4, 1, &constants);
+        // Keep only the nearest connected surface, including during recovery.
+        // Its premultiplied opacity is applied once in the scene composite.
+        if (frame[7] < 1.65f || frame[7] > 2.78f)
+        {
+            context_->IASetIndexBuffer(rock.links.Get(), DXGI_FORMAT_R32_UINT, 0);
+            context_->DrawIndexed(asteroidLinks, 0, 0);
+            context_->IASetIndexBuffer(nullptr, DXGI_FORMAT_R32_UINT, 0);
+        }
+        if (frame[7] >= .30f && frame[7] <= 2.78f)
+        {
+            // Detached stones share the depth surface with the intact body.
+            frame[9] = 1.f;
+            context_->UpdateSubresource(constants, 0, nullptr, frame.data(), 0, 0);
+            context_->DrawInstanced(4, asteroidCount, 0, 0);
+
+            // Fine debris blends over both solids and never occludes other dust.
+            frame[9] = 2.f;
+            context_->UpdateSubresource(constants, 0, nullptr, frame.data(), 0, 0);
+            context_->OMSetDepthStencilState(rock.dustDepth.Get(), 0);
+            context_->OMSetBlendState(menuBlend_.Get(), nullptr, 0xffffffff);
+            context_->DrawInstanced(4, asteroidCount, 0, 0);
+            context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+            context_->OMSetDepthStencilState(nullptr, 0);
+        }
+        particles = nullptr;
+        context_->VSSetShaderResources(0, 1, &particles);
+        context_->VSSetConstantBuffers(4, 1, &empty);
+        context_->OMSetRenderTargets(0, nullptr, nullptr);
+    }
+
     void Graphics::DrawParticleInterface(float dpi, float time, const MenuTravel& menu, const D2D1_RECT_F& electron,
         const std::array<float, 16>& electronFrame)
     {
+        DrawAsteroid(dpi, menu.asteroid);
         InterfaceConstants constants = {
             static_cast<float>(width_), static_cast<float>(height_), dpi, time,
             std::round(menu.bounds.left * dpi), std::round(menu.bounds.top * dpi),
@@ -354,8 +630,10 @@ namespace star
         context_->UpdateSubresource(interfaceConstants_.Get(), 0, nullptr, constants, 0, 0);
 
         ID3D11RenderTargetView* target = backBufferRtv_.Get();
-        ID3D11ShaderResourceView* sources[] = { interfaceView_.Get(), sceneCopyView_.Get(), menuLight_.Get(), portalSky_.Get() };
-        ID3D11Buffer* buffer = interfaceConstants_.Get();
+        ID3D11ShaderResourceView* sources[] = { interfaceView_.Get(), sceneCopyView_.Get(), menuLight_.Get(),
+            portalSky_.Get(), asteroid_.image.Get() };
+        ID3D11Buffer* buffers[] = { interfaceConstants_.Get(), asteroid_.constants.Get() };
+        ID3D11Buffer* buffer = buffers[0];
         ID3D11SamplerState* sampler = linearSampler_.Get();
         const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, constants[0], constants[1], 0.0f, 1.0f };
         context_->RSSetViewports(1, &viewport);
@@ -365,12 +643,14 @@ namespace star
         context_->OMSetRenderTargets(1, &target, nullptr);
         context_->VSSetShader(fullscreenVS_.Get(), nullptr, 0);
         context_->PSSetShader(particleInterfacePS_.Get(), nullptr, 0);
-        context_->PSSetShaderResources(0, 4, sources);
+        context_->PSSetShaderResources(0, 5, sources);
         context_->PSSetSamplers(0, 1, &sampler);
-        context_->PSSetConstantBuffers(3, 1, &buffer);
+        context_->PSSetConstantBuffers(3, 2, buffers);
         context_->Draw(3, 0);
 
-        ID3D11ShaderResourceView* nullSources[4]{};
+        ID3D11ShaderResourceView* nullSources[5]{};
+        ID3D11Buffer* empty = nullptr;
+        context_->PSSetConstantBuffers(4, 1, &empty);
         for (int pass = -1; pass < 3; ++pass)
         {
             if (pass < 0 && menu.progress <= 0.0f) continue;
@@ -393,7 +673,7 @@ namespace star
             context_->VSSetShaderResources(0, 1, nullSources);
             context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
         }
-        context_->PSSetShaderResources(0, 4, nullSources);
+        context_->PSSetShaderResources(0, 5, nullSources);
         context_->OMSetRenderTargets(0, nullptr, nullptr);
     }
 
@@ -443,6 +723,7 @@ namespace star
 
     void Graphics::Shutdown()
     {
+        asteroid_ = {};
         expansionGrainPS_.Reset();
         expansionPS_.Reset();
         expansionVS_.Reset();

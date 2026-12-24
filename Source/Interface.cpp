@@ -179,6 +179,7 @@ namespace star
         BOOL animation = TRUE;
         if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animation, 0))
             particleMotion_ = animation != FALSE;
+        asteroid_.rotating = particleMotion_;
         graphics_ = &graphics;
         cachedTarget_ = nullptr;
 
@@ -372,6 +373,10 @@ namespace star
         {
             if (Contains(it->rect, x, y)) return it->id;
         }
+        if (asteroid_.open && asteroid_.shown && !menuPhase_ && asteroid_.travel>=1 &&
+            asteroid_.page && asteroid_.query.empty() &&
+            !quick_ && asteroid_.stage.right > asteroid_.stage.left && Contains(asteroid_.stage,x,y))
+            return kAsteroidDrag;
         return 0;
     }
 
@@ -399,7 +404,7 @@ namespace star
         {
             hotTitleId_ = 0;
         }
-        if (!titleBarVisible_ && hotId_ >= kIdClose && hotId_ <= kIdUniverse)
+        if (!titleBarVisible_ && ((hotId_ >= kIdClose && hotId_ <= kIdUniverse) || hotId_ == kIdMiniGames))
         {
             hotId_ = 0;
         }
@@ -415,6 +420,7 @@ namespace star
             movie_.completed=movie_.total=0;
             ShowToast(result.empty()?L"MP4 saved":result,result.empty());
         }
+        if (Inspecting()) UpdateInspection(settings, deltaTime);
         BeginFrame(frame, settings);
         aimTime_=std::max(0.f,aimTime_-deltaTime);
         if (clip_.Active()) clip_.Tick(*this);
@@ -431,6 +437,8 @@ namespace star
         {
             wantRoom_ = showingRoom_ = false;
             menuPhase_ = 0;
+            asteroid_.shown = asteroid_.open;
+            asteroid_.transferring = false;
             controlOrbit_.age = kControlOrbitDuration;
             chillzone_.Close();
         }
@@ -445,12 +453,15 @@ namespace star
             if(chillzone_.Draw(rt,{0,0,viewWidth_,viewHeight_},dpiScale_,settings.overlayOpacity,settings.portalSpeed,fullscreen_))
                 chillzone_.Decorate(menu);
         } else if (!settings.hideInterface) {
-            const float step = particleMotion_ ? deltaTime / .44f : 1.f;
-            const bool departing = !Guiding() && wantRoom_ != showingRoom_;
+            const float pace = asteroid_.transferring ? settings.portalSpeed : 1.f;
+            const float step = particleMotion_ && pace>0 ? deltaTime * pace / .44f : 1.f;
+            const bool departing = !Guiding() && (wantRoom_ != showingRoom_ || asteroid_.open != asteroid_.shown);
             if (departing) {
                 menuPhase_ = std::min(1.f, menuPhase_ + step);
                 if (menuPhase_ >= 1.f) {
                     showingRoom_ = wantRoom_;
+                    asteroid_.shown = asteroid_.open;
+                    if (asteroid_.transferring && (!particleMotion_ || !pace)) menuPhase_ = 0;
                     if (!showingRoom_) chillzone_.Close();
                 }
             }
@@ -479,26 +490,40 @@ namespace star
                 }
             } else if (!Guiding() || tour[tourStep_].page>=ColorsPage) {
                 const size_t count=widgets_.size();
-                DrawPage(graphics,rt,settings,frame,deltaTime,1,menu);
-                if (menuPhase_>0) widgets_.resize(count);
+                if (asteroid_.shown && !Guiding()) DrawInspection(rt,menu,settings,deltaTime);
+                else DrawPage(graphics,rt,settings,frame,deltaTime,1,menu);
+                if (menuPhase_>0 && (departing || menuPhase_>step)) widgets_.resize(count);
             }
             if (!departing && !waiting) menuPhase_ = std::max(0.f, menuPhase_ - step);
             if (!Guiding() && menuPhase_>0 && !waiting) {
-                const auto* icon=FindWidget(showingRoom_?kIdChillzone:kIdUniverse);
-                menu.bounds=showingRoom_?panel.Bounds():docks_[1].bounds;
-                menu.icon={(icon->rect.left+icon->rect.right)*.5f,32};
-                menu.progress=menuPhase_;
-                menu.chillzone=showingRoom_;
+                const auto* icon=FindWidget(asteroid_.transferring?kIdMiniGames:showingRoom_?kIdChillzone:kIdUniverse);
+                const auto bounds=showingRoom_?panel.Bounds():docks_[1].bounds;
+                const float anchor=(icon->rect.left+icon->rect.right)*.5f;
                 menu.portals[1]=menu.portals[2]={};
                 menu.pages[1]={};
+                if (asteroid_.transferring) {
+                    auto& field=menu.portals[1];
+                    field.bounds=bounds;
+                    field.well=anchor;
+                    field.wellY=32;
+                    field.phase=departing ? menuPhase_ : -menuPhase_;
+                    field.direction=1;
+                } else {
+                    menu.bounds=bounds;
+                    menu.icon={anchor,32};
+                    menu.progress=menuPhase_;
+                    menu.chillzone=showingRoom_;
+                }
             }
+            if (!menuPhase_) asteroid_.transferring=false;
             orbit_.Advance(deltaTime,music_,particleMotion_,settings);
             electron=DrawMusic(rt,deltaTime);
         }
+        if (asteroid_.shown && !Guiding()) DrawAsteroid(menu,rt,settings.hideInterface);
         if (Guiding()) {
             DrawGuide(graphics,rt,settings,deltaTime);
             GuideTravel(menu,demoRoom_>=-1);
-        } else if (!viewer && !settings.hideInterface && menuPhase_==0) GuideTravel(menu,showingRoom_);
+        } else if (!Inspecting() && !viewer && !settings.hideInterface && menuPhase_==0) GuideTravel(menu,showingRoom_);
         if (!viewer) DrawControlOrbit(rt,deltaTime);
         if (!recordingScene_ && !viewer) {
             DrawToast(rt,deltaTime,settings);
@@ -843,6 +868,7 @@ namespace star
     bool Interface::WantsHandCursor() const
     {
         if (Picking()) return permissionHot_ >= 0;
+        if (hotId_ == kAsteroidDrag && asteroid_.ImpactActive()) return false;
         return capturedId_ != 0 || hotId_ != 0;
     }
 
@@ -850,6 +876,9 @@ namespace star
     {
         if (capturedId_ != 0) return true;
         if (HitTestWidget(x, y) != 0) return true;
+        // A fading model still occupies its stage. A press here during portal
+        // travel must not start a camera drag underneath the model.
+        if (asteroid_.shown && asteroid_.stage.right>asteroid_.stage.left && Contains(asteroid_.stage,x,y)) return true;
         for (const D2D1_RECT_F& rect : chromeRects_)
         {
             if (Contains(rect, x, y)) return true;
@@ -861,6 +890,7 @@ namespace star
     {
         if (!titleBarVisible_ || y < 0.0f || y >= kTitleBarHeight) return false;
         if (auto* guide=FindWidget(kIdGuide); guide && Contains(guide->rect,x,y)) return true;
+        if (auto* games=FindWidget(kIdMiniGames); games && Contains(games->rect,x,y)) return true;
         for (int id = kIdClose; id <= kIdUniverse; ++id)
         {
             const Widget* widget = FindWidget(id);
@@ -1103,15 +1133,23 @@ namespace star
             DrawText(rt, label, tooltipFormat_.Get(), rect, hover > 0.5f ? kInk : kInkSoft, 0.95f);
             markHot(id, rect, tooltip);
         };
-        drawLink(kIdGuide, 532.0f,L"Guide",L"Take the guided tour");
-        drawLink(kIdGitHub, 473.0f, L"GitHub", L"Windows app on GitHub");
-        drawLink(kIdSupport, 414.0f, L"Support", L"Email support");
-        const auto storeStatus = titleRect(controlsRight - 403.0f, controlsRight - 328.0f);
+        drawLink(kIdGuide, 574.0f,L"Guide",L"Take the guided tour");
+        drawLink(kIdGitHub, 515.0f, L"GitHub", L"Windows app on GitHub");
+        drawLink(kIdSupport, 456.0f, L"Support", L"Email support");
+        const auto storeStatus = titleRect(controlsRight - 445.0f, controlsRight - 370.0f);
         DrawText(rt, L"Store pending", tooltipFormat_.Get(), storeStatus, kInkSoft, 0.95f);
         const D2D1_RECT_F eyeRect = titleRect(controlsRight - 186.0f, controlsRight - 150.0f);
-        const D2D1_RECT_F stillRect = titleRect(controlsRight - 312.0f, controlsRight - 276.0f);
-        rt->FillRectangle(D2D1::RectF(controlsRight - 324.0f, centerY - 9.0f,
-            controlsRight - 323.0f, centerY + 9.0f), ColorBrush(rt, 0xFFFFFF, 0.12f));
+        const D2D1_RECT_F stillRect = titleRect(controlsRight - 354.0f, controlsRight - 318.0f);
+        rt->FillRectangle(D2D1::RectF(controlsRight - 366.0f, centerY - 9.0f,
+            controlsRight - 365.0f, centerY + 9.0f), ColorBrush(rt, 0xFFFFFF, 0.12f));
+        {
+            const auto games = titleRect(controlsRight - 312.0f, controlsRight - 276.0f);
+            AddWidget(kIdMiniGames, WidgetType::button, {games.left, games.top-2, games.right, games.bottom});
+            const float hover = drawContour(kIdMiniGames, games, asteroid_.open);
+            DrawGamepad(rt, controlsRight - 294, centerY,
+                Rgba(asteroid_.open || hover ? kCyan : kInk, asteroid_.open ? 1.f : .8f + .2f * hover));
+            markHot(kIdMiniGames, games, L"Games");
+        }
         for (int id : { kIdChillzone, kIdUniverse })
         {
             const bool room = id == kIdChillzone;
@@ -1119,7 +1157,7 @@ namespace star
             const auto rect = titleRect(x - 18, x + 18);
             AddWidget(id, WidgetType::button, rect);
             const float hover = drawContour(id, rect);
-            const bool selected = (wantRoom_ == room) && !settings.hideInterface;
+            const bool selected = !asteroid_.open && (wantRoom_ == room) && !settings.hideInterface;
             const auto color = Rgba(selected ? (room ? kCyan : kViolet) : kInk, selected ? 1 : .76f + .24f * hover);
             const auto pen = Brush(rt, color);
             markHot(id, rect, room ? L"Chillzone" : L"Universe settings");
@@ -1646,14 +1684,67 @@ namespace star
     // -----------------------------------------------------------------------
     // Panels
     // -----------------------------------------------------------------------
+
+    void Interface::DrawDeck(ID2D1RenderTarget* rt, const Settings& s, MenuTravel& menu,
+        int side, float height, bool games)
+    {
+        const auto& nav=navigation_[side];
+        const float wing=std::clamp(viewWidth_*.5f-480,0.f,36.f);
+        const float width=(side?kRightWidth:kLeftWidth)+wing;
+        const float curve=33+wing*.75f;
+        const int slots=games?3:side?5:4,first=games?0:side?ColorsPage:CameraPage;
+        const float stride=(width-(games?18:12)-curve)/slots;
+        const auto& query=games?asteroid_.query:nav.query;
+        const int editor=games?4:side;
+        const int page=games?asteroid_.page:nav.page;
+        auto& dock=docks_[side];
+        if(drag_.side==side && GetTickCount64()-drag_.start>=350) drag_.held=true;
+        MoveDock(side,width,height);
+        const float x=dock.bounds.left,y=dock.bounds.top;
+        const float l=x+(side?curve+1:18),r=x+width-(side?18:curve+1);
+        dock.content={l,y+138,r,y+height-19};
+        auto& row=menu.portals[side];
+        row.x=x+(side?curve+1:10);
+        row.y=y+31;row.stride=stride;
+        chromeRects_.push_back(dock.bounds);
+        PanelGlass(rt,side,curve-10,s.overlayOpacity);
+        constexpr const wchar_t* labels[]={L"Library",L"Inspect",L"Settings"};
+        for(int i=0;i<slots;i++) {
+            const int dest=first+i,id=games ? kGameLibrary+i : portalId+dest;
+            float left=row.x+i*stride;
+            const auto rect=D2D1::RectF(left,y+8,left+stride,y+72);
+            bool active=page==dest,hot=hotId_==id || keyFocus_==id || (games ? asteroid_.travel<1 && asteroid_.nextPage==dest : nav.elapsed<1 && !nav.level && nav.slot==dest);
+            if(hot) row.hot=float(i+1);
+            if(hot || active) FillRounded(rt,Inset(rect,2,2),10,Rgba(0x5395bb,(active?.21f:.14f)*s.overlayOpacity));
+            DrawText(rt,games?labels[i]:active?L"Return":pageNames[dest],segmentFormat_.Get(),
+                {left,y+49,rect.right,y+69},hot||active?kCyan:kInkSoft);
+            AddWidget(id,WidgetType::button,rect);
+        }
+        if (games) row.hot=10+(row.hot ? row.hot : float(page+1));
+        DrawSeparator(rt,l,r,y+76);
+        auto field=D2D1::RectF(l,y+87,r-123,y+117);
+        FillRounded(rt,field,8,Rgba(0x101A32,s.overlayOpacity));
+        StrokeRounded(rt,field,8,Rgba(editing_==editor?kCyan:0xffffff,editing_==editor?.85f:.13f));
+        AddWidget(games?kGameSearch:600+side*20,WidgetType::button,field);
+        auto hint=editing_==editor?query+L"|":!query.empty()?query:(games?L"Search games":side?L"Search universe":L"Search flight");
+        auto textBounds=Inset(field,9,0);
+        if (games && editing_==editor && !query.empty()) {
+            // Scroll the text, never the input or grip, to keep the caret in view.
+            float w,h;
+            MeasureText(*graphics_,hint.c_str(),smallFormat_.Get(),4096,w,h);
+            rt->PushAxisAlignedClip(textBounds,D2D1_ANTIALIAS_MODE_ALIASED);
+            textBounds.left=std::min(textBounds.left,textBounds.right-w-1);
+            DrawText(rt,hint.c_str(),smallFormat_.Get(),textBounds,kCyan);
+            rt->PopAxisAlignedClip();
+        } else DrawText(rt,hint.c_str(),smallFormat_.Get(),textBounds,editing_==editor?kCyan:kInkSoft);
+        DrawGrip(rt,side,s.overlayOpacity);
+    }
+
     bool Interface::DrawPage(Graphics& g, ID2D1RenderTarget* rt, const Settings& s,
         const UiFrame& frame, float dt, int side, MenuTravel& menu)
     {
         auto& nav = navigation_[side];
-        const float wing=std::clamp(viewWidth_*.5f-480,0.f,36.f);
-        const float width=(side?kRightWidth:kLeftWidth)+wing,curve=33+wing*.75f;
         const int slots=side?5:4,first=side?ColorsPage:CameraPage;
-        const float stride=(width-12-curve)/slots;
         const size_t count = widgets_.size();
         nav.elapsed = particleMotion_ && s.portalSpeed>0 ?
             std::min(1.f,nav.elapsed+dt*(Guiding()?std::max(1.f,s.portalSpeed):s.portalSpeed)/(nav.level>=2?.42f:.70f)):1;
@@ -1735,36 +1826,11 @@ namespace star
             height=(nav.count>1?206.f:153.f)+40.f*std::clamp(int(nav.matches.size())-5*nav.resultOffset,1,5);
         }
         const bool searching=!nav.query.empty();
-        auto& dock=docks_[side];
-        if(drag_.side==side && GetTickCount64()-drag_.start>=350) drag_.held=true;
-        MoveDock(side,width,height);
+        DrawDeck(rt,s,menu,side,height);
+        const auto& dock=docks_[side];
         const float x=dock.bounds.left,y=dock.bounds.top;
-        const float l=x+(side?curve+1:18),r=x+width-(side?18:curve+1);
-        dock.content={l,y+138,r,y+height-19};
+        const float l=dock.content.left,r=dock.content.right;
         auto& row=menu.portals[side];
-        row.x=x+(side?curve+1:10);
-        row.y=y+31;row.stride=stride;
-        chromeRects_.push_back(dock.bounds);
-        PanelGlass(rt,side,curve-10,s.overlayOpacity);
-        for(int i=0;i<slots;i++) {
-            const int dest=first+i,id=portalId+dest;
-            float left=row.x+i*stride;
-            const auto rect=D2D1::RectF(left,y+8,left+stride,y+72);
-            bool active=page==dest,hot=hotId_==id || keyFocus_==id || (nav.elapsed<1 && !nav.level && nav.slot==dest);
-            if(hot) row.hot=float(i+1);
-            if(hot || active) FillRounded(rt,Inset(rect,2,2),10,Rgba(0x5395bb,(active?.21f:.14f)*s.overlayOpacity));
-            DrawText(rt,active?L"Return":pageNames[dest],segmentFormat_.Get(),
-                {left,y+49,rect.right,y+69},hot||active?kCyan:kInkSoft);
-            AddWidget(id,WidgetType::button,rect);
-        }
-        DrawSeparator(rt,l,r,y+76);
-        auto field=D2D1::RectF(l,y+87,r-123,y+117);
-        FillRounded(rt,field,8,Rgba(0x101A32,s.overlayOpacity));
-        StrokeRounded(rt,field,8,Rgba(editing_==side?kCyan:0xffffff,editing_==side?.85f:.13f));
-        AddWidget(600+side*20,WidgetType::button,field);
-        auto hint=editing_==side?nav.query+L"|":searching?nav.query:(side?L"Search universe":L"Search flight");
-        DrawText(rt,hint.c_str(),smallFormat_.Get(),Inset(field,9,0),editing_==side?kCyan:kInkSoft);
-        DrawGrip(rt,side,s.overlayOpacity);
         float body=y+138;
         auto links=[&](int level,int pages,int current) {
             bool loop=level>=2;
@@ -1818,8 +1884,8 @@ namespace star
         else DrawFlightPanel(g,rt,s,frame,dt);
         if(nav.elapsed<1) {
             float cut=nav.level==3?y+242:nav.level?y+183:y+119;
-            row.bounds={x-1,cut,x+width+1,y+height+1};
-            if(!row.wellY) row.well=row.x+(nav.slot-first+.5f)*stride;
+            row.bounds={x-1,cut,dock.bounds.right+1,y+height+1};
+            if(!row.wellY) row.well=row.x+(nav.slot-first+.5f)*row.stride;
             row.phase=nav.elapsed<.5f?2*nav.elapsed:2*nav.elapsed-2;
             row.direction=nav.returning?-1.f:1.f;
             widgets_.resize(count);
@@ -1941,6 +2007,10 @@ namespace star
     bool Interface::HandleText(UINT message,WPARAM key,Settings& s,bool repeated)
     {
         if(message==WM_KILLFOCUS) {quick_=false;keyFocus_=0;}
+        if (message==WM_KEYDOWN && repeated && (key==VK_RETURN || key==VK_SPACE) &&
+            editing_<0 && !quick_ && (keyFocus_==kIdMiniGames || IsGameControl(keyFocus_))) return true;
+        if (Inspecting() && message==WM_KEYDOWN && editing_<0 && !quick_ && drag_.side<0 &&
+            AsteroidKey(key,repeated,s)) return true;
         if(startingGuide_ && message==WM_KEYDOWN && key==VK_ESCAPE) {EndGuide(s);return true;}
         if(message==WM_KEYDOWN && showingRoom_ && editing_<0 && !chillzone_.Typing() &&
            (key=='M' || (!Guiding() && key==VK_ESCAPE)) && GetKeyState(VK_CONTROL)>=0 &&
@@ -1975,9 +2045,16 @@ namespace star
         if (message==WM_KEYDOWN) return true;
         if (message!=WM_CHAR || editing_<0) return false;
         auto& nav=navigation_[editing_==1];
-        auto& text=editing_<2 ? nav.query : editing_==2 ? hex_ : listName_;
+        auto& text=editing_<2 ? nav.query : editing_==2 ? hex_ : editing_==4 ? asteroid_.query : listName_;
         if (key==VK_ESCAPE || key==VK_RETURN || key==VK_TAB) {
-            if (editing_<2 && key==VK_RETURN && !nav.matches.empty()) {
+            if (editing_==4) {
+                if (key==VK_RETURN && !text.empty()) {
+                    // Enter can arrive before another frame has drawn the new query.
+                    for (int i=0; i<int(std::size(gameResults)); ++i)
+                        if (gameResults[i].Matches(text)) {AsteroidAction(kGameResult+i,s);return true;}
+                    return true; // Keep editing an unmatched query.
+                } else text.clear();
+            } else if (editing_<2 && key==VK_RETURN && !nav.matches.empty()) {
                 auto& item=nav.matches[nav.resultOffset*5];
                 Navigate(editing_,item.destination,item.sheet);
             } else if (editing_<2) { nav.resultOffset=0; nav.query.clear(); }
@@ -1992,6 +2069,7 @@ namespace star
             s.palette=Palette::custom;
         }
         if (editing_<2) nav.resultOffset=0;
+        if (editing_==4) asteroid_.CancelImpact();
         return true;
     }
 
@@ -2563,11 +2641,14 @@ namespace star
         case kIdStars: return Clamp01((settings.starRichness - kStarMin) / (kStarMax - kStarMin));
         case kIdMusicSeek: return music_.Duration() > 0.0f ? Clamp01(music_.Position() / music_.Duration()) : 0.0f;
         case kIdMusicVolume: return music_.Volume();
+        case kGameRotation: return (asteroid_.rotationSpeed-.25f)/1.75f;
+        case kGameZoom: return (asteroid_.zoom-.65f)/.55f;
+        case kGameImpactSpeed: return asteroid_.impactSpeed-.5f;
         default: return 0.0f;
         }
     }
 
-    void Interface::SetSliderNormalized(int id, float t, Settings& settings) const
+    void Interface::SetSliderNormalized(int id, float t, Settings& settings)
     {
         t = Clamp01(t);
         if (id >= optionId && id < optionId + int(std::size(options))) {
@@ -2586,6 +2667,9 @@ namespace star
         case kIdFieldOfView: settings.fieldOfView = kFovMin + std::round(t * 100.0f) * (kFovMax - kFovMin) / 100.0f; break;
         case kIdDensity: settings.density = kDensityMin + t * (kDensityMax - kDensityMin); break;
         case kIdStars: settings.starRichness = kStarMin + t * (kStarMax - kStarMin); break;
+        case kGameRotation: asteroid_.rotationSpeed = .25f+std::round(175*t)*.01f; break;
+        case kGameZoom: if (!asteroid_.ImpactActive()) asteroid_.zoom = .65f+std::round(55*t)*.01f; break;
+        case kGameImpactSpeed: asteroid_.impactSpeed = .5f+std::round(100*t)*.01f; break;
         default: break;
         }
     }
@@ -2608,7 +2692,8 @@ namespace star
             return;
         }
         SetSliderNormalized(widget.id, finish, settings);
-        if (IsDustSlider(widget.id) || IsFlybySlider(widget.id)) finish = GetSliderNormalized(widget.id, settings);
+        if (IsDustSlider(widget.id) || IsFlybySlider(widget.id) ||
+            (widget.id>=kGameRotation && widget.id<=kGameImpactSpeed)) finish = GetSliderNormalized(widget.id, settings);
         if (std::abs(start - finish) < 0.0001f) return;
         const float y = (widget.rect.top + widget.rect.bottom) * 0.5f;
         const bool warm = widget.id == optionId || widget.id == optionId+2 || widget.id == optionId+3;
@@ -2631,6 +2716,12 @@ namespace star
             return;
         }
         if(clip_.Active()) return;
+        if (id==kIdMiniGames || IsGameControl(id)) {
+            AsteroidAction(id,settings);
+            return;
+        }
+        if (Inspecting() && (id==kIdGuide || id==kIdChillzone || id==kIdUniverse))
+            CloseInspection(id==kIdGuide);
         if (IsQuality(id)) {
             settings.quality = Quality(id - kIdQuality);
             return;
@@ -2703,6 +2794,7 @@ namespace star
     void Interface::ActivateToggle(int id, Settings& settings)
     {
         if (id == kIdAutoFlight) settings.autoFlight = !settings.autoFlight;
+        else if (id == kGameAuto) asteroid_.rotating = !asteroid_.rotating;
         else if (id == kIdPause) settings.paused = !settings.paused;
         else if (IsOption(id,&Settings::telescope)) settings.telescope = settings.telescope>=.5f ? 0.f : 1.f;
     }
@@ -2807,7 +2899,7 @@ namespace star
 
     bool Interface::PanelMouse(UINT message, WPARAM keys, LPARAM coordinates)
     {
-        if (quick_ || Guiding() || !showingRoom_ || menuPhase_ > 0) return false;
+        if (quick_ || Inspecting() || Guiding() || !showingRoom_ || menuPhase_ > 0) return false;
         if (!chillzone_.Mouse(message, keys, coordinates)) return false;
         OnMouseLeave();
         return true;
@@ -2815,6 +2907,10 @@ namespace star
 
     void Interface::OnMouseMove(float x, float y, Settings& settings)
     {
+        if (capturedId_ == kAsteroidDrag && asteroid_.open && !asteroid_.ImpactActive() && pointX_ != -1000.f) {
+            asteroid_.yaw = std::remainder(asteroid_.yaw + (x-pointX_) * .008f, 2 * std::numbers::pi_v<float>);
+            asteroid_.pitch = std::remainder(asteroid_.pitch + (y-pointY_) * .008f, 2 * std::numbers::pi_v<float>);
+        }
         pointX_ = x;
         pointY_ = y;
         if (drag_.side>=0) {
@@ -2863,12 +2959,18 @@ namespace star
         const int id = HitTestWidget(x, y);
         keyFocus_=0;
         if(Viewing()) return true;
-        if(quick_ && id<quickId) {quick_=false;return true;}
+        if(id==kAsteroidDrag) {
+            if (asteroid_.ImpactActive()) return true;
+            capturedId_=hotId_=id;
+            return true;
+        }
+        if(quick_ && (id<quickId || id>=quickId+9)) {quick_=false;return true;}
         if(Guiding() && id!=kIdGuide && (id<650 || id>654) && (id<1 || id>3)) return true;
         if(!Guiding()) for(int side:{0,1}) {
             if(side && showingRoom_) continue;
             const auto& d=docks_[side];
-            if((id==gripId+side || (!id && Contains(d.bounds,x,y) && FindWidget(gripId+side))) && navigation_[side].elapsed>=1){
+            const bool settled=side && asteroid_.shown ? asteroid_.travel>=1 : navigation_[side].elapsed>=1;
+            if((id==gripId+side || (!id && Contains(d.bounds,x,y) && FindWidget(gripId+side))) && settled){
                 drag_={side,x,y,d.dx,d.dy,0,0,GetTickCount64(),false};
                 capturedId_=gripId+side;
                 controlOrbit_.age=kControlOrbitDuration;
@@ -2899,6 +3001,7 @@ namespace star
         pointY_ = y;
         const int id = capturedId_;
         capturedId_ = 0;
+        if(id==kAsteroidDrag) {hotId_=HitTestWidget(x,y); return true;}
         if(drag_.side>=0) {drag_={};return true;}
         if (id == kIdMusicSeek) music_.Seek(musicScrub_ * music_.Duration());
         if (id == 0) return false;
@@ -2919,6 +3022,10 @@ namespace star
         pointX_ = x;
         pointY_ = y;
         if (!capturedId_) hotId_ = HitTestWidget(x, y);
+        if (hotId_==kAsteroidDrag || capturedId_==kAsteroidDrag) {
+            ZoomAsteroid(float(wheelDelta)/WHEEL_DELTA);
+            return true;
+        }
         const Widget* widget = FindWidget(capturedId_ ? capturedId_ : hotId_);
         if(!widget || !IsDustSlider(widget->id)) dustWheelDelta_ = 0;
         if(quick_) {quick_=false;return true;}

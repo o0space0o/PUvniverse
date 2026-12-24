@@ -32,6 +32,7 @@
       </nav>
       <div class="window-actions">
         <button type="button" class="action" data-action="still" aria-label="Generate 4K image" title="Generate 4K image ( F12 )."><span data-particles aria-hidden="true">▣</span></button>
+        <button type="button" class="action" data-action="games" aria-label="Games" aria-controls="games" aria-pressed="false" title="Games"></button>
         <button type="button" class="action" data-action="chillzone" aria-label="Chillzone" aria-controls="chillzone" aria-pressed="false" title="Chillzone"></button>
         <button type="button" class="action" data-action="universe" aria-label="Universe settings" aria-controls="generator" aria-pressed="true" title="Universe settings"></button>
         <button type="button" class="action" data-action="hide" aria-label="Hide interface" title="Hide interface (Tab)"><span data-particles aria-hidden="true">⊙</span></button>
@@ -110,7 +111,63 @@
         </button>
       </section>
       <section id="chillzone" aria-label="Chillzone" hidden></section>
+      <section id="games" class="panel generator" aria-label="Games" hidden>
+        <nav class="portals" aria-label="Games pages">
+          <button type="button" class="portal" data-game-page="library"><span data-particles>Library</span></button>
+          <button type="button" class="portal" data-game-page="inspect"><span data-particles>Inspect</span></button>
+          <button type="button" class="portal" data-game-page="settings"><span data-particles>Settings</span></button>
+        </nav>
+        <div class="menu-search">
+          <input type="search" maxlength="24" placeholder="Search games" aria-label="Search games">
+        </div>
+        <div id="asteroid-view">
+          <button type="button" id="asteroid-stage" aria-label="Asteroid preview. Click to hit, drag to rotate, scroll to zoom, or press Enter for a centered impact." hidden></button>
+          <div id="impact-readout">
+            <h2 id="asteroid-title" data-particles>Shoot the asteroid</h2>
+            <span id="impact-time" role="timer" aria-label="Impact timeline" hidden></span>
+          </div>
+        </div>
+        <div class="game-page">
+          <div id="game-library">
+            <button type="button" class="panel-button" data-asteroid="open"><span data-particles>Shoot the asteroid</span></button>
+          </div>
+          <div id="asteroid-controls">
+            <div class="asteroid-models">
+              <button type="button" class="portal" data-asteroid="previous" title="Previous asteroid (Left arrow)"><span data-particles>Previous</span></button>
+              <div aria-live="polite" aria-atomic="true">
+                <span id="asteroid-model" data-particles></span>
+                <span id="asteroid-index" data-particles></span>
+              </div>
+              <button type="button" class="portal" data-asteroid="next" title="Next asteroid (Right arrow)"><span data-particles>Next</span></button>
+            </div>
+            <span id="asteroid-help" aria-live="polite" data-particles>Click to hit · Drag to turn · Scroll to zoom</span>
+            <div class="asteroid-actions">
+              <button type="button" class="panel-button" data-asteroid="rotate"><span data-particles>Pause</span></button>
+              <button type="button" class="panel-button" data-asteroid="impact" data-outline="#7fe4ff"><span data-particles>Test impact</span></button>
+            </div>
+            <div class="asteroid-actions">
+              <button type="button" class="panel-button" data-asteroid="return" title="Return to Universe (Esc)"><span data-particles>Return</span></button>
+              <button type="button" class="panel-button" data-asteroid="launch" data-outline="#7fe4ff" title="Shoot passing asteroids in the current environment"><span data-particles>Launch game</span></button>
+            </div>
+          </div>
+          <div id="game-settings">
+            <button type="button" class="toggle" role="switch" aria-checked="true" data-asteroid="auto"><span data-particles>Auto rotation</span><i aria-hidden="true"></i></button>
+            <div class="sliders"></div>
+            <div class="asteroid-actions">
+              <button type="button" class="panel-button" data-asteroid="reset"><span data-particles>Reset controls</span></button>
+              <button type="button" class="panel-button" data-asteroid="restore" data-outline="#7fe4ff" hidden><span data-particles>Restore rock</span></button>
+            </div>
+          </div>
+          <div id="game-results" class="tools"></div>
+        </div>
+      </section>
     </div>
+    <section id="game-flight" class="toast" aria-label="Shoot the asteroid" hidden>
+      <span data-particles id="game-score" aria-live="polite"></span>
+      <button type="button" class="panel-button" id="game-pause" title="Pause game (P)"><span data-particles>Pause</span></button>
+      <button type="button" class="panel-button" id="game-end" title="Return to Games (Esc)" data-outline="#7fe4ff"><span data-particles>End game</span></button>
+      <span data-particles id="game-hint">Click to shoot · Drag to look · Esc to return</span>
+    </section>
     <div id="toast" class="toast" role="status" hidden><span data-particles></span></div>
     <div id="closed" class="toast closed" hidden>
       <button type="button" class="panel-button" data-action="resume"><span data-particles>Resume PUvniverse</span></button>

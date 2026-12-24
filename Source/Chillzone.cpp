@@ -108,6 +108,7 @@ input,button { font:inherit; }
         bool pressed = false;
         bool hovered = false;
         bool picking = false;
+        Capture capture = Capture::idle;
         Device prompt = Device::none;
         ComPtr<ICoreWebView2PermissionRequestedEventArgs3> permission;
         ComPtr<ICoreWebView2Deferral> decision;
@@ -272,6 +273,11 @@ input,button { font:inherit; }
                 configuration.clear();
             }
             if (!active) return;
+            if (demo == -2 && message.starts_with(L"capture ")) {
+                capture = message == L"capture sharing" ? Capture::sharing :
+                          message == L"capture pending" ? Capture::pending : Capture::idle;
+                return;
+            }
             if (demo == -2 && message.starts_with(L"picker ")) {
                 picking = message == L"picker mic" || message == L"picker camera" || message == L"picker screen";
                 if (!picking) Answer(false);
@@ -450,6 +456,7 @@ input,button { font:inherit; }
             return;
         }
         state.grid=state.viewing=false;
+        state.capture = Capture::idle;
         state.requestTime=-1;
         state.drawTime=state.sentTime=-2;
         state.panel={};
@@ -469,6 +476,15 @@ input,button { font:inherit; }
     void Chillzone::Shutdown() { state_.reset(); }
     void Chillzone::ReleaseTarget() { if (state_) state_->bitmap.Reset(); }
     bool Chillzone::Picking() const { return state_ && state_->active && state_->picking; }
+    Chillzone::Capture Chillzone::LocalCapture() const
+    {
+        return state_ && state_->active ? state_->capture : Capture::idle;
+    }
+    void Chillzone::Retract()
+    {
+        if (state_ && state_->active && state_->ready)
+            state_->view->PostWebMessageAsString(L"retract");
+    }
     Chillzone::Device Chillzone::Permission() const { return state_ ? state_->prompt : Device::none; }
     void Chillzone::Answer(bool allow) { if (state_) state_->Answer(allow); }
     void Chillzone::ParentMoved()

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="31" height="31" viewBox="-15.5 -15.5 31 31">
+  <defs>
+    <g id="arc">
+      <circle cx="0" cy="-12" r="1.15"/>
+      <circle cx="0" cy="-9" r=".7"/>
+      <circle cx="3.1" cy="-8.5" r=".6"/>
+      <circle cx="5.8" cy="-6.9" r=".85"/>
+      <circle cx="7.5" cy="-5" r=".65"/>
+      <circle cx="8.6" cy="-2.7" r=".5"/>
+    </g>
+    <g id="sight">
+      <use href="#arc"/>
+      <use href="#arc" transform="rotate(90)"/>
+      <use href="#arc" transform="rotate(180)"/>
+      <use href="#arc" transform="rotate(270)"/>
+      <circle r="1.6"/>
+    </g>
+  </defs>
+  <use href="#sight" fill="#060d21" stroke="#010618" stroke-width="2.6" opacity=".8"/>
+  <use href="#sight" fill="#89dcff"/>
+  <circle r=".95" fill="white"/>
+</svg>

@@ -26,6 +26,9 @@ namespace star
         } portals[3];
         struct Page { float x{}, y{}, stride{}, hot{}, count{}; } pages[3];
         D2D1_RECT_F tiles[12]{}, fixedViews[12]{};
+        // Center and radius in DIPs, index, yaw, pitch, opacity and impact time.
+        // The renderer fills the final four values with the pass and shot data.
+        std::array<float, 12> asteroid{};
     };
 
     class Graphics
@@ -38,6 +41,7 @@ namespace star
         HRESULT Present(bool vsync);
         void DrawParticleInterface(float dpi, float time, const MenuTravel& menu, const D2D1_RECT_F& electron,
             const std::array<float, 16>& electronFrame);
+        bool AsteroidUnavailable() const { return asteroid_.unavailable; }
         void CaptureFrame();
         void DrawExpansion(float progress, bool quiet=false);
         bool EnableInterface(std::wstring& error);
@@ -77,6 +81,9 @@ namespace star
 
     private:
         bool CreateD2DTarget(std::wstring& error);
+        bool CreateAsteroid();
+        bool TraceAsteroid(std::array<float, 12>& frame);
+        void DrawAsteroid(float dpi, std::array<float, 12> frame);
         template <typename T>
         bool LoadShader(int resourceId, const wchar_t* label, Microsoft::WRL::ComPtr<T>& shader, std::wstring& error);
 
@@ -124,6 +131,21 @@ namespace star
         float menuLightGain_ = 0;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> interfaceView_;
         Microsoft::WRL::ComPtr<ID3D11Buffer> interfaceConstants_;
+
+        struct AsteroidPreview
+        {
+            Microsoft::WRL::ComPtr<ID3D11ComputeShader> seed;
+            Microsoft::WRL::ComPtr<ID3D11VertexShader> vertex;
+            Microsoft::WRL::ComPtr<ID3D11PixelShader> pixel;
+            Microsoft::WRL::ComPtr<ID3D11Buffer> constants, links, readback;
+            Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> output;
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> particles, image;
+            Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
+            Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depth;
+            Microsoft::WRL::ComPtr<ID3D11DepthStencilState> dustDepth;
+            std::array<float, 12> previous{};
+            bool unavailable = false;
+        } asteroid_;
 
         HWND window_ = nullptr;
         bool cpuRendering_ = false;

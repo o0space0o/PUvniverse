@@ -11,6 +11,7 @@
 #include <wrl/client.h>
 
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -60,11 +61,12 @@ namespace star
     public:
         bool Initialize(HWND window, Graphics& graphics, std::wstring& error);
         bool Guiding() const { return beforeTour_.has_value(); }
+        bool Inspecting() const { return asteroid_.open || asteroid_.shown; }
         void EndGuide(Settings&,bool immediate=false);
         void UpdateGuide(Settings&,float dt);
         bool GuidePaused() const { return Guiding() && holdTour_ && !recordingScene_; }
         bool Typing() const { return Guiding() || editing_>=0 || chillzone_.Typing() || Viewing() || quick_ || drag_.side>=0 || keyFocus_; }
-        bool Viewing() const { return !Guiding() && showingRoom_ && chillzone_.Viewing(); }
+        bool Viewing() const { return !Inspecting() && !Guiding() && showingRoom_ && chillzone_.Viewing(); }
         bool Picking() const { return chillzone_.Picking(); }
         bool PickerInput(UINT message, WPARAM key, LPARAM coordinates);
         void ParentMoved() { chillzone_.ParentMoved(); }
@@ -132,6 +134,7 @@ namespace star
         static constexpr int kIdResetView = 12;
         static constexpr int kIdBinaryStar = 13;
         static constexpr int kIdBlackHole = 14;
+        static constexpr int kIdMiniGames = 16;
         static constexpr int kIdQuality = 21;
         static constexpr int kQualityCount = int(Quality::adaptive) + 1;
         static constexpr bool IsQuality(int id) { return id >= kIdQuality && id < kIdQuality + kQualityCount; }
@@ -147,6 +150,56 @@ namespace star
         static constexpr int kIdMusicRepeat = 65;
         static constexpr int kIdMusicSeek = 66;
         static constexpr int kIdMusicVolume = 67;
+
+        enum AsteroidControl {
+            kAsteroidPrevious = 80, kAsteroidNext, kAsteroidRotate,
+            kAsteroidImpact, kAsteroidReturn, kAsteroidDrag,
+            kGameLibrary, kGameInspect, kGameSettings, kGameSearch,
+            kGameSelect, kGameAuto, kGameRotation, kGameZoom, kGameImpactSpeed,
+            kGameReset, kGameResult = 720
+        };
+        struct GameResult {
+            const wchar_t* name;
+            int page, focus;
+            const wchar_t* alias = L"";
+            bool Matches(const std::wstring& query) const;
+        };
+        static constexpr GameResult gameResults[] = {
+            {L"Library",0,kGameSelect},
+            {L"Shoot the asteroid",1,kAsteroidPrevious,L"Inspect Previous Next Pause Rotate"},
+            {L"Test impact",1,kAsteroidImpact},
+            {L"Auto rotation",2,kGameAuto,L"Settings"},
+            {L"Rotation speed",2,kGameRotation},
+            {L"Zoom",2,kGameZoom},
+            {L"Impact speed",2,kGameImpactSpeed},
+            {L"Reset controls",2,kGameReset}
+        };
+        static constexpr bool IsGameControl(int id) {
+            return (id>=kAsteroidPrevious && id<=kGameReset) ||
+                   (id>=kGameResult && id<kGameResult+int(std::size(gameResults)));
+        }
+        // Inspection is local to the interface. It never replaces the live camera,
+        // saved environment, playback queue or the user's menu positions.
+        struct AsteroidView {
+            bool open = false, shown = false, transferring = false, rotating = true;
+            int model = 0, target = 0, page = 1, nextPage = 1, fromPage = 1, focus = 0;
+            float travel = 1, visibility = 1, impact = -1, rotationSpeed = 1, impactSpeed = 1;
+            float yaw = .32f, pitch = -.16f, zoom = 1;
+            D2D1_RECT_F stage{};
+            std::wstring query;
+            bool pendingImpact = false;
+            bool ImpactActive() const { return pendingImpact || impact >= 0; }
+            void CancelImpact() { pendingImpact = false; impact = -1; }
+        } asteroid_;
+        void DrawGamepad(ID2D1RenderTarget*, float x, float y, D2D1_COLOR_F);
+        bool CanInspect();
+        void CloseInspection(bool immediate = false);
+        void AsteroidAction(int id, Settings&);
+        void ZoomAsteroid(float steps);
+        bool AsteroidKey(WPARAM key, bool repeated, Settings&);
+        void UpdateInspection(const Settings&, float delta);
+        void DrawAsteroid(MenuTravel&, ID2D1RenderTarget*, bool hidden);
+        void DrawInspection(ID2D1RenderTarget*, MenuTravel&, const Settings&, float delta);
 
         static constexpr float kTitleBarHeight = 48.0f;
         static constexpr float kCorner = 16.0f;
@@ -228,6 +281,7 @@ namespace star
         void PickColor(float,float,const Widget&,Settings&);
         static constexpr int portalId = 100, optionId = 200;
         bool DrawPage(Graphics&, ID2D1RenderTarget*, const Settings&, const UiFrame&, float, int, MenuTravel&);
+        void DrawDeck(ID2D1RenderTarget*, const Settings&, MenuTravel&, int side, float height, bool games=false);
         void DrawTools(Graphics&, ID2D1RenderTarget*, const Settings&, const UiFrame&, float, int, float, float, float);
         void ToolAction(int, Settings&);
         // Layout and widgets
@@ -263,7 +317,7 @@ namespace star
         void ApplySliderFromX(const Widget& widget, float x, Settings& settings);
         void MoveSlider(const Widget& widget, float value, Settings& settings);
         float GetSliderNormalized(int id, const Settings& settings) const;
-        void SetSliderNormalized(int id, float t, Settings& settings) const;
+        void SetSliderNormalized(int id, float t, Settings& settings);
         void ActivateButton(int id, Settings& settings);
         void ActivateToggle(int id, Settings& settings);
         void SelectSegmentAt(const Widget& widget, float x, Settings& settings);

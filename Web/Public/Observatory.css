@@ -241,6 +241,105 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 .portals { position:absolute; inset:7px 9px auto; display:flex; }
 .portal { display:flex; align-items:end; justify-content:center; padding:0 0 4px; height:64px; flex:1; border:none; font-size:11.5px; font-weight:600; color:var(--soft); }
 .portal:is(:hover,:focus-visible,[aria-pressed=true]) { color:#7fe4ff; }
+/* The viewport and its controls share one right-hand dock. Reserve the same
+   control height in Inspect and Settings so the preview stays perfectly still. */
+#games {
+  --controls:clamp(195px,27dvh,230px);
+  --meter:38px;
+  --head:132px;
+  --foot:16px;
+  --gap:12px;
+  inset-inline-end:0;
+  width:min(434px,50% - 152px);
+  padding-block:var(--head) var(--foot);
+  row-gap:var(--gap);
+}
+#games .panel-button { width:100%; height:34px; padding:0; font-size:12px; }
+#games .portals { right:17px; }
+#game-results { gap:5px; }
+#observatory.playing #field { cursor:none; }
+#observatory.playing #field:active { cursor:none; }
+#game-flight.toast {
+  opacity:0;
+  top:max(12px,env(safe-area-inset-top));
+  bottom:auto;
+  display:flex;
+  align-items:center;
+  gap:6px;
+  padding:5px 6px 5px 15px;
+  white-space:nowrap;
+  pointer-events:none;
+}
+#game-flight button {
+  pointer-events:auto;
+  height:31px;
+  padding:0 12px;
+  font-size:12px;
+  text-align:center;
+}
+#game-pause { min-width:71px; }
+#game-end { color:#91ebff; }
+#game-score { margin-right:8px; color:#e4faff; font-variant-numeric:tabular-nums; }
+#game-hint {
+  position:absolute;
+  top:calc(100% + 10px);
+  left:0;
+  width:100%;
+  color:#e0f6ff;
+  text-align:center;
+  font-size:12px;
+}
+@media (max-width:380px) {
+  #game-flight.toast { padding-left:8px; gap:3px; }
+  #game-flight button { padding:0 6px; min-width:0; }
+  #game-score { font-size:11px; margin-right:1px; }
+}
+#game-results button.panel-button { height:29px; }
+#game-library button.panel-button { height:76px; font-size:14px; color:#98eaff; }
+#asteroid-controls, #game-settings {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  height:var(--controls);
+  align-content:space-between;
+}
+#game-settings .sliders { grid-template-columns:repeat(2,minmax(0,1fr)); gap:clamp(5px,1dvh,10px) 16px; }
+#game-settings .slider { grid-template-columns:minmax(0,1fr) 45px; font-size:11.5px; height:clamp(46px,6dvh,56px); }
+#game-settings .slider output { padding-right:4px; font-size:11px; }
+#game-settings .slider input { inset:auto 0 0; height:26px; }
+#game-settings button.panel-button { height:32px; }
+#asteroid-view { height:calc(var(--deck) - var(--head) - var(--foot) - var(--gap) - var(--controls) - 2px); }
+#asteroid-view:has(#asteroid-stage[hidden]) { display:none; }
+#asteroid-stage {
+  display:block;
+  width:100%;
+  height:calc(100% - var(--meter));
+  padding:0;
+  border:0;
+  touch-action:none;
+  cursor:url("Aim.svg") 15 15, crosshair;
+  user-select:none;
+}
+#asteroid-stage.impact { cursor:grab; }
+#asteroid-stage:active { cursor:grabbing; }
+#impact-readout { position:relative; height:var(--meter); display:grid; align-items:center; text-align:center; }
+#asteroid-controls { text-align:center; }
+#asteroid-title { margin:0; height:26px; color:#7fe4ff; font-size:14px; font-weight:650; }
+.asteroid-models { display:grid; grid-template-columns:28% 1fr 28%; align-items:center; }
+.asteroid-models .portal { height:62px; padding-bottom:4px; white-space:nowrap; }
+.asteroid-models span { display:block; height:20px; }
+#asteroid-model { font-size:13px; font-weight:650; }
+#asteroid-index { color:var(--soft); font-size:11px; }
+#asteroid-help { display:block; height:20px; font-size:11.5px; color:#acbfdc; }
+.asteroid-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+#asteroid-controls .asteroid-actions button {
+  flex-direction:column; justify-content:flex-end; padding:0 0 3px;
+  height:clamp(49px,6.7dvh,57px); min-width:0; font-weight:580; letter-spacing:.25px;
+}
+#asteroid-controls .asteroid-actions span { height:16px; }
+#asteroid-controls .asteroid-actions button:is(:hover,:focus-visible) { color:#fff; }
+#game-settings .asteroid-actions { grid-template-columns:repeat(auto-fit,minmax(45%,1fr)); }
+.asteroid-actions [data-outline] { color:#88f0ff; }
+#games [data-asteroid="launch"] { color:#a0f4ff; font-weight:680; }
 .tools { display:grid; gap:8px; color:var(--soft); }
 .tools .panel-button { height:32px; font-size:11.5px; padding:0; color:var(--ink); }
 .tools-row { display:grid; gap:8px 6px; align-items:center; }

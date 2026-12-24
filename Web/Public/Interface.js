@@ -1,5 +1,6 @@
 import { bounds as box, resizeCanvas } from "./Layout.js";
 import { Chillzone, arc, makeShade, outlinedText } from "./Shared/Chillzone.js";
+import { previewEnd } from "./Impact timing.js";
 import { Music } from "./Music.js";
 import { drawTarget } from "./Targets.js";
 import { smoke } from "./Smoke.js";
@@ -147,6 +148,19 @@ function portalState(ctx, button, opacity) {
 }
 
 function titleIcon(ctx, action, x, y, color, hidden) {
+  if (action === "games") {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.lineJoin = ctx.lineCap = "round";
+    line(ctx, color, 1.4, [-3,-5], [-6,-6], [-8,-5], [-10,1], [-10,5], [-9,6.5],
+      [-7,6.5], [-4,3.5], [4,3.5], [7,6.5], [9,6.5], [10,5], [10,1], [8,-5], [6,-6], [3,-5], [-3,-5]);
+    line(ctx, color, 1.4, [-6.6,-.6], [-2.6,-.6]);
+    line(ctx, color, 1.4, [-4.6,-2.6], [-4.6,1.4]);
+    dot(ctx, 3.4, .4, 1, color);
+    dot(ctx, 6, -1.8, 1, color);
+    ctx.restore();
+    return;
+  }
   if (action === "chillzone") {
     rounded(ctx, x - 9, y - 7, 18, 12, 5, null, color);
     line(ctx, color, 1.25, [x - 4, y + 5], [x - 6, y + 9], [x + 1, y + 5]);
@@ -227,6 +241,178 @@ function shortcuts(ctx, menu, time, opacity) {
     }
   }
   ctx.restore();
+}
+
+// Remove only the menu glass. Flight and particles already share the
+// same sensor behind it, including outside this interaction area.
+function inspectionFrame(ctx, games, time) {
+  const {x,y,width:w,height:h}=games.layout();
+  if (!w || !h) return;
+  const trip=games.trip;
+  const passage=trip?.dock===119 ? 1-Math.abs(2*trip.elapsed-1) : 0;
+  ctx.save();
+  ctx.translate(x+w/2,y+h/2);
+  ctx.save();
+  const pane=box(games.root);
+  ctx.beginPath();
+  ctx.rect(pane.x-x-w/2,-h/2-10,pane.width,h+20);
+  ctx.clip();
+  ctx.scale(w*.97,h*.5+10);
+  ctx.globalCompositeOperation="destination-out";
+  ctx.globalAlpha=1-Math.max(passage,games.scene.transition?.progress || 0);
+  const fade=ctx.createRadialGradient(0,0,0,0,0,1);
+  fade.addColorStop(0,"#000");
+  fade.addColorStop(.58,"#000");
+  fade.addColorStop(.77,"#000b");
+  fade.addColorStop(.92,"#0002");
+  fade.addColorStop(1,"#0000");
+  ctx.fillStyle=fade;
+  ctx.fillRect(-1,-1,2,2);
+  ctx.restore();
+  if (games.stage.matches(":focus-visible")) {
+    for (const side of [-1,1]) for (let i=-7;i<=7;i++) {
+      const t=i*.055;
+      dot(ctx,side*w*.47*Math.cos(t),h*.46*Math.sin(t),1.25-Math.abs(t)*1.8,cyan);
+    }
+  }
+  ctx.restore();
+  impactReadout(ctx,games,time);
+}
+
+function impactReadout(ctx,games,time) {
+  const {x,y,width:w,height:h}=box(games.readout);
+  const t=games.impact;
+  if (t<0) {
+    for(const side of [-1,1]) {
+      const a=x+w*.5+side*84, end=x+w*.5+side*(w*.5-8);
+      const fade=gradient(ctx,a,0,end,0,[[0,"#86deff80"],[1,"#7191ed00"]]);
+      line(ctx,fade,1,[a,y+h*.5],[end,y+h*.5]);
+      dot(ctx,a,y+h*.5,1.35,cyan);
+    }
+    return;
+  }
+  const back=games.rewinding, hold=games.paused, contact=games.clock.contact;
+  const phase=hold ? "Paused" : t<contact ? "Approach" :
+    t<contact+.06 ? (back ? "Impact" : "Impact  1/8×") : t<contact+.60 ? "Shockwave" : "Debris";
+  const tint=hold ? "#d9e3ff" : back ? "#c4abff" : t<contact ? cyan : "#ffc589";
+  const elapsed=t.toFixed(2)+" s";
+  if(games.timer.textContent!==elapsed) games.timer.textContent=elapsed;
+  const a=x+8, b=x+w-8, mid=y+13, rail=y+h-6;
+  ctx.save();
+  ctx.font='600 12px Oxanium, sans-serif';
+  ctx.textBaseline="middle";
+  ctx.textAlign="left";
+  ctx.fillStyle=tint;
+  outlinedText(ctx,phase,a,mid,null,3);
+  ctx.textAlign="center";
+  ctx.fillStyle=ink;
+  outlinedText(ctx,elapsed,x+w*.50,mid,w-178,3);
+  const accent=back ? "#d7baff" : "#b3defd";
+  ctx.fillStyle=accent;
+  ctx.textAlign="right";
+  outlinedText(ctx,back ? "Rewinding" : "Forward",b,mid,null,3);
+  const dir=back ? -1 : 1;
+  for(let i=0;i<2;i++){
+    const dx=b-(back ? 72 : 60)+dir*i*5;
+    ctx.globalAlpha=hold ? .68 : .72+.28*Math.cos(time*7-i*1.9);
+    line(ctx,accent,1.6,[dx-dir*3,mid-3],[dx,mid],[dx-dir*3,mid+3]);
+  }
+  ctx.globalAlpha=1;
+  // Keep the contact tick fixed as the playhead retraces the same path.
+  const position=s=>s<=contact ? .18*s/contact :
+    .18+.82*Math.log1p(5*(s-contact))/Math.log1p(5*(previewEnd-contact));
+  const marker=a+(b-a)*position(contact), at=a+(b-a)*position(t);
+  line(ctx,"#020611ed",4,[a,rail],[b,rail]);
+  line(ctx,"#7394be91",1.3,[a,rail],[b,rail]);
+  const beam=gradient(ctx,a,0,b,0,[[0,"#82defe"],[.18,tint],[1,back?"#bf8fff":"#ff9569"]]);
+  line(ctx,beam,1.8,[a,rail],[at,rail]);
+  for(let i=0;i<=36;i++){
+    const px=a+i*(b-a)/36;
+    dot(ctx,px,rail,i%6===0?1.5:.75,px<=at?tint:"#8eaaccad");
+  }
+  line(ctx,"#ffcc92",1.4,[marker,rail-4],[marker,rail+4]);
+  for(let i=1;i<=6;i++){
+    const px=at+(back?1:-1)*i*3.4;
+    if(px<a||px>b)continue;
+    ctx.globalAlpha=1-i/7;
+    dot(ctx,px,rail,2.1,tint);
+  }
+  ctx.globalAlpha=1;
+  dot(ctx,at,rail,6,tint+"33");
+  dot(ctx,at,rail,4,"#08132a");
+  dot(ctx,at,rail,3,tint);
+  dot(ctx,at,rail,1.6,ink);
+  ctx.restore();
+}
+
+// The glyphs share the same ink mask and particle sampling as the portals.
+// The text pass places an outlined label in each button's lower half.
+const symbols=Object.fromEntries(Object.entries({
+  pause:"M-3 -5V5M3 -5V5",
+  resume:"M-3 -6L6 0L-3 6Z",
+  rotate:"M-6 2A7 7 0 1 1 5 5M-7 -3L-6 3L-1 0",
+  restore:"M-7 -3A8 8 0 1 1 -7 4M-7 -8V-3H-2M0 -4V0L3 2",
+  cancel:"M-5 -5L5 5M-5 5L5 -5",
+  impact:"M-9 -2A7 7 0 1 0 2 9M-2 -6V-1M-2 6V11M-11 3H-6M2 3H7M-2 3L8 -7",
+  return:"M-10 0H6Q11 0 11 5Q11 9 6 9H1M-4 -6L-10 0L-4 6",
+  launch:"M-5 1Q-1 -9 10 -10Q10 1 0 5ZM-4 -2L-10 -1L-12 3L-5 1M3 4L1 10L-3 12L0 5M5 -4A1.8 1.8 0 1 1 1.4 -4A1.8 1.8 0 1 1 5 -4"
+}).map(([name,d])=>[name,new Path2D(d)]));
+
+function inspectionAction(ctx,button,time,opacity) {
+  const {x,y,width:w,height:h}=box(button);
+  const key=button.dataset.asteroid;
+  const kind=button.dataset.glyph || key;
+  const hot=button.matches(":hover,:focus-visible");
+  const color=key==="launch" ? "#6dffe4" : key==="return" ? "#c1abff" :
+    key==="impact" ? "#ffbd83" : "#8ce9ff";
+  const cx=x+w/2, cy=y+(h-18)*.5+Number(button.matches(":active"));
+  ctx.save();
+  ctx.translate(cx,cy);
+  const glow=ctx.createRadialGradient(0,0,0,0,0,22);
+  glow.addColorStop(0,color+(hot?"66":"33"));
+  glow.addColorStop(1,color+"00");
+  ctx.save();
+  ctx.scale(w/45,.79);
+  ctx.fillStyle=glow;
+  ctx.globalAlpha=Math.min(1,opacity+.2);
+  ctx.fillRect(-22,-22,44,44);
+  ctx.restore();
+  const angle=time*.94;
+  for(const side of [-1,1]) {
+    const length=Math.min(w*.33,54);
+    const fade=gradient(ctx,18*side,0,side*length,0,[[0,color+(hot?"9f":"55")],[1,color+"00"]]);
+    line(ctx,fade,1,[18*side,0],[side*length,0]);
+    dot(ctx,side*(20+2*Math.cos(angle*2.4)),0,hot?1.45:1,color);
+  }
+  ctx.lineCap=ctx.lineJoin="round";
+  if(key==="rotate"||kind==="restore") {
+    for(let i=0;i<36;i++){
+      const a=i*Math.PI/18+angle;
+      dot(ctx,12*Math.cos(a),12*Math.sin(a),i%18===0?1.3:.56,color+(i%18===0?"ff":"bb"));
+    }
+  }
+  if(kind==="launch")ctx.translate(.8*Math.sin(time*2.2),-.8*Math.sin(time*2.2));
+  if(kind==="return")ctx.translate(-1.3*Math.sin(time*1.8),-1);
+  ctx.strokeStyle="#030911ed";
+  ctx.lineWidth=kind==="pause"?4.6:3.75;
+  ctx.stroke(symbols[kind]);
+  ctx.strokeStyle=hot ? ink : color;
+  ctx.lineWidth=kind==="pause"?2.45:1.55;
+  ctx.stroke(symbols[kind]);
+  if(kind==="launch"){
+    for(let i=0;i<12;i++){
+      const f=(i/12+time*.88)%1, d=3.6+f*10;
+      ctx.globalAlpha=1-f*f;
+      dot(ctx,-d+Math.sin(7*i)*1.6,d+Math.cos(2*i)*1.5,1.33-f*.82,i%2?cyan:ink);
+    }
+  } else if(kind==="impact"){
+    const d=Math.max(0,1-(time*.72%1)*1.5)*12;
+    glint(ctx,-2+d,3-d,"#ffba74");
+  } else if(kind==="return"){
+    dot(ctx,7-15*((time*.6)%1),0,1.35,ink);
+  }
+  ctx.restore();
+  focus(ctx,button,13);
 }
 
 const backings = new WeakMap();
@@ -499,7 +685,8 @@ function panelButton(ctx, button, opacity) {
     rounded(ctx, x, y, width, height, 12, fill, "#ffffff3d", opacity);
     line(ctx, "#ffffff2e", 1, [x + 14, y + 1.2], [x + width - 14, y + 1.2]);
   } else if (button.dataset.outline) {
-    const selected = button.getAttribute("aria-pressed") === "true";
+    const selected = button.getAttribute("aria-pressed") === "true" ||
+      (button.dataset.asteroid === "impact" && button.getAttribute("aria-disabled") === "true");
     rounded(ctx, x, y, width, height, 8, hover ? "#ffffff30" : "#ffffff14",
       button.dataset.outline + (selected ? "f0" : "38"), opacity);
   } else {
@@ -554,63 +741,77 @@ export class ParticleInterface {
   select(menu, reduced) {
     if (!this.chrome.hidden) this.revealRight();
     if (reduced) {
-      this.transition = null;
-      this.zone.inert = this.universe.inert = false;
+      this.transition = this.travel = null;
+      this.zone.inert = this.universe.inert = this.games.root.inert = false;
       if (this.menu !== menu) this.swap(menu);
       return;
     }
     if (this.transition) {
       if (this.transition.next !== menu) {
+        // A third destination can replace the incoming deck without rewinding
+        // the departure. Reverse only when returning to the deck on screen.
+        if (menu === this.menu || this.transition.next === this.menu)
+          this.transition.elapsed = 2-this.transition.elapsed;
         this.transition.next = menu;
-        this.transition.start = 2 * performance.now() - this.transition.start - 880;
+        this.transition.games ||= this.games.active || menu === "games";
       }
       return;
     }
     if (menu === this.menu) return;
-    this.transition = { start: performance.now(), next: menu };
-    this.zone.inert = this.universe.inert = true;
+    this.transition = { elapsed:0, last:performance.now(), next:menu, games:this.games.active || menu === "games" };
+    this.zone.inert = this.universe.inert = this.games.root.inert = true;
   }
 
   swap(menu) {
+    if (this.menu === "chillzone") this.chillzone.close();
+    if (this.games.active) this.games.leave();
+    if (this.menu === "games" || menu === "games") this.panels.shareRight(menu === "games");
     this.menu = menu;
     this.zone.hidden = menu !== "chillzone";
-    this.universe.hidden = !this.zone.hidden;
-    this.zone.inert = this.universe.inert = false;
-    if (this.zone.hidden) this.chillzone.close();
-    else this.chillzone.open();
-    this.title.querySelector('[data-action="chillzone"]').setAttribute("aria-pressed", String(!this.zone.hidden));
-    this.title.querySelector('[data-action="universe"]').setAttribute("aria-pressed", String(this.zone.hidden));
+    this.universe.hidden = menu !== "universe";
+    this.games.root.hidden = menu !== "games";
+    if (!this.zone.hidden) this.chillzone.open();
+    for (const name of ["chillzone","universe","games"])
+      this.title.querySelector('[data-action="' + name + '"]').setAttribute("aria-pressed", String(menu === name));
   }
 
-  updateTransition(reduced) {
+  updateTransition(reduced, rockReady) {
     this.travel = null;
-    if (!this.transition) return;
-    const { start, next } = this.transition;
-    const elapsed = (performance.now() - start) / 440;
+    const transfer=this.transition;
+    if (!transfer) return;
+    const {next}=transfer;
+    const now=performance.now(), dt=Math.max(0,now-transfer.last);
+    transfer.last=now;
+    let elapsed=transfer.elapsed+(transfer.games ? Math.min(60,dt)/560 : dt/440);
     if (elapsed >= 1 || reduced || this.chrome.hidden) {
       if (this.menu !== next) this.swap(next);
+      // The title and the rock leave the same point on the same frame.
+      // Keep that point closed while first-use shaders and grains prepare.
+      if (next==="games" && !rockReady) elapsed=1;
       if (elapsed >= 2 || reduced || this.chrome.hidden) {
         this.transition = null;
-        this.zone.inert = this.universe.inert = false;
+        this.zone.inert = this.universe.inert = this.games.root.inert = false;
         return;
       }
     }
-    this.zone.inert = this.universe.inert = true;
-    this.transition.progress = Math.max(0, 1 - Math.abs(1 - elapsed));
+    this.zone.inert = this.universe.inert = this.games.root.inert = true;
+    transfer.elapsed=elapsed;
+    transfer.progress = Math.max(0, 1 - Math.abs(1 - elapsed));
   }
 
   measureTravel() {
     const zone = this.menu === "chillzone";
-    const panel = box(zone ? this.chillzone.controls : this.universe);
-    const button = box(this.title.querySelector('[data-action="' + this.menu + '"]'));
+    const games = this.transition.games;
+    const panel = box(zone ? this.chillzone.controls : this.games.active ? this.games.root : this.universe);
+    const button = box(games ? this.games.button : this.title.querySelector('[data-action="' + this.menu + '"]'));
     const clip = box(this.chrome);
     const pad = zone ? 0 : 13;
     const y = Math.max(clip.y, panel.y - pad);
     const height = Math.min(clip.bottom, panel.bottom + pad) - y;
     if (height <= 0) return;
-    this.travel = { x: panel.x - pad, y, width: panel.width + 2 * pad, height, zone,
+    this.travel = { x: panel.x - pad, y, width: panel.width + 2 * pad, height, zone:games ? 2 : zone,
       xEnd: button.x + button.width / 2, yEnd: button.y + button.height / 2,
-      progress: this.transition.progress };
+      progress: this.transition.progress * (games && this.transition.next === this.menu ? -1 : 1) };
   }
 
   move(element, target, dt) {
@@ -623,7 +824,6 @@ export class ParticleInterface {
   draw(width, height, time, dt, reduced, orbits, flight, opacity) {
     this.chillzone.videoPreview = null;
     this.electronBounds = null;
-    this.updateTransition(reduced);
     resizeCanvas(this.canvas, width, height);
     const ctx = this.context;
     ctx.setTransform(width / this.main.clientWidth, 0, 0, height / this.main.clientHeight, 0, 0);
@@ -644,7 +844,7 @@ export class ParticleInterface {
         const selected = this.tour?.restore && ["chillzone","universe"].includes(button.dataset.action) ?
           button.dataset.action === (this.zone.hidden ? "universe" : "chillzone") :
           button.getAttribute("aria-pressed") === "true";
-        const tint = button.dataset.action === "chillzone" ? cyan : "#d0a6ff";
+        const tint = button.dataset.action === "universe" ? "#d0a6ff" : cyan;
         titleIcon(ctx, button.dataset.action, x + width / 2, y + height / 2, selected ? tint : hot ? ink : "#f2f6ffc2", hidden);
         focus(ctx, button);
       }
@@ -665,6 +865,8 @@ export class ParticleInterface {
           speed:touring && speed ? Math.max(1,speed) : speed, animate:!reduced, pagePortals:true
         });
         this.panels.position(this.zone,roomFrame.h*roomFrame.scale);
+      } else if (this.games.active) {
+        this.panels.position(this.games.root);
       } else if (this.transition) this.panels.position(this.universe);
       if (this.transition) this.measureTravel();
       const roomGrid=roomFrame?.grid && (this.chillzone.page===1 || this.chillzone.room.watched.length || this.chillzone.gridTrip);
@@ -819,6 +1021,7 @@ export class ParticleInterface {
     const ctx = this.context;
     panelBackground(ctx, panel, opacity, time);
     this.panels.paint(ctx,panel,opacity,time);
+    if (panel === this.games.root && this.games.preview) inspectionFrame(ctx,this.games,time);
     for (const field of panel.querySelectorAll('input[type="search"],input[type="text"]')) {
       const {x,y,width,height}=box(field);
       const active=field===document.activeElement;
@@ -888,7 +1091,10 @@ export class ParticleInterface {
       for (const button of buttons) focus(ctx,button,7,1);
     }
     for (const control of panel.querySelectorAll(".slider")) slider(ctx, control, opacity);
-    for (const button of panel.querySelectorAll(".panel-button")) panelButton(ctx, button, opacity);
+    for (const button of panel.querySelectorAll(".panel-button")) {
+      if (panel===this.games.root && this.games.inspect.contains(button)) inspectionAction(ctx,button,time,opacity);
+      else panelButton(ctx,button,opacity);
+    }
     for (const button of panel.querySelectorAll(".flight-actions button")) {
       const kind=button.dataset.action, b=box(button);
       if (kind==="reset") continue;
