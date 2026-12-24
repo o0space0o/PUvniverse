@@ -45,7 +45,8 @@ async function currentAlbums() {
     const headers = { Accept:"application/json", "User-Agent":"PUvniverse" };
     if (tag) headers["If-None-Match"]=tag;
     const source=await fetch(catalogSource, {
-      headers, redirect:"error", cache:"no-store", signal:AbortSignal.timeout(6000)
+      // Keep redirects on this response so readCatalog can reject them.
+      headers, redirect:"manual", cache:"no-store", signal:AbortSignal.timeout(6000)
     });
     if (source.status!==304 || !listing) {
       listing=await readCatalog(source);

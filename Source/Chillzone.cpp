@@ -312,34 +312,43 @@ input,button { font:inherit; }
                 if (code) PostMessageW(window, WM_KEYDOWN, code, 0);
             }
             UINT generation = 0;
-            D2D1_ROUNDED_RECT preview{};
             if(!buffer || !message.starts_with(L"frame ")) return;
             std::wistringstream in(message.substr(6));
             in.imbue(std::locale::classic());
+            if(!(in>>generation) || generation!=version) return;
+            // Only one frame may own this buffer. A rejected frame must
+            // release it as well, or the panel waits forever during a turn.
+            ReadFrame(in);
+            view->PostWebMessageAsString((L"ack "+std::to_wstring(generation)).c_str());
+        }
+
+        void ReadFrame(std::wistream& in)
+        {
+            D2D1_ROUNDED_RECT preview{};
+            D2D1_RECT_F nextPanel{}, nextGridBox{};
+            MenuTravel nextLayout{};
+            decltype(hit) nextHit{};
+            int nextTime;
+            bool nextGrid;
             UINT x0,y0,w,h;
             auto& b=preview.rect;
-            if(!(in>>generation) || generation!=version) return;
             auto logical=[&](D2D1_RECT_F& r) {
                 if(!(in>>r.left>>r.top>>r.right>>r.bottom)) return false;
                 r.left+=rect.left/scale; r.right+=rect.left/scale;
                 r.top+=rect.top/scale; r.bottom+=rect.top/scale;
                 return true;
             };
-            if(!(in>>drawTime>>x0>>y0>>w>>h) || !w || !h || w>width || h>height || x0>width-w || y0>height-h ||
-               !logical(panel) || !(in>>b.left>>b.top>>b.right>>b.bottom>>preview.radiusX>>preview.radiusY>>grid) || !logical(gridBox)) return;
+            if(!(in>>nextTime>>x0>>y0>>w>>h) || !w || !h || w>width || h>height || x0>width-w || y0>height-h ||
+               !logical(nextPanel) || !(in>>b.left>>b.top>>b.right>>b.bottom>>preview.radiusX>>preview.radiusY>>nextGrid) ||
+               !logical(nextGridBox)) return;
             const float ox=static_cast<float>(rect.left)+x0, oy=static_cast<float>(rect.top)+y0;
-            image={ox/scale,oy/scale,(ox+w)/scale,(oy+h)/scale};
-            if(w!=imageWidth || h!=imageHeight) bitmap.Reset();
-            imageWidth=w;
-            imageHeight=h;
             auto place=[&](D2D1_RECT_F& r) {
                 if(r.right<=r.left || r.bottom<=r.top) { r={}; return; }
                 r.left+=ox; r.right+=ox; r.top+=oy; r.bottom+=oy;
             };
             place(b);
-            video=preview;
             for(int i=1;i<=2;++i) {
-                auto& p=layout.portals[i];
+                auto& p=nextLayout.portals[i];
                 float x,y,span,tall;
                 if(!(in>>p.x>>p.y>>p.stride>>p.hot>>x>>y>>span>>tall>>p.well>>p.wellY>>p.phase>>p.direction)) return;
                 p.x=(p.x+ox)/scale;
@@ -351,25 +360,37 @@ input,button { font:inherit; }
                 x+=ox; y+=oy;
                 p.bounds={x/scale,y/scale,(x+span)/scale,(y+tall)/scale};
             }
-            auto& page=layout.pages[1];
+            auto& page=nextLayout.pages[1];
             if(!(in>>page.x>>page.y>>page.stride>>page.hot>>page.count)) return;
             page.x=(page.x+ox)/scale;
             page.y=(page.y+oy)/scale;
             page.stride/=scale;
-            for(auto& r:layout.tiles) {
+            for(auto& r:nextLayout.tiles) {
                 if(!(in>>r.left>>r.top>>r.right>>r.bottom)) return;
                 place(r);
             }
             unsigned count;
-            if(!(in>>count) || count>hit.size()) return;
-            hit={};
-            for(unsigned i=0;i<count;++i) if(!logical(hit[i])) return;
-            for(auto& r:layout.fixedViews) {
-                if(in>>r.left>>r.top>>r.right>>r.bottom) place(r);
-                else r={};
+            if(!(in>>count) || count>nextHit.size()) return;
+            for(unsigned i=0;i<count;++i) if(!logical(nextHit[i])) return;
+            for(auto& r:nextLayout.fixedViews) {
+                if(in.eof()) break;
+                if(!(in>>r.left>>r.top>>r.right>>r.bottom)) return;
+                place(r);
             }
             BYTE* bytes = nullptr;
             if (FAILED(buffer->get_Buffer(&bytes))) return;
+            // Commit the hit targets, portal progress and pixels together.
+            panel=nextPanel;
+            gridBox=nextGridBox;
+            grid=nextGrid;
+            drawTime=nextTime;
+            video=preview;
+            layout=nextLayout;
+            hit=nextHit;
+            image={ox/scale,oy/scale,(ox+w)/scale,(oy+h)/scale};
+            if(w!=imageWidth || h!=imageHeight) bitmap.Reset();
+            imageWidth=w;
+            imageHeight=h;
             // Direct2D uses premultiplied BGRA, Canvas supplies straight RGBA.
             mask.resize(static_cast<size_t>(w) * h);
             for (size_t i = 0; i < mask.size(); ++i)
@@ -379,7 +400,6 @@ input,button { font:inherit; }
                 mask[i] = (a << 24) | ((pixel[0] * a / 255) << 16) | ((pixel[1] * a / 255) << 8) | (pixel[2] * a / 255);
             }
             dirty = true;
-            view->PostWebMessageAsString((L"ack "+std::to_wstring(version)).c_str());
         }
 
         HRESULT Resize(RECT bounds, float dpi, float orbit, bool narrow, float rightInset)
@@ -462,10 +482,10 @@ input,button { font:inherit; }
         if (!state_ || !state_->active) return;
         auto& state = *state_;
         state.Answer(false);
+        if (state.pressed && GetCapture() == state.window) ReleaseCapture();
         if (state.picking) {
             // Closing the controller also dismisses any outstanding native
             // source picker. Never bring a stale capture into the next room.
-            if (state.pressed && GetCapture() == state.window) ReleaseCapture();
             state_.reset();
             return;
         }

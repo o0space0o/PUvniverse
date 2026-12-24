@@ -35,7 +35,7 @@ Create a single square premium desktop app icon for PUvniverse, a deep space par
 | [Resources](Resources/) | Embedded Windows resources, including the Oxanium typeface |
 | [Web](Web/) | Browser application, Games modules, WebGL 2 renderer and Chillzone service |
 | [Shared](Shared/) | Control definitions, tour content, track list, Windows Chillzone scripts and shared shader code |
-| [Tools](Tools/) | Bundling Games for Windows and [preparing music packs](Tools/Music.md) |
+| [Tools](Tools/) | Generating the Windows star color table, bundling Games and [preparing music packs](Tools/Music.md) |
 
 ### Guide and settings
 
@@ -55,6 +55,12 @@ Both platforms start at the lightest budget, called Low on the web and Medium on
 | Medium | High | 10³ | 102,500 | 60% |
 | High | Ultra | 12³ | 228,000 | 75% |
 | Astronomical | Astronomical | 14³ | 504,000 | 100% |
+
+### Text and search
+
+Each Windows interface keeps up to 96 DirectWrite layouts for plain labels of up to 96 UTF-16 code units. The key includes the text, font format and exact layout dimensions. Drawing still applies the current position, scale, ink and particle mask. Releasing the render target clears the cache. Trimmed filenames and the spaced repeat labels use their own layouts.
+
+The Windows menu searches refresh their results when the query or music catalogue changes. Enter checks the latest query even if the next frame has yet to render. Both versions scroll long search text within the field to keep the caret visible.
 
 ### Changing detail during flight
 
@@ -78,7 +84,9 @@ An angle θ from the view center maps to the radius `tan(θ/2) / tan(vertical fi
 
 [Particles.hlsl](Shaders/Particles.hlsl) wraps three star fields around the observer with side lengths of 8,200, 4,600 and 2,800 world units. Each position has a stable key. Roughly one eighth of distant candidates belong to groups of 64 with a truncated Plummer density profile. The star richness control samples a fixed distribution so a turn of the camera leaves the same stars in place.
 
-Stars start with a thermal color calculated from the visible spectrum. [Starlight.hlsl](Shared/Starlight.hlsl) applies the optional **Colored stars** effect to individual stars and binary pairs. The default selection rate is 10%. Each selected star moves around the hue wheel at its own rate. **Color intensity** blends the effect with the thermal color. **Blue balance** shifts the distribution toward blue while retaining every hue. Pausing motion freezes the color phase.
+[Star colors.mjs](Shared/Star%20colors.mjs) integrates 15 wavelengths at 512 temperatures from 2,550 to 33,000 K. The Windows build embeds these samples. Each browser scene renderer computes them once at startup. The table occupies 8 KiB per renderer and stays fixed across changes in detail. [Starlight.hlsl](Shared/Starlight.hlsl) interpolates linear RGB proportions in inverse temperature and restores the brightest channel to one. This keeps the color continuous where red and blue exchange dominance. Black holes use their own wider temperature range and retain direct spectral integration.
+
+The optional **Colored stars** effect applies to individual stars and binary pairs. The default selection rate is 10%. Each selected star moves around the hue wheel at its own rate. **Color intensity** blends the effect with the thermal color. **Blue balance** shifts the distribution toward blue while retaining every hue. Pausing motion freezes the color phase.
 
 Each star has a Gaussian core, an inner glow and a wider halo. As the distance to an ordinary star or binary increases from 480 to 1,700 world units, the renderer gradually narrows the core and halo and brightens the center. The brightest nearby stars retain their four-vane diffraction patterns. The renderer integrates motion over a simulated 1/120-second shutter interval. A wider field of view reduces the footprint, and higher quality adds progressively fainter stars. **Twinkle** adds a slow shimmer and defaults to 0.60×.
 
@@ -133,6 +141,10 @@ Windows checks the music catalog in the background. With enough memory it also p
 Asteroid quality is independent of environment quality. Inspection, play and preloading start at Low. Low, Medium, High and Ultra request square color and depth targets with sides of 384, 640, 1024 and 1280 pixels respectively. All four levels use the same elapsed time for menu travel. Memory limits can cap the requested size. A tier change resizes only these targets, preserving the mass samples and impact history.
 
 ### Menu and game transitions
+
+Chillzone turns a page in 700 ms at normal speed. The panel advances to the midpoint before measuring the new layout, so the first frame of Grid already includes its tiles. Each live frame advances by at most one twelfth of a page turn. Recorded Guide steps use the recording clock. Tile swaps release input even when a resize hides the grid or a guest disconnects.
+
+On Windows, [Panel.js](Source/Panel.js) hands the particle mask and control positions to [Chillzone.cpp](Source/Chillzone.cpp) together. The host checks a complete frame before replacing the visible layout. It acknowledges each current buffer submission, including a rejected frame, so the next update can proceed.
 
 Games, Chillzone and Universe use a 440 ms departure and a 440 ms arrival at normal portal speed. Each panel travels through its own title icon. Selecting a different destination mid-departure keeps the departing panel on its original path. Windows sends the handoff on the frame where the native panel reaches its icon. Until then the Games compositor waits with a transparent surface. A delayed frame advances an animated panel by at most one twelfth of a departure or arrival. Canceling a pending visit parks the prepared view when memory permits. The camera grid travels alongside Chillzone in a separate rectangle. Games opens on **Library**, where **Launch game** starts play. All three pages share one interactive preview. Only the controls below it travel between pages. Search results replace the whole preview. Games page changes take 700 ms and each half of a specimen exchange takes 560 ms at normal speed.
 

@@ -382,13 +382,18 @@ export class Portals {
       host.prepend(nav,bar);
       bar.append(search);
       search.oninput=()=>{
-        if(search.value && !searching) syncCatalog();
-        state.leaf=search.value ? 0 : state.pages[state.selected]??0;
+        const hasQuery=Boolean(searchKey(search.value));
+        if(hasQuery && !searching) syncCatalog();
+        state.leaf=hasQuery ? 0 : state.pages[state.selected]??0;
         swap();
         invalidate();
       };
       search.onkeydown=e=>{
-        if(e.key==="Enter" && search.value) host.querySelector(".tools button")?.click();
+        // A space or hyphen has no results. The visible buttons then belong
+        // to the current page and can include Restore defaults.
+        if(e.key!=="Enter" || e.isComposing || !searching || host.inert) return;
+        e.preventDefault();
+        host.querySelector(".tools button")?.click();
       };
       swap();
       return state;

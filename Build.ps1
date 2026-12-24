@@ -108,6 +108,9 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Shader compilation failed: $($shader.name)" }
     }
 
+    & node.exe 'Tools/Star colors.mjs' (Join-Path $intermediate 'Star colors.inc')
+    if ($LASTEXITCODE -ne 0) { throw 'Star colors could not be calculated.' }
+
     Write-Host 'Bundling the Windows game...'
     & node.exe 'Tools/Bundle games.mjs' (Join-Path $intermediate 'Games.bin')
     if ($LASTEXITCODE -ne 0) { throw 'Game assets could not be bundled.' }
@@ -123,7 +126,7 @@ try {
     $sources = Get-ChildItem -LiteralPath 'Source' -Filter '*.cpp' -File | ForEach-Object { '"' + $_.FullName + '"' }
     $linkArgs = @(
         '/nologo', '/std:c++20', '/O2', '/MT', '/EHsc', '/W3', '/utf-8', '/DNOMINMAX', '/DUNICODE', '/D_UNICODE',
-        '/ISource', '/IResources', ('/I"{0}\include"' -f $native), ('/I"{0}"' -f $cppWinRT),
+        '/ISource', '/IResources', ('/I"{0}"' -f $intermediate), ('/I"{0}\include"' -f $native), ('/I"{0}"' -f $cppWinRT),
         ('/Fo"{0}\\"' -f $intermediate),
         ('/Fe:"{0}"' -f $linkedExecutable)
     ) + $(if ($LocalChillzone) { '/DCHILLZONE_LOCAL' }) + $sources + @(

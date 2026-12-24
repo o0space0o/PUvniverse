@@ -4,7 +4,21 @@
 #define float3 vec3
 #define frac fract
 #define lerp mix
+layout(std140) uniform StarColors { vec4 starChromaticity[512]; };
+#else
+cbuffer StarColors : register(b1) { float4 starChromaticity[512]; };
 #endif
+
+// Uniform steps in inverse temperature resolve the faster variation of cool
+// stars. At the hot endpoint interpolate to the last sample without overrunning.
+float3 StellarColor(float kelvin)
+{
+    float t = (1.0 / 2550.0 - 1.0 / kelvin) / (1.0 / 2550.0 - 1.0 / 33000.0);
+    float position = clamp(t, 0.0, 1.0) * 511.0;
+    int i = min(int(position), 510);
+    float3 rgb = lerp(starChromaticity[i].rgb, starChromaticity[i + 1].rgb, position - float(i));
+    return rgb / max(rgb.r, max(rgb.g, rgb.b));
+}
 
 // A wider lens captures more stars per pixel. Scale the point spread with
 // focal length while keeping a subpixel core on smaller displays.
@@ -12,6 +26,14 @@ float SensorScale()
 {
     float focal = clamp(camUp.w * 0.36397023, 0.63, 1.0);
     return min(quality.z, max(0.58, viewport.y / 1080.0)) * sqrt(focal);
+}
+
+// A beacon just outside the image can still illuminate the sensor. Allow
+// the full 104 × 1.34 wing at the selected reach, plus shutter and wander.
+float StarMargin(uint layer, float pixel, float lensScale)
+{
+    if (layer != 2u) return 20.0 * pixel;
+    return max(193.0 * pixel, 140.0 * lensScale * lensStyle.y + 6.0 * pixel);
 }
 
 // Use physical range even for binaries, which occupy near-layer slots.

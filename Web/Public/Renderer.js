@@ -7,6 +7,7 @@ import { qualityLevel, tiers } from "./Quality.js";
 import { resizeCanvas } from "./Layout.js";
 import expansion from "./Shared/Expansion.js";
 import controls from "./Shared/Controls.js";
+import { starColors } from "./Shared/Star%20colors.js";
 
 const periods = [8200, 4600, 2800];
 const meteorSlots = 2 * 13; // Two launch kinds per bin, through the longest slowed wake.
@@ -201,6 +202,17 @@ export class Renderer {
       this.setIncidentLight(1,1,new Uint8Array(4));
       return;
     }
+    // Both stellar passes use the same immutable colors, including during exports.
+    this.starColors = gl.createBuffer();
+    if (!this.starColors) throw new GraphicsMemoryError("Star color table unavailable.");
+    const colors = starColors();
+    gl.bindBuffer(gl.UNIFORM_BUFFER, this.starColors);
+    gl.bufferData(gl.UNIFORM_BUFFER, colors, gl.STATIC_DRAW);
+    const allocated = gl.getBufferParameter(gl.UNIFORM_BUFFER, gl.BUFFER_SIZE);
+    gl.bindBuffer(gl.UNIFORM_BUFFER, null);
+    if (allocated !== colors.byteLength) throw new GraphicsMemoryError("Star color storage unavailable.");
+    const stars = this.programs.stars.object;
+    gl.uniformBlockBinding(stars, gl.getUniformBlockIndex(stars, "StarColors"), 0);
     this.lattice = densityLattice(gl);
     this.starPalette = new Float32Array(16);
     this.starOffsets = new Float32Array(12);
@@ -359,6 +371,7 @@ export class Renderer {
       this.inspection = null;
     }
     if (this.cloud) gl.deleteBuffer(this.cloud.buffer);
+    if (this.starColors) gl.deleteBuffer(this.starColors);
     gl.deleteTexture(this.interfaceMask);
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
@@ -636,6 +649,7 @@ export class Renderer {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
     this.pass(stars, targets.stars);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, this.starColors);
     if (band <= 0 && clouds <= 0) gl.clearBufferfv(gl.COLOR, 0, zero);
     gl.uniform3f(stars.uniform.encounterInfo, count, 0, meteorSlots);
     if (count) {

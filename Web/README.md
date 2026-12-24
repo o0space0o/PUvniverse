@@ -84,7 +84,7 @@ To test the same local room on Windows, add `-LocalChillzone` to a [Windows buil
 
 [Worker.js](Worker.js) serves the observatory and routes `/chillzone` WebSockets to a Durable Object for chat, presence and WebRTC signaling. The Worker forwards session descriptions and ICE candidates only between the participants establishing a connection. Media flows between devices using Cloudflare STUN for address discovery. Direct connections expose peer IP addresses. The app uses no SFU or TURN relay.
 
-[The preview gallery](https://o0space0o.app/Previews/) serves the release's five 4K screenshots and two silent Guide videos. Before deploying from a fresh checkout, place the current [release's media assets](https://github.com/o0space0o/PUvniverse/releases/latest) in `Public/Previews/Media`. Include the web and video thumbnails from the same release. The Windows Games bundle skips the gallery.
+[Generate previews](../Guide.md#generating-previews) saves screenshots and videos on the user's device. Keep generated files out of the website's public assets. [The asset ignore file](Public/.assetsignore) excludes `Public/Previews/` from Cloudflare uploads.
 
 After preview approval, an authorized maintainer can deploy the Worker and assets to [o0space0o.app](https://o0space0o.app/) using the route in [wrangler.jsonc](wrangler.jsonc).
 
@@ -94,4 +94,4 @@ npx wrangler deploy
 
 The [response headers](Public/_headers) request `no-store` for the page, scripts and styles so a refresh loads the current interface and shaders. The [music player](Public/Music%20stream.js) reads compressed audio in 256 KiB blocks and verifies each block against the [catalog](../Shared/Albums.json) before decoding it. See [Updating the music library](../Tools/Music.md) for the GitHub publishing steps.
 
-Cloudflare serves the sections as static files. Each URL identifies the compressed bytes, so the browser can reuse sections for up to 30 days and fetch changed recordings under new URLs. Browser storage limits and privacy settings can shorten that time.
+The Cloudflare Worker reads track ranges from the music packs on GitHub. It allows browsers to cache versioned responses for up to one day. The catalog and unversioned responses use `no-store`. Browser storage limits and privacy settings can shorten the cache lifetime.

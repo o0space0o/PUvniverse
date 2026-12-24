@@ -201,45 +201,6 @@ float4 PaletteWeights(const Fields f)
 // Star field. A thermal blackbody spectrum and a steep flux law drive each
 // star, with compact gaussians for the core and diffraction spikes for beacons.
 // ---------------------------------------------------------------------------
-float BlackbodyGaussian(float x, float center, float left, float right)
-{
-    const float width = x < center ? left : right;
-    const float offset = (x - center) / width;
-    return exp(-0.5 * offset * offset);
-}
-
-// Planck's law integrated over the visible band against the CIE 1931
-// 2-degree observer (Wyman, Sloan & Shirley 2013 multi-lobe fit), then
-// converted to linear sRGB (D65) and normalised to unit peak channel.
-float3 BlackbodyLinear(float kelvin)
-{
-    const float temperature = clamp(kelvin, 700.0, 60000.0);
-    float3 xyz = 0.0;
-    [loop]
-    for (int i = 0; i < 15; ++i)
-    {
-        const float wavelength = 390.0 + 26.0 * float(i);
-        const float xbar = 1.056 * BlackbodyGaussian(wavelength, 599.8, 37.9, 31.0)
-                         + 0.362 * BlackbodyGaussian(wavelength, 442.0, 16.0, 26.7)
-                         - 0.065 * BlackbodyGaussian(wavelength, 501.1, 20.4, 26.2);
-        const float ybar = 0.821 * BlackbodyGaussian(wavelength, 568.8, 46.9, 40.5)
-                         + 0.286 * BlackbodyGaussian(wavelength, 530.9, 16.3, 31.1);
-        const float zbar = 1.217 * BlackbodyGaussian(wavelength, 437.0, 11.8, 36.0)
-                         + 0.681 * BlackbodyGaussian(wavelength, 459.0, 26.0, 13.8);
-        const float micrometres = wavelength * 0.001;
-        const float m2 = micrometres * micrometres;
-        const float radiance = 1.0 / (m2 * m2 * micrometres
-            * (exp(14387768.77 / (wavelength * temperature)) - 1.0));
-        xyz += float3(xbar, ybar, zbar) * radiance;
-    }
-    float3 rgb = float3(
-         3.2404542 * xyz.x - 1.5371385 * xyz.y - 0.4985314 * xyz.z,
-        -0.9692660 * xyz.x + 1.8760108 * xyz.y + 0.0415560 * xyz.z,
-         0.0556434 * xyz.x - 0.2040259 * xyz.y + 1.0572252 * xyz.z);
-    rgb = max(rgb, 0.0);
-    return rgb / max(max(rgb.x, max(rgb.y, rgb.z)), 1e-6);
-}
-
 // Local field stars are mostly cool M and K dwarfs. The bright tail is a
 // magnitude-limited population, where luminous B, A and F stars dominate.
 // u selects the star within its population; bright is its flux quantile.
@@ -421,11 +382,10 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
 
     const float2 corner = float2((vertexId & 1u) ? 1.0 : -1.0, (vertexId & 2u) ? 1.0 : -1.0);
 
-    // Include the longest wing (104 x 1.35 x 1.34 pixels) and shutter travel.
     const float2 view = float2(dot(rel, camRight.xyz), dot(rel, camUp.xyz));
     const float2 ndcCenter = view * float2(projScaleY / aspect, projScaleY) / divisor;
-    const float limit = layer == 2u ? 193.0 : 20.0;
-    if (any(abs(ndcCenter) > 1.0 + limit * pixel * viewport.zw * 2.0)) return o;
+    const float limit = StarMargin(layer, pixel, lensScale);
+    if (any(abs(ndcCenter) > 1.0 + limit * viewport.zw * 2.0)) return o;
 
     // The richness gate depends on the system seed alone. Compensate for
     // cube corners in flux, so a change of viewing direction cannot cull a star.
@@ -493,7 +453,7 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
         ? (member == 0u ? lerp(0.35, 1.0, source.z) : lerp(0.0, 0.65, source.z))
         : source.z;
     const float temp = StellarTemperature(thermal, tail);
-    float3 tint = StarTint(key, BlackbodyLinear(temp));
+    float3 tint = StarTint(key, StellarColor(temp));
     if (spikeStrength > 0.0001 && temp < 4400.0 && h2.y < 0.65)
     {
         // A cool giant brightens and reddens during an outburst, like a Mira variable.

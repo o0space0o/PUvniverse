@@ -145,6 +145,7 @@ namespace star
         int patches_ = 0;
         bool cloudValid_ = false;
         Microsoft::WRL::ComPtr<ID3D11Buffer> frameBuffer_;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> starColors_;
         Microsoft::WRL::ComPtr<ID3D11Buffer> postBuffer_;
         Microsoft::WRL::ComPtr<ID3D11Buffer> bloomBuffer_;
 

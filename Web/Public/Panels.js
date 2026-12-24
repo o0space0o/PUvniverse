@@ -164,8 +164,7 @@ export class Panels {
     const homeY = touring ? 0 : clamp((main.clientHeight - homeHeight) / 2 - chrome.offsetTop - top,maxY);
     let dx = homeX + (touring ? 0 : item.x);
     let dy = clamp(homeY + (touring ? 0 : item.y),maxY);
-    const grid = !zone.hidden && chillzone.room.limit>1 &&
-      (chillzone.page===1 || chillzone.room.watched.length || chillzone.gridTrip);
+    const grid = !zone.hidden && chillzone.gridVisible;
     if (grid) {
       const gap = zone.offsetLeft - this.flight.offsetLeft - this.flight.offsetWidth;
       if (gap>=425) maxX = Math.min(maxX,Math.floor((gap-425)/2));

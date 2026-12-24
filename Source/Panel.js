@@ -136,10 +136,10 @@ function position(width,height,roomHeight,grid) {
   moved=false;
   const x = dx === -size.rightInset ? width-roomWidth : Math.round(dockWidth-roomWidth-dx);
   const y=top+Math.round(dy);
-  let end=height-12;
-  if (dx>xLimit(size.orbit)) end=Math.min(end,height-69-size.orbit);
-  if (dx>xLimit(292)) end=Math.min(end,height-69);
-  return {x,y,available:Math.min(roomHeight,end-y)};
+  let lowerEdge=height-12;
+  if (dx>xLimit(size.orbit)) lowerEdge=Math.min(lowerEdge,height-69-size.orbit);
+  if (dx>xLimit(292)) lowerEdge=Math.min(lowerEdge,height-69);
+  return {x,y,available:Math.min(roomHeight,lowerEdge-y)};
 }
 
 function grip(opacity,time) {
@@ -249,9 +249,10 @@ function paint(now) {
     const roomH=size.narrow?Math.min(860,Math.max(540,h-72)):Math.min(h-46,860);
     const options={speed:demo>=-1 && speed?Math.max(1,speed):speed,
       animate:!motion.matches,pagePortals:true,smoke};
-    grid=panel.room.limit>1 && !!(panel.page===1 || panel.room.watched.length || panel.gridTrip);
+    const navigation=panel.advance(time,options);
+    grid=navigation.grid;
     const {x,y,available}=position(w,h,roomH,grid);
-    const measured=panel.prepare(roomW,available,time,options);
+    const measured=panel.measure(roomW,available,navigation);
     measured.height=roomH; // Keep the floating grid independent of panel travel.
     panel.controls.style.translate=x+"px "+y+"px";
     const left=x+measured.left, bottom=y+measured.h*measured.scale;
@@ -315,13 +316,13 @@ bridge.addEventListener("sharedbufferreceived",event=>{
   else paint(performance.now());
 });
 
-function handleKey(key) {
+function handleKey(key,fromHost=false) {
   if(key==="M") panel.room.playback();
   else if(viewer.active) {
     if (key==="ESCAPE" && !viewer.full) viewer.close();
     else if (["ESCAPE","F","F11"].includes(key)) viewer.toggle();
-  } else if (key==="ESCAPE" && drag) end(true);
-  else bridge.postMessage("key "+key);
+  } else if (key==="ESCAPE" && (drag || panel.drag)) cancelDrag();
+  else if (!fromHost) bridge.postMessage("key "+key);
   invalidate();
 }
 
@@ -344,7 +345,7 @@ bridge.addEventListener("message",event=>{
     if(size && Number(args[0])===size.version) drawing=false;
   } else if(type==="close") {
     cancelAnimationFrame(frame);
-    end(true);
+    cancelDrag();
     panel.close();
     localCapture="idle";
     if(pixels) bridge.releaseBuffer(pixels.buffer);
@@ -359,7 +360,7 @@ bridge.addEventListener("message",event=>{
     panel.maskHints();
     if (usesPanelKeys(document.activeElement)) document.activeElement.blur();
     invalidate();
-  } else if(type==="key") handleKey(args[0]);
+  } else if(type==="key") handleKey(args[0],true);
   else if(type==="reset") resetPosition();
   else if(type==="cancel") cancelDrag();
   if(pending && !drawing) paint(performance.now());

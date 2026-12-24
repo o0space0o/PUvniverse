@@ -5,6 +5,7 @@ import { readCatalog } from "./Public/Catalog.js";
 const albums=await readCatalog(new Response(readFileSync(new URL("../Shared/Albums.json",import.meta.url))));
 const publicShared = new URL("Public/Shared/", import.meta.url);
 mkdirSync(publicShared, { recursive: true });
+cpSync(new URL("../Shared/Star%20colors.mjs", import.meta.url), new URL("Star%20colors.js", publicShared));
 cpSync(new URL("../Shared/Third-party%20notices.txt", import.meta.url), new URL("Third-party%20notices.txt", publicShared));
 
 // The browser uses the grid and guest protocol independently of the installed Windows panel.

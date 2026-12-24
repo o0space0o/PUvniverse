@@ -407,7 +407,7 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 .feed-controls input { appearance:none; width:86px; height:30px; margin:0; touch-action:none; cursor:pointer; }
 .feed-controls input::-webkit-slider-thumb { appearance:none; width:12px; height:12px; }
 .feed-controls input::-moz-range-thumb { box-sizing:border-box; width:12px; height:12px; }
-.menu-search input, .tools input[type=text] { min-width:0; flex:1; height:30px; padding:0 10px; border:0; border-radius:8px; }
+.menu-search input, .tools input[type=text] { min-width:0; flex:1; height:30px; padding:0 10px; border:0; border-radius:8px; font:540 12px Oxanium,"Segoe UI",sans-serif; }
 .panel:has(.page-portals) { padding-top:131px; }
 .page-portals { display:flex; height:48px; align-items:stretch; }
 .page-portal {

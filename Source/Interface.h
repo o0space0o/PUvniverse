@@ -275,7 +275,7 @@ namespace star
         struct Navigation {
             int page = 0, target = 0, slot = 0;
             int leaf[10]{}, nextLeaf=0, count=1, resultOffset=0;
-            std::wstring query;
+            std::wstring query, indexedQuery;
             struct Match { std::wstring label; int destination, sheet, album=-1, song=-1; };
             std::vector<Match> matches;
             float elapsed = 1;
@@ -378,7 +378,18 @@ namespace star
         void DrawSeparator(ID2D1RenderTarget* rt, float x0, float x1, float y);
         void DrawText(ID2D1RenderTarget* rt, const wchar_t* text, IDWriteTextFormat* format, const D2D1_RECT_F& rect, uint32_t rgb, float alpha = 1.0f);
         void DrawOutlinedText(ID2D1RenderTarget*, IDWriteTextLayout*, D2D1_POINT_2F origin, uint32_t rgb, float alpha, float radius);
-        void MeasureText(Graphics& graphics, const wchar_t* text, IDWriteTextFormat* format, float maxWidth, float& width, float& height) const;
+        // Plain labels only. Trimmed filenames and spaced repeat labels own their layouts.
+        struct LabelLayout {
+            std::wstring text;
+            IDWriteTextFormat* format = nullptr;
+            float width = 0, height = 0;
+            Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        };
+        std::array<LabelLayout, 96> labels_{};
+        size_t nextLabel_ = 0;
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> LayoutText(Graphics& graphics, std::wstring_view text,
+            IDWriteTextFormat* format, float width, float height);
+        void MeasureText(Graphics& graphics, const wchar_t* text, IDWriteTextFormat* format, float maxWidth, float& width, float& height);
 
         // Vector artwork
         void DrawBrandMark(ID2D1RenderTarget* rt, float x, float y, float size);
@@ -407,6 +418,7 @@ namespace star
         }
         int album_ = -1, songFocus_ = -1, confirmPack_ = -1;
         ULONGLONG confirmUntil_ = 0;
+        void RefreshSearch(int side);
         void OpenResult(int side, const Navigation::Match& item);
         void PackAction(int id);
         void DrawPacks(Graphics&, ID2D1RenderTarget*, float, float, float, float);

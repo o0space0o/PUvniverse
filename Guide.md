@@ -5,6 +5,8 @@
 The Windows app and [browser observatory](https://o0space0o.app/) open with a 14-second flight through the Big Bang. The moving point of light can linger while PUvniverse prepares the menus, environment and asteroid particles. This extra loading time varies by device. The controls become available when the particles settle. With reduced motion enabled, the environment appears gradually and starts paused. Press **P** to begin flying.
 
 > **Hardware and stability**
+> Bugs may remain because testing covered a limited range of graphics hardware, drivers and display settings. If something goes wrong, [report it on GitHub](https://github.com/o0space0o/PUvniverse/issues) with your device, Windows or browser version, and the steps that triggered it.
+>
 > We tested PUvniverse on a Microsoft Windows Dev Kit 2023 with **32 GB of RAM**. We haven’t tested PCs with less memory and can’t guarantee they’ll run it reliably. The app may crash. If the PC stops responding, it may restart unexpectedly. Save your work before testing higher particle quality or 4K exports.
 
 Windows checks for **2 GiB** of available RAM plus space for the next operation. If a memory warning pauses flight, close other memory-intensive apps and select **Retry** to continue with the same settings. **Cancel** exits PUvniverse. If a capture stops, free memory before restarting it. Finish one 4K capture before starting another.
@@ -30,6 +32,8 @@ The clip includes only the observatory. Live conversations, cameras, hint text a
 ## Finding a control
 
 Choose a black hole by its label to open a menu. The active portal becomes **Return**. Smaller portals below **Search** jump directly to a section. Search works separately in each menu. Try *blue* on the right or *volume* in Chillzone.
+
+In the flight and environment menus, press **Enter** to open the first result on the current page. Long searches scroll as you type. To find the particle quality control, search for your preset by name.
 
 In playlists and search results, **Previous** and **Next** loop around the list. The number between them shows your page and the total. From the environment, press **Shift + Tab** to move focus to the controls. Use **Tab** or **Shift + Tab** to reach a portal. The left and right arrow keys change pages, and **Home** and **End** jump to the first and last pages.
 
@@ -266,6 +270,8 @@ Open the speech bubble for public chat under your assigned guest name. On Window
 | Share | **Join voice**, **Go live** and **Share screen** each ask for confirmation. Anyone in the public room can listen to shared audio or watch a live stream. |
 | Chat | Adjust message spacing and participant markers. Return to the conversation while you watch. |
 | Guest | See your assigned name, manage a hidden hint or find someone by their exact hint. |
+
+Choose **Return** on the active portal to get back to the conversation. To find a control, type in **Search** and press **Enter** to open the first result on the current page. Press **Esc** in the search field to clear the query.
 
 ### Choosing what to share
 

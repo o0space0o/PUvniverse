@@ -8,7 +8,7 @@ Tiny particles form the menus, lettering and music visualizer. Choose a black ho
 
 ## See it in flight
 
-[Watch the preview videos and browse the 4K screenshots](https://o0space0o.app/Previews/), or [download the full set from the Windows release](https://github.com/o0space0o/PUvniverse/releases/latest).
+[Download the Guide clips and 4K screenshots from the Windows release](https://github.com/o0space0o/PUvniverse/releases/tag/v2026.12.24.4), or [generate your own previews](Guide.md#generating-previews) in PUvniverse.
 
 [![A Guide screenshot from PUvniverse](https://github.com/o0space0o/PUvniverse/releases/download/v2026.12.24.3/Screenshot-1.jpg)](https://github.com/o0space0o/PUvniverse/releases/tag/v2026.12.24.3)
 
@@ -24,6 +24,8 @@ Tiny particles form the menus, lettering and music visualizer. Choose a black ho
 On Windows, run the downloaded executable directly. The environment and local music work offline. Streaming and new downloads need an internet connection. **Games** runs locally and needs Microsoft Edge WebView2 with WebGL 2 support. **Chillzone** needs WebView2 and an internet connection. Launching with `--cpu` uses Microsoft WARP for the Windows environment. Games still uses WebView2.
 
 > **Hardware and stability**
+> Bugs may remain because testing covered a limited range of graphics hardware, drivers and display settings. If something goes wrong, [report it on GitHub](https://github.com/o0space0o/PUvniverse/issues) with your device, Windows or browser version, and the steps that triggered it.
+>
 > We tested PUvniverse on a Microsoft Windows Dev Kit 2023 with **32 GB of RAM**. We haven’t tested PCs with less memory and can’t guarantee they’ll run it reliably. The app may crash. If the PC stops responding, it may restart unexpectedly. Save your work before testing higher particle quality or 4K exports.
 
 Windows checks available memory before opening the observatory, growing the scene buffers and starting a 4K export. It aims to leave **2 GiB** of RAM available. If rendering pauses, free some memory and choose **Retry** to continue the same flight. Other programs can still use that memory.

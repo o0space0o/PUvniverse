@@ -8,6 +8,7 @@ const streamsPerPage = 8;
 const streamRowHeight = 32;
 const liveHeader = 194;
 const liveGap = 9;
+const bodyTop = 186;
 const roomPages = ["Live","Grid","Audio","Share","Chat","Guest"];
 const roomKeywords = [
   ["Watch streams","Live cameras","Screen shares","Shuffle streams"],
@@ -147,6 +148,32 @@ function place(element, x, y, width, height) {
   element.dataset.bounds = key;
   Object.assign(element.style, { position: "absolute", left: x + "px", top: y + "px",
     width: width + "px", height: height + "px", padding: "0", border: "0", margin: "0" });
+}
+
+// Keep the particle caret aligned with the real input, including a selection
+// extended to the left. Never shrink the letters to fit a long value.
+function editor(ctx, input, text, tip, x, y, width, size, color, time) {
+  const active = document.activeElement===input;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x-1,y-14,width+3,28);
+  ctx.clip();
+  font(ctx,size);
+  if(active) {
+    const start=ctx.measureText(text.slice(0,input.selectionStart)).width;
+    const end=input.selectionEnd===input.selectionStart ? start : ctx.measureText(text.slice(0,input.selectionEnd)).width;
+    const caret=input.selectionDirection==="backward" ? start : end;
+    x-=Math.max(0,caret-width,Math.min(caret,input.scrollLeft));
+    if(start!==end) {
+      ctx.fillStyle="#518cef88";
+      ctx.fillRect(x+start,y-10,end-start,20);
+    } else if(Math.cos(time*6)>-.35) {
+      ctx.fillStyle=cyan;
+      ctx.fillRect(x+caret,y-8,1.25,16);
+    }
+  }
+  label(ctx,text || tip,x,y,text ? color : soft,size,"left",500,8000);
+  ctx.restore();
 }
 
 export function arc(h, y) {
@@ -299,6 +326,8 @@ export class Chillzone {
     this.search.type="search";
     this.search.maxLength=26;
     this.search.autocomplete="off";
+    this.search.style.font='500 12px Oxanium,"Segoe UI Variable Text","Segoe UI",sans-serif';
+    this.search.style.textIndent="11px";
     this.search.setAttribute("aria-label","Search Chillzone");
     this.search.oninput=()=>{
       if (this.trip) { this.search.value=this.query; return; }
@@ -309,8 +338,17 @@ export class Chillzone {
     this.search.onkeydown=e=>{
       e.stopPropagation();
       if (this.trip || e.isComposing) return;
-      if(e.key==="Escape") {this.search.value="";this.leaf=0;this.search.blur();}
-      if(e.key==="Enter" && this.hits?.[this.leaf*5]) this.go(this.hits[this.leaf*5][1]);
+      if(e.key==="Escape") {
+        this.search.value="";
+        this.leaf=0;
+        this.updateSearch();
+        this.search.blur();
+      }
+      if(e.key==="Enter") {
+        this.updateSearch();
+        const hit=this.hits[this.leaf*5];
+        if(hit) this.go(hit[1]);
+      }
     };
     this.controls.append(this.search);
     this.ownHint = this.hintField("hint", "Your hidden hint");
@@ -474,26 +512,7 @@ export class Chillzone {
     // Clip the unscaled text and selection before the eye. Password glyph widths
     // vary between engines, so keep the moving end of the selection in view.
     const text = visible ? input.value : "•".repeat(input.value.length);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(107, y, 164, 35);
-    ctx.clip();
-    font(ctx, 13);
-    const start = ctx.measureText(text.slice(0, input.selectionStart)).width;
-    const end = ctx.measureText(text.slice(0, input.selectionEnd)).width;
-    const caret = input.selectionDirection === "backward" ? start : end;
-    const scroll = focus ? Math.max(caret-160, Math.min(caret, input.scrollLeft)) : 0;
-    const x = 108 - scroll;
-    if (focus && start !== end) {
-      ctx.fillStyle = "#518cef88";
-      ctx.fillRect(x+start, y+8, end-start, 20);
-    }
-    label(ctx, text || tip, x, y+18, text ? white : soft, 13, "left", 500, 8000);
-    if (focus && start === end && Math.cos(time*6) > -.35) {
-      ctx.fillStyle = cyan;
-      ctx.fillRect(x+caret, y+10, 1.25, 16);
-    }
-    ctx.restore();
+    editor(ctx,input,text,tip,108,y+18,160,13,white,time);
   }
 
   drawGuest(ctx, opacity, chip, note, time) {
@@ -560,6 +579,8 @@ export class Chillzone {
     this.search.value="";
     this.page=-1;
     this.leaf=0;
+    this.controls.inert=false;
+    this.gridArea=null;
     this.portal=this.pagePortal=this.trip=this.gridTrip=this.gridPortal=this.order=this.drag=this.slide=null;
     this.pins.clear();
     this.positions.clear();
@@ -734,7 +755,7 @@ export class Chillzone {
     const active=this.search===document.activeElement;
     surface(ctx,x,150,width,31,9,"#101a32",active?cyan:"#ffffff38",opacity);
     const hint="Search · "+(pages[this.page]??"Chillzone");
-    label(ctx,this.search.value+(active?"|":"")||hint,x+11,166,active?cyan:soft,12,"left",500,width-20);
+    editor(ctx,this.search,this.search.value,active?"":hint,x+11,166,width-22,12,active?cyan:soft,time);
     if(count>1 && !choices) {
       this.chip(ctx,"pageBack","‹",300,150,30,()=>this.goPage(-1,count),false,opacity,"Previous page");
       label(ctx,(this.leaf+1)+" / "+count,352,166,soft,12,"center");
@@ -743,7 +764,7 @@ export class Chillzone {
     const m=ctx.getTransform(), scale=m.a;
     const slot=trip?.slot??0;
     this.portal={row:[m.e+x*scale,m.f+102*scale,-stride*scale,t<1 && !trip?.paging?slot+1:hot],
-      x:m.e+12*scale,y:m.f+186*scale,width:422*scale,height:(h-186)*scale,
+      x:m.e,y:m.f+bodyTop*scale,width:434*scale,height:(h-bodyTop)*scale,
       xEnd:m.e+(x+stride*(slot+.5))*scale,yEnd:m.f+102*scale,
       progress:t<.5?2*t:2*t-2,zone:trip?.reverse?-2:2};
     this.pagePortal = null;
@@ -1075,9 +1096,12 @@ export class Chillzone {
       progress:trip?(t<.5?2*t:2*t-2):0,zone:trip?.direction<0?-2:2};
   }
 
+  get gridVisible() {
+    return this.room.limit>1 && !!(this.page===1 || this.room.selected.length || this.gridTrip);
+  }
+
   drawGrid(ctx,left,height,opacity,options) {
     const room=this.room, watched=room.watched;
-    if(!watched.length && this.page!==1 && !this.gridTrip) return;
     const free=options.gridWidth??left;
     const usable=Math.min(options.gridHeight??height,height);
     if(free<170 || usable<194) return;
@@ -1132,7 +1156,6 @@ export class Chillzone {
       return {x:x+(w-frameW)/2,y:y+(h-frameH)/2,w:frameW,h:frameH};
     };
     const t=progress(this.slide,320), travel=easing(t);
-    if(t===1) this.slide=null;
     const previous=this.positions;
     this.positions=new Map();
     const pulse=progress(this.pulse,550);
@@ -1209,8 +1232,8 @@ export class Chillzone {
     }
   }
 
-  // Measure the live controls before placing the room and the camera grid.
-  prepare(width, height, time, options) {
+  // Commit a portal swap before either host positions the deck or crops its mask.
+  advance(time, options) {
     this.speed=options.speed??1;
     this.pagePortals=!!options.pagePortals;
     this.animate=!!this.speed && (options.animate ?? !!time);
@@ -1218,7 +1241,14 @@ export class Chillzone {
     const trip=this.trip;
     if(trip) {
       const now=this.demoTime ?? performance.now();
-      progress=this.animate ? Math.min(1,Math.max(0,now-trip.start)*this.speed/700) : 1;
+      const step=Math.max(0,now-(trip.last ?? trip.start))*this.speed/700;
+      trip.last=now;
+      // Land at the throat once even after a slow frame. Recorded lessons
+      // follow their own fixed clock and reduced motion skips both halves.
+      progress=!this.animate ? 1 : this.demoTime!=null ?
+        Math.min(1,Math.max(0,now-trip.start)*this.speed/700) :
+        Math.min(trip.swapped?1:.5,(trip.progress??0)+Math.min(1/12,step));
+      trip.progress=progress;
       if(progress>=.5 && !trip.swapped) {
         if (trip.paging) {
           if (trip.live) this.setStreamPage(trip.leaf);
@@ -1259,10 +1289,17 @@ export class Chillzone {
       this.gridProgress=t;
       if(t===1) this.gridTrip=null;
     }
+    // Finish the swap even if a disconnect or a resize prevents drawGrid.
+    const grid=this.gridVisible;
+    if(this.slide && (!grid || !this.animate || !this.room.selected.length ||
+        ((this.demoTime ?? performance.now())-this.slide.start)*this.speed>=320)) this.slide=null;
     this.controls.inert=progress<1 || !!this.gridTrip || !!this.slide;
-    const grid=this.room.limit>1;
+    return {grid,progress,trip,turn};
+  }
+
+  measure(width, height, navigation) {
     const watching = this.room.watching;
-    const preview = !grid && (watching || this.room.calls.get("visual")?.stream);
+    const preview = this.room.limit===1 && (watching || this.room.calls.get("visual")?.stream);
     const streams = this.streams;
     const settings = this.settingsHeight(streams, watching);
     const hasDrawer = this.liveOpen && !settings;
@@ -1279,7 +1316,7 @@ export class Chillzone {
     place(this.controls, left, 0, 434, h);
     const transform = "scale(" + scale + ")";
     if (this.controls.style.transform !== transform) this.controls.style.transform = transform;
-    return {scale,h,left,height,grid,progress,trip,turn,settings,preview,portrait,ratio,reserved,voice,hasDrawer,streams,watching};
+    return {scale,h,left,height,...navigation,settings,preview,portrait,ratio,reserved,voice,hasDrawer,streams,watching};
   }
 
   render(ctx, frame, time, opacity, options) {
@@ -1287,7 +1324,6 @@ export class Chillzone {
     this.videoPreview = null;
     this.gridPortal=this.gridArea=null;
     this.hasGridPages=false;
-    if(!grid) this.slide=null;
     this.gridLeft=left;
     this.gridScale=scale;
     this.pageText="Views over the environment";
@@ -1302,6 +1338,20 @@ export class Chillzone {
     ctx.lineJoin = ctx.lineCap = "round";
     if (this.shade?.height !== Math.ceil(h)) this.shade = makeShade(h);
     backdrop(ctx, h, opacity, time, this.shade, options.smoke);
+    if(trip && !trip.paging && progress<1) {
+      // Feather only the glass where the moving body separates from the
+      // header. Paint the search field and its text at full strength below.
+      const fade=ctx.createLinearGradient(0,bodyTop-44,0,bodyTop+18);
+      fade.addColorStop(0,"#0000");
+      fade.addColorStop(44/62,"#000");
+      fade.addColorStop(1,"#0000");
+      ctx.save();
+      ctx.globalCompositeOperation="destination-out";
+      ctx.globalAlpha=Math.min(1,6*Math.min(progress,1-progress));
+      ctx.fillStyle=fade;
+      ctx.fillRect(0,bodyTop-44,434,62);
+      ctx.restore();
+    }
     icon(ctx, "bubble", 161, 52, cyan, 1.22);
     label(ctx, "Chillzone", 200, 42, white, 21, "left", 600);
     if (this.room.alias) label(ctx, this.room.alias, 404, 43, cyan, 12, "right", 600, 98);

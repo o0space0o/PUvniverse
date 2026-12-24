@@ -946,14 +946,18 @@ canvas.addEventListener("pointerdown", (event) => {
     aimAt(event);
   }
   // The travelling deck is inert. A press on it must not start a camera drag.
-  if (games.trip || particleInterface.transition) {
-    const panel = games.active ? games.root : particleInterface.zone.hidden ?
-      particleInterface.universe : particleInterface.chillzone.controls;
+  const room = !chrome.hidden && !particleInterface.zone.hidden ? particleInterface.chillzone : null;
+  if (games.trip || particleInterface.transition || room?.controls.inert) {
+    const panel = games.active ? games.root : room?.controls ?? particleInterface.universe;
     const b = panel.getBoundingClientRect();
-    if (event.clientX >= b.left && event.clientX <= b.right && event.clientY >= b.top && event.clientY <= b.bottom) return;
-    const grid = particleInterface.travel?.grid;
-    if (grid && event.clientX >= grid.x && event.clientX <= grid.x + grid.width &&
-        event.clientY >= grid.y && event.clientY <= grid.y + grid.height) return;
+    const top = b.top - (room ? 15*b.width/434 : 0);
+    if (event.clientX >= b.left && event.clientX <= b.right && event.clientY >= top && event.clientY <= b.bottom) return;
+    const grid = room?.gridArea;
+    if (grid) {
+      const zone = particleInterface.zone.getBoundingClientRect();
+      const x = event.clientX-zone.left-grid.x, y = event.clientY-zone.top-grid.y;
+      if (x>=0 && x<grid.width && y>=0 && y<grid.height) return;
+    }
   }
   main.focus({ preventScroll: true });
   drag = { id: event.pointerId, mouse: event.pointerType === "mouse",

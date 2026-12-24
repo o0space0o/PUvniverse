@@ -294,6 +294,8 @@ namespace star
 
     void Interface::ReleaseTarget()
     {
+        labels_ = {};
+        nextLabel_ = 0;
         smoke_.Reset();
         for(auto& mask:shades_) mask.Reset();
         chillzone_.ReleaseTarget();
@@ -373,12 +375,38 @@ namespace star
         rt->DrawRoundedRectangle(D2D1::RoundedRect(rect, radius, radius), brush, width);
     }
 
+    ComPtr<IDWriteTextLayout> Interface::LayoutText(Graphics& graphics, std::wstring_view text,
+        IDWriteTextFormat* format, float width, float height)
+    {
+        // Formats are immutable for this interface. Origins, ink and particle
+        // motion change independently of the exact layout box in DIPs.
+        const bool cacheable = text.size() <= 96;
+        if (cacheable) {
+            for (const auto& entry : labels_) {
+                if (entry.format == format && entry.width == width && entry.height == height && entry.text == text)
+                    return entry.layout;
+            }
+        }
+        ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(graphics.DWriteFactory()->CreateTextLayout(text.data(), UINT32(text.size()), format,
+            width, height, &layout))) return {};
+        if (cacheable) {
+            auto& entry = labels_[nextLabel_];
+            entry.text = text;
+            entry.format = format;
+            entry.width = width;
+            entry.height = height;
+            entry.layout = layout;
+            nextLabel_ = (nextLabel_ + 1) % labels_.size();
+        }
+        return layout;
+    }
+
     void Interface::DrawText(ID2D1RenderTarget* rt, const wchar_t* text, IDWriteTextFormat* format, const D2D1_RECT_F& rect, uint32_t rgb, float alpha)
     {
         if (!format || !text || !*text || alpha <= 0 || rect.right <= rect.left || rect.bottom <= rect.top) return;
-        ComPtr<IDWriteTextLayout> layout;
-        if (FAILED(graphics_->DWriteFactory()->CreateTextLayout(text, static_cast<UINT32>(wcslen(text)), format,
-            rect.right - rect.left, rect.bottom - rect.top, &layout))) return;
+        auto layout = LayoutText(*graphics_, text, format, rect.right - rect.left, rect.bottom - rect.top);
+        if (!layout) return;
         const float radius = format == brandFormat_.Get() || format == panelTitleFormat_.Get() ? 1.2f : .95f;
         DrawOutlinedText(rt, layout.Get(), {rect.left, rect.top}, rgb, alpha, radius);
     }
@@ -404,12 +432,12 @@ namespace star
             rt->DrawTextLayout(origin, layout, fill, options);
     }
 
-    void Interface::MeasureText(Graphics& graphics, const wchar_t* text, IDWriteTextFormat* format, float maxWidth, float& width, float& height) const
+    void Interface::MeasureText(Graphics& graphics, const wchar_t* text, IDWriteTextFormat* format, float maxWidth, float& width, float& height)
     {
         width = 0.0f;
         height = 0.0f;
-        ComPtr<IDWriteTextLayout> layout;
-        if (FAILED(graphics.DWriteFactory()->CreateTextLayout(text, static_cast<UINT32>(wcslen(text)), format, maxWidth, 1000.0f, &layout))) return;
+        auto layout = LayoutText(graphics, text, format, maxWidth, 1000.f);
+        if (!layout) return;
         DWRITE_TEXT_METRICS metrics{};
         if (SUCCEEDED(layout->GetMetrics(&metrics)))
         {
@@ -486,6 +514,7 @@ namespace star
                     nav.nextAlbum=nav.nextSong=album_=songFocus_=confirmPack_=-1;
                     packPage_=trackPage_=nav.resultOffset=0;
                     nav.matches.clear();
+                    nav.indexedQuery.clear();
                     keyFocus_=0;
                 }
                 waitingForCatalog_=false;
@@ -1933,7 +1962,7 @@ namespace star
         AddWidget(games?kGameSearch:600+side*20,WidgetType::button,field);
         auto hint=editing_==editor?query+L"|":!query.empty()?query:(games?L"Search games":side?L"Search universe":nav.page==MusicPage && nav.leaf[MusicPage]==3?L"Search songs":L"Search flight");
         auto textBounds=Inset(field,9,0);
-        if ((games || !side) && editing_==editor && !query.empty()) {
+        if (editing_==editor && !query.empty()) {
             // Scroll the text, never the input or grip, to keep the caret in view.
             float w,h;
             MeasureText(*graphics_,hint.c_str(),smallFormat_.Get(),4096,w,h);
@@ -1945,11 +1974,82 @@ namespace star
         DrawGrip(rt,side,s.overlayOpacity);
     }
 
+    // Rebuild only when the query or the music catalogue changes. Enter can
+    // arrive before the next frame, so drawing and activation share this path.
+    void Interface::RefreshSearch(int side)
+    {
+        auto& nav = navigation_[side];
+        if (nav.indexedQuery == nav.query) return;
+        nav.indexedQuery = nav.query;
+        const int slots=side?5:4,first=side?ColorsPage:CameraPage;
+        nav.matches.clear();
+        if (!nav.query.empty()) {
+            const auto searchKey=[](std::wstring& text) {
+                std::erase_if(text,[](wchar_t c){return c==L'-' || iswspace(c);});
+            };
+            std::wstring query=nav.query, candidate;
+            searchKey(query);
+            auto contains=[&](const wchar_t* name) {
+                candidate=name;
+                searchKey(candidate);
+                return !query.empty() && StrStrIW(candidate.c_str(),query.c_str());
+            };
+            auto match = [&](const wchar_t* name,int page,int sheet=0,const wchar_t* alias=nullptr) {
+                if (contains(name) || (alias && contains(alias)))
+                    nav.matches.push_back({std::wstring(pageNames[page])+(page && name!=pageNames[page]?L" · ":L"")+
+                        (name==pageNames[page]?L"":name),page,sheet});
+            };
+            for (int p=first;p<first+slots;p++) {
+                match(pageNames[p],p);
+                for(int i=0;i<int(std::size(sections[p])) && sections[p][i];i++) match(sections[p][i],p,i);
+                int n=0;
+                for (const auto& spec : options) if(spec.page==p) {
+                    const auto alias=spec.member==&Settings::spectrum ? L"Spectrum" :
+                                     spec.member==&Settings::milkyWay ? L"Galaxy" :
+                                     spec.member==&Settings::coreLight ? L"Galactic core" :
+                                     spec.member==&Settings::farDust ? L"Far dust" :
+                                     spec.member==&Settings::telescope ? L"Visible light" : nullptr;
+                    match(spec.name,p,OptionLeaf(p,n++),alias);
+                }
+            }
+            if (side) {
+                std::wstring tiers;
+                for (auto quality : qualityTiers) {
+                    if (!tiers.empty()) tiers += L"/";
+                    tiers += GetQualityProfile(quality).label;
+                }
+                match(L"Particle quality",Home,0,tiers.c_str());
+                for (auto text:{L"Volumetric density",L"Star richness",L"Generate 4K image"}) match(text,Home);
+                for (int i=0;i<bandCount;i++) match(bandNames[i],OpticsPage,2,bandLabels[i]);
+                for (auto text:{L"Palette",L"Deep blue",L"Glacier",L"Violet",L"Adaptive",L"Custom color",L"Region tint",L"Nursery",L"Verdant",L"Ember"}) match(text,ColorsPage);
+                for (auto text:{L"Save environment",L"Load environment",L"New environment",L"Import settings",L"Export settings"}) match(text,UniversePage);
+            } else {
+                for (auto text:{L"Auto flight",L"Pause motion",L"Flight speed",L"Field of view",L"Binary star",L"Black hole",L"Reset view"}) match(text,Home);
+                match(L"Keyboard guide",CameraPage,1);
+                match(L"Playlist",MusicPage);
+                for (int a=0;a<musicPacks_.Count();++a) {
+                    const auto title=musicPacks_.Title(a);
+                    if (contains(title) || contains(L"Albums") || contains(L"GitHub"))
+                        nav.matches.push_back({std::wstring(title)+(musicPacks_.Adult(a)?L" · 18+":L" · Pack"),MusicPage,3,a});
+                    for (int n=0;n<musicPacks_.Tracks(a);++n) {
+                        auto track=musicPacks_.SongTitle(a,n);
+                        if (contains(track)) nav.matches.push_back({std::wstring(track)+(musicPacks_.Adult(a)?L" · 18+":L""),MusicPage,3,a,n});
+                    }
+                }
+                match(L"Saved playlists",MusicPage,2);
+                match(L"Play next",MusicPage);
+                for (auto text:{L"Rename",L"Duplicate",L"Shuffle",L"Add tracks",L"Save",L"Import",L"Export",L"Restore songs"}) match(text,MusicPage,1);
+                for (auto text:{L"Song",L"Quality",L"Export MP4",L"Preview 3 s",L"4K",L"Big Bang",L"Show menus",L"Run Guide"}) match(text,VideoPage);
+                for (auto text:{L"Generate previews",L"Screenshots",L"Guide videos"}) match(text,VideoPage,1);
+            }
+        }
+    }
+
     bool Interface::DrawPage(Graphics& g, ID2D1RenderTarget* rt, const Settings& s,
         const UiFrame& frame, float dt, int side, MenuTravel& menu)
     {
         auto& nav = navigation_[side];
-        const int slots=side?5:4,first=side?ColorsPage:CameraPage;
+        const int first=side?ColorsPage:CameraPage;
         const size_t count = widgets_.size();
         const float pace = Guiding() ? std::max(1.f, s.portalSpeed) : s.portalSpeed;
         const float advance = dt * pace / (nav.level>=2 ? .42f : .70f);
@@ -2019,60 +2119,8 @@ namespace star
         if(page==UniversePage) height=518;
         if(page==VideoPage) height=start+kDeckInset+(ExportActive()?136.f:leaf?218.f:
             !music_.Count()?24.f:kMovieActions+kToolHeight+(movie_.snapshot?kToolStride:0.f));
-        nav.matches.clear();
+        RefreshSearch(side);
         if (!nav.query.empty()) {
-            const auto searchKey=[](std::wstring& text) {
-                std::erase_if(text,[](wchar_t c){return c==L'-' || iswspace(c);});
-            };
-            std::wstring query=nav.query, candidate;
-            searchKey(query);
-            auto contains=[&](const wchar_t* name) {
-                candidate=name;
-                searchKey(candidate);
-                return !query.empty() && StrStrIW(candidate.c_str(),query.c_str());
-            };
-            auto match = [&](const wchar_t* name,int page,int sheet=0,const wchar_t* alias=nullptr) {
-                if (contains(name) || (alias && contains(alias)))
-                    nav.matches.push_back({std::wstring(pageNames[page])+(page && name!=pageNames[page]?L" · ":L"")+
-                        (name==pageNames[page]?L"":name),page,sheet});
-            };
-            for (int p=first;p<first+slots;p++) {
-                match(pageNames[p],p);
-                for(int i=0;i<int(std::size(sections[p])) && sections[p][i];i++) match(sections[p][i],p,i);
-                int n=0;
-                for (const auto& spec : options) if(spec.page==p) {
-                    const auto alias=spec.member==&Settings::spectrum ? L"Spectrum" :
-                                     spec.member==&Settings::milkyWay ? L"Galaxy" :
-                                     spec.member==&Settings::coreLight ? L"Galactic core" :
-                                     spec.member==&Settings::farDust ? L"Far dust" :
-                                     spec.member==&Settings::telescope ? L"Visible light" : nullptr;
-                    match(spec.name,p,OptionLeaf(p,n++),alias);
-                }
-            }
-            if (side) {
-                for (auto text:{L"Particle quality",L"Volumetric density",L"Star richness",L"Generate 4K image"}) match(text,Home);
-                for (int i=0;i<bandCount;i++) match(bandNames[i],OpticsPage,2,bandLabels[i]);
-                for (auto text:{L"Palette",L"Deep blue",L"Glacier",L"Violet",L"Adaptive",L"Custom color",L"Region tint",L"Nursery",L"Verdant",L"Ember"}) match(text,ColorsPage);
-                for (auto text:{L"Save environment",L"Load environment",L"New environment",L"Import settings",L"Export settings"}) match(text,UniversePage);
-            } else {
-                for (auto text:{L"Auto flight",L"Pause motion",L"Flight speed",L"Field of view",L"Binary star",L"Black hole",L"Reset view"}) match(text,Home);
-                match(L"Keyboard guide",CameraPage,1);
-                match(L"Playlist",MusicPage);
-                for (int a=0;a<musicPacks_.Count();++a) {
-                    const auto title=musicPacks_.Title(a);
-                    if (contains(title) || contains(L"Albums") || contains(L"GitHub"))
-                        nav.matches.push_back({std::wstring(title)+(musicPacks_.Adult(a)?L" · 18+":L" · Pack"),MusicPage,3,a});
-                    for (int n=0;n<musicPacks_.Tracks(a);++n) {
-                        auto track=musicPacks_.SongTitle(a,n);
-                        if (contains(track)) nav.matches.push_back({std::wstring(track)+(musicPacks_.Adult(a)?L" · 18+":L""),MusicPage,3,a,n});
-                    }
-                }
-                match(L"Saved playlists",MusicPage,2);
-                match(L"Play next",MusicPage);
-                for (auto text:{L"Rename",L"Duplicate",L"Shuffle",L"Add tracks",L"Save",L"Import",L"Export",L"Restore songs"}) match(text,MusicPage,1);
-                for (auto text:{L"Song",L"Quality",L"Export MP4",L"Preview 3 s",L"4K",L"Big Bang",L"Show menus",L"Run Guide"}) match(text,VideoPage);
-                for (auto text:{L"Generate previews",L"Screenshots",L"Guide videos"}) match(text,VideoPage,1);
-            }
             nav.count=std::max(1,(int(nav.matches.size())+4)/5);
             nav.resultOffset=std::clamp(nav.resultOffset,0,nav.count-1);
             height=(nav.count>1?206.f:153.f)+40.f*std::clamp(int(nav.matches.size())-5*nav.resultOffset,1,5);
@@ -2367,9 +2415,11 @@ namespace star
                         if (gameResults[i].Matches(text)) {AsteroidAction(kGameResult+i,s);return true;}
                     return true; // Keep editing an unmatched query.
                 } else text.clear();
-            } else if (editing_<2 && key==VK_RETURN && !nav.matches.empty()) {
-                auto& item=nav.matches[nav.resultOffset*5];
-                OpenResult(editing_,item);
+            } else if (editing_<2 && key==VK_RETURN && !text.empty()) {
+                RefreshSearch(editing_);
+                const size_t index = size_t(nav.resultOffset) * 5;
+                if (index >= nav.matches.size() || nav.elapsed < 1.f) return true;
+                OpenResult(editing_,nav.matches[index]);
             } else if (editing_<2) { nav.resultOffset=0; nav.query.clear(); }
             editing_=-1;
             return true;
@@ -2873,7 +2923,7 @@ namespace star
                 }
             } else {
                 int n=nav.resultOffset*5+command-3;
-                if (n<int(nav.matches.size())) {
+                if (nav.indexedQuery==nav.query && n<int(nav.matches.size())) {
                     auto& item=nav.matches[n];
                     OpenResult(side,item);
                 }

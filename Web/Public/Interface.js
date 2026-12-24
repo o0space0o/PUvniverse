@@ -1062,7 +1062,8 @@ export class ParticleInterface {
     const button = box(games ? this.games.button : this.title.querySelector('[data-action="' + this.menu + '"]'));
     const clip = box(this.chrome);
     const pad = zone ? 0 : 13;
-    const y = Math.max(clip.y, panel.y - pad);
+    // The Chillzone grip and guest audio control project above its top edge.
+    const y = Math.max(clip.y, panel.y - (zone ? 15*panel.width/434 : pad));
     const height = Math.min(clip.bottom, panel.bottom + pad) - y;
     if (height <= 0) return;
     this.travel = { x: panel.x - pad, y, width: panel.width + 2 * pad, height, zone:games ? 2 : zone,
@@ -1152,16 +1153,17 @@ export class ParticleInterface {
       const speed=this.music.settings.portalSpeed;
       let roomFrame;
       if (visible(this.zone)) {
-        const roomHeight=this.panels.position(this.zone);
-        roomFrame=this.chillzone.prepare(this.zone.clientWidth,roomHeight,time,{
+        const navigation=this.chillzone.advance(time,{
           speed:touring && speed ? Math.max(1,speed) : speed, animate:!reduced, pagePortals:true
         });
+        const roomHeight=this.panels.position(this.zone);
+        roomFrame=this.chillzone.measure(this.zone.clientWidth,roomHeight,navigation);
         roomFrame.height=this.zone.clientHeight; // The floating grid uses the whole stage.
       } else if (this.games.active) {
         this.panels.position(this.games.root);
       } else if (this.transition) this.panels.position(this.universe);
       if (this.transition) this.measureTravel();
-      const roomGrid=roomFrame?.grid && (this.chillzone.page===1 || this.chillzone.room.watched.length || this.chillzone.gridTrip);
+      const roomGrid=roomFrame?.grid;
       const rightLesson=touring && this.guide.dataset.side==="1";
       const cover=rightLesson || !!roomGrid && box(this.zone).x-box(flightPanel).right<425;
       if (flightPanel.dataset.covered!==String(cover)) {
@@ -1328,6 +1330,7 @@ export class ParticleInterface {
     if (panel === this.games.root && this.games.preview) inspectionFrame(ctx,this.games,time);
     for (const field of panel.querySelectorAll('input[type="search"],input[type="text"]')) {
       const {x,y,width,height}=box(field);
+      if (width <= 21 || height <= 0) continue;
       const active=field===document.activeElement;
       rounded(ctx,x,y,width,height,8,"#101a32",active?cyan:"#ffffff20",opacity);
       ctx.font='540 12px Oxanium,"Segoe UI",sans-serif';
@@ -1336,16 +1339,22 @@ export class ParticleInterface {
       ctx.textAlign="left";
       const content=field.value || (active?"":field.placeholder);
       const position=field.selectionStart??content.length;
-      const scale=Math.min(1,(width-21)/Math.max(ctx.measureText(content).width,1));
-      ctx.save();
-      ctx.translate(x+10,y+height/2);
-      ctx.scale(scale,1);
       const cursor=ctx.measureText(content.slice(0,position)).width;
+      const end=field.selectionEnd===position ? cursor : ctx.measureText(content.slice(0,field.selectionEnd)).width;
+      // Follow the real input's scroll and the moving end of a selection.
+      // The particle mask keeps the font width and the one-pixel caret intact.
+      const focus=field.selectionDirection==="backward" ? cursor : end;
+      const scroll=active ? Math.max(0,focus-(width-21),Math.min(field.scrollLeft,focus)) : 0;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x+9,y,width-18,height);
+      ctx.clip();
+      ctx.translate(x+10-scroll,y+height/2);
       if(active && field.selectionEnd!==position) {
         ctx.fillStyle="#387ee673";
-        ctx.fillRect(cursor,-9,ctx.measureText(content.slice(position,field.selectionEnd)).width,18);
+        ctx.fillRect(cursor,-9,end-cursor,18);
         ctx.fillStyle=cyan;
-      } else if(active) ctx.fillRect(cursor,-7,1/scale,14);
+      } else if(active) ctx.fillRect(cursor,-7,1,14);
       outlinedText(ctx,content,0,0);
       ctx.restore();
     }

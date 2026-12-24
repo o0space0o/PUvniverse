@@ -271,6 +271,17 @@ namespace star
         if (!create(sizeof(FrameConstants), frameBuffer_, L"Frame constant buffer")) return false;
         if (!create(sizeof(PostConstants), postBuffer_, L"Post constant buffer")) return false;
         if (!create(sizeof(BloomConstants), bloomBuffer_, L"Bloom constant buffer")) return false;
+        static constexpr float colors[][4] = {
+#include "Star colors.inc"
+        };
+        static_assert(std::size(colors) == 512);
+        D3D11_BUFFER_DESC desc{};
+        desc.ByteWidth = sizeof(colors);
+        desc.Usage = D3D11_USAGE_IMMUTABLE;
+        desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        D3D11_SUBRESOURCE_DATA data{ colors };
+        const HRESULT hr = graphics.Device()->CreateBuffer(&desc, &data, &starColors_);
+        if (FAILED(hr)) { error = FormatError(L"Star color table", hr); return false; }
         return true;
     }
 
@@ -672,7 +683,8 @@ namespace star
         frame.encounterInfo[2] = float(kMeteorSlots);
         PrepareClouds(settings, camera, frame);
         ID3D11Buffer* frameCb = frameBuffer_.Get();
-        context->VSSetConstantBuffers(0, 1, &frameCb);
+        ID3D11Buffer* starBuffers[] = { frameCb, starColors_.Get() };
+        context->VSSetConstantBuffers(0, 2, starBuffers);
 
         // 1. Fill the full-resolution HDR background before adding the stars.
         {
@@ -1029,6 +1041,7 @@ namespace star
         windowTargetsValid_ = false;
         bloomBuffer_.Reset();
         postBuffer_.Reset();
+        starColors_.Reset();
         frameBuffer_.Reset();
         cloudOutput_.Reset();
         cloudSites_.Reset();
