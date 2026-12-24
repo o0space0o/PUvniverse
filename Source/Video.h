@@ -20,6 +20,14 @@ namespace star
 
     class Interface;
 
+    struct CapturePlan
+    {
+        std::vector<int> stills, lessons;
+        std::optional<Music::Entry> track;
+        bool preview=false;
+        bool Batch() const { return !stills.empty() || (!track && lessons.size()>1); }
+    };
+
     // The native guide is drawn on the UI thread, one fixed-time frame per
     // tick. The live window remains interactive for cancel and WebView events.
     class GuideCapture
@@ -27,7 +35,10 @@ namespace star
     public:
         GuideCapture();
         ~GuideCapture();
-        void Start(Interface& owner, FlightSnapshot scene, const std::wstring& path, bool cpu);
+        void Start(Interface& owner, FlightSnapshot scene, const std::wstring& path, bool cpu, CapturePlan plan);
+        std::wstring Status() const;
+        bool SingleLesson() const;
+        bool PreparingAudio() const;
         bool Active() const { return bool(state_); }
         float Progress() const;
         void Tick(Interface& owner);
@@ -43,7 +54,8 @@ namespace star
     public:
         static constexpr int rates[]={20,40,65};
         int selected=-1, quality=1;
-        bool electron=true, opening=false;
+        bool electron=true, opening=false, menus=false, guide=false;
+        bool screenshots=true, videos=true;
         std::optional<FlightSnapshot> snapshot;
         std::atomic<int> completed{0}, total{0};
         std::atomic<bool> cancel{false};

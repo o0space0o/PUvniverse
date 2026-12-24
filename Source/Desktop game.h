@@ -27,6 +27,7 @@ namespace star
         bool TakeTurn(float& yaw, float& pitch);
         bool Mouse(UINT message, WPARAM wParam, LPARAM lParam);
         bool CanSync() const;
+        bool PanelBusy() const;
         void Sync(const std::wstring& json);
         void Close();
         void Resize();

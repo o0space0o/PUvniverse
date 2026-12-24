@@ -1,6 +1,6 @@
 #include "Music.h"
 #include "Memory budget.h"
-#include "Resources.h"
+#include "Music packs.h"
 
 #include <mfapi.h>
 #include <mfidl.h>
@@ -25,29 +25,12 @@ namespace star
 
     namespace
     {
-        struct Track
-        {
-            int resource;
-            const wchar_t* key;
-            const wchar_t* title;
-            float seconds;
-        };
-        // Saved lists identify each recording by a permanent key, independent of order.
-        constexpr Track playlist[] = {
-#define PUV_TRACK(resource, key, title, file, ms) { resource, L ## key, L ## title, ms / 1000.0f },
-#define PUV_RETIRED(key, hash)
-#include "../Shared/Music tracks.inc"
-#undef PUV_RETIRED
-#undef PUV_TRACK
-        };
         // Retired recordings can be relinked by adding their original audio.
         struct Retired { const wchar_t* key; const wchar_t* digest; };
         constexpr Retired retired[] = {
-#define PUV_TRACK(resource, key, title, file, ms)
 #define PUV_RETIRED(key, hash) { L ## key, L ## hash },
 #include "../Shared/Music tracks.inc"
 #undef PUV_RETIRED
-#undef PUV_TRACK
         };
         constexpr float tau = 2.0f * std::numbers::pi_v<float>;
         constexpr std::array<float, 4> cuts{ 45.0f, 260.0f, 2400.0f, 12000.0f };
@@ -55,11 +38,15 @@ namespace star
 
     namespace
     {
-        Music::Entry Builtin(const Track& track)
+        bool Matches(std::span<const BYTE> data,const std::wstring& expected)
         {
-            return {track.title, track.key, L"", track.resource, track.seconds};
+            BYTE digest[32]{};
+            if (expected.size()!=64 || BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,
+                const_cast<BYTE*>(data.data()),ULONG(data.size()),digest,sizeof(digest))<0) return false;
+            constexpr auto hex=L"0123456789abcdef";
+            for(size_t i=0;i<32;++i) if(expected[i*2]!=hex[digest[i]>>4] || expected[i*2+1]!=hex[digest[i]&15]) return false;
+            return true;
         }
-
     }
 
     // Local file identity travels with the playlist. Paths stay in this user profile.
@@ -99,17 +86,24 @@ namespace star
         }
     }
 
-    Music::Music()
+    void Music::Catalog(std::vector<Entry> songs,bool startup)
     {
-        for (const auto& track : playlist) queue_.push_back(Builtin(track));
-        // Start on the first shuffled song. Restore and imported lists keep their own order.
-        std::shuffle(queue_.begin(), queue_.end(), std::mt19937{std::random_device{}()});
+        // A refresh may finish after a local import or manual playback.
+        // Never replace an active voice or a queue the listener has edited.
+        startup=startup && !playing_ && !loading_.valid() && current_.samples.empty() &&
+            queue_.size()==defaults_.size() && std::all_of(queue_.begin(),queue_.end(),[](const auto& t){return t.remote;});
+        defaults_=std::move(songs);
+        if (startup) {
+            queue_=defaults_;
+            std::shuffle(queue_.begin(),queue_.end(),std::mt19937{std::random_device{}()});
+            track_=0;
+        }
     }
 
     void Music::Restore()
     {
-        queue_.clear();
-        for (const auto& track : playlist) queue_.push_back(Builtin(track));
+        queue_=defaults_;
+        std::shuffle(queue_.begin(),queue_.end(),std::mt19937{std::random_device{}()});
         ChangeTrack(0);
     }
 
@@ -132,6 +126,7 @@ namespace star
 
     void Music::Edit(int command)
     {
+        if (!Count()) return;
         if (command == 1 || command == -1) {
             int target = std::clamp(track_+command,0,Count()-1);
             std::swap(queue_[track_],queue_[target]);
@@ -179,9 +174,8 @@ namespace star
 
     bool Music::SameRecording(const Entry& item, const wchar_t* digest, const wchar_t* title, float duration)
     {
-        // The bundled tracks retain their stable playlist IDs. Local files
-        // always use content hashes, even when titles or lengths coincide.
-        return item.resource ? item.duration == duration && !_wcsicmp(item.title.c_str(), title) : item.key == digest;
+        // A live entry and a saved local copy have the same content hash.
+        return item.key==digest || (!item.digest.empty() && item.digest==digest);
     }
 
     bool Music::AddVerifiedTracks(std::vector<Entry> tracks)
@@ -201,7 +195,11 @@ namespace star
                 track.path.c_str(), DWORD((track.path.size() + 1) * sizeof(wchar_t)));
             auto slot = find(track);
             if (slot == queue_.end()) queue_.push_back(std::move(track));
-            else if (!slot->resource) *slot = std::move(track);
+            else if (slot->remote) {
+                slot->path=track.path;
+                for(auto& song:defaults_) if(song.digest==track.key) song.path=track.path;
+            }
+            else *slot = std::move(track);
         }
         if (current_.samples.empty() && voice_ == nullptr && playing_) ChangeTrack(track_);
         return true;
@@ -235,10 +233,10 @@ namespace star
             if (a==std::string::npos || b==std::string::npos || b<=a+1 || b-a>10 || b+1>=line.size() ||
                 line.size()>1200 || line.find_first_not_of("0123456789",a+1)!=b || list.size()>=1000) return false;
             std::wstring key(line.begin(),line.begin()+a);
-            const auto song = std::find_if(std::begin(playlist), std::end(playlist),
-                [&](const Track& track) { return key == track.key; });
-            if (song != std::end(playlist)) {
-                list.push_back(Builtin(*song));
+            const auto song = std::find_if(defaults_.begin(),defaults_.end(),
+                [&](const Entry& track) { return key==track.key || key==track.digest; });
+            if (song != defaults_.end()) {
+                list.push_back(*song);
             } else {
                 for (const auto& old : retired) if (key == old.key) key = old.digest;
                 if (key.size()!=64 || key.find_first_not_of(L"0123456789abcdef")!=std::wstring::npos) return false;
@@ -258,45 +256,68 @@ namespace star
 
     Music::Audio Music::Decode(Entry entry)
     {
+        return Load(std::move(entry),{});
+    }
+
+    Music::Audio Music::Load(Entry entry,const std::shared_ptr<Stream>& stream)
+    {
         if (!MemoryAvailable()) return {};
         if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return {};
         Audio result;
         if (SUCCEEDED(MFStartup(MF_VERSION)))
         {
-            try { result = ReadAudio(entry); }
-            catch (const std::bad_alloc&) {}
+            try { result = ReadAudio(entry,stream); }
+            catch (...) { result={}; }
             MFShutdown();
         }
         CoUninitialize();
         return result;
     }
 
-    Music::Audio Music::ReadAudio(const Entry& entry)
+    Music::Audio Music::ReadAudio(const Entry& entry,const std::shared_ptr<Stream>& stream)
+    {
+        if (!entry.remote) return DecodeBytes(entry.path,{});
+        if (!entry.path.empty() && Fingerprint(entry.path)==entry.digest) return DecodeBytes(entry.path,{});
+        if (!entry.size || !MemoryAvailable(uint64_t(entry.size)*2+16*MiB)) return {};
+
+        // Start after the first authenticated 256 KiB. Media Foundation decodes
+        // the complete track from byte zero for gapless continuation and seeking.
+        constexpr size_t block=262144;
+        std::vector<BYTE> prefix;
+        auto bytes=MusicPacks::FetchTrack(entry,[&](const BYTE* p,size_t count) {
+            if (stream && stream->canceled) return false;
+            if (stream && !entry.chunks.empty() && entry.size>block && prefix.size()<block) {
+                prefix.insert(prefix.end(),p,p+std::min(count,block-prefix.size()));
+                if (prefix.size()==block) {
+                    if (!Matches(prefix,entry.chunks.front())) return false;
+                    auto lead=DecodeBytes({},prefix);
+                    if (!lead.samples.empty() && lead.Frames()>lead.format.nSamplesPerSec) {
+                        stream->opening=std::move(lead);
+                        stream->ready=true;
+                    }
+                }
+            }
+            return true;
+        });
+        if ((stream && stream->canceled) || bytes.size()!=entry.size || !Matches(bytes,entry.digest)) return {};
+        return DecodeBytes({},bytes);
+    }
+
+    Music::Audio Music::DecodeBytes(const std::wstring& path,std::span<const BYTE> data)
     {
         ComPtr<IMFSourceReader> reader;
-        if (!entry.resource)
-        {
-            if (entry.path.empty() || FAILED(MFCreateSourceReaderFromURL(entry.path.c_str(),nullptr,&reader))) return {};
-        }
-        else
-        {
-        int resource = entry.resource;
-        const HMODULE module = GetModuleHandleW(nullptr);
-        const HRSRC id = FindResourceW(module, MAKEINTRESOURCEW(resource), RT_RCDATA);
-        if (!id) return {};
-        const auto* data = static_cast<const BYTE*>(LockResource(LoadResource(module, id)));
-        if (!data) return {};
-        ComPtr<IStream> memory;
-        memory.Attach(SHCreateMemStream(data, SizeofResource(module, id)));
-        ComPtr<IMFByteStream> bytes;
-        if (!memory || FAILED(MFCreateMFByteStreamOnStream(memory.Get(), &bytes))) return {};
-
-        ComPtr<IMFAttributes> attributes;
-        if (FAILED(bytes.As(&attributes)) ||
-            FAILED(attributes->SetString(MF_BYTESTREAM_CONTENT_TYPE, L"audio/mpeg")) ||
-            FAILED(attributes->SetString(MF_BYTESTREAM_ORIGIN_NAME, L"Track.mp3"))) return {};
-
-        if (FAILED(MFCreateSourceReaderFromByteStream(bytes.Get(), nullptr, &reader))) return {};
+        if (data.empty()) {
+            if (path.empty() || FAILED(MFCreateSourceReaderFromURL(path.c_str(),nullptr,&reader))) return {};
+        } else {
+            ComPtr<IStream> memory;
+            memory.Attach(SHCreateMemStream(data.data(),UINT(data.size())));
+            ComPtr<IMFByteStream> bytes;
+            if (!memory || FAILED(MFCreateMFByteStreamOnStream(memory.Get(), &bytes))) return {};
+            ComPtr<IMFAttributes> attributes;
+            if (FAILED(bytes.As(&attributes)) ||
+                FAILED(attributes->SetString(MF_BYTESTREAM_CONTENT_TYPE,L"audio/mpeg")) ||
+                FAILED(attributes->SetString(MF_BYTESTREAM_ORIGIN_NAME,L"Track.mp3")) ||
+                FAILED(MFCreateSourceReaderFromByteStream(bytes.Get(),nullptr,&reader))) return {};
         }
         ComPtr<IMFMediaType> type;
         if (FAILED(MFCreateMediaType(&type)) ||
@@ -357,25 +378,32 @@ namespace star
         return audio;
     }
 
-    const wchar_t* Music::Title() const { return queue_[track_].title.c_str(); }
+    const wchar_t* Music::Title() const { return Count()?queue_[track_].title.c_str():L"No music selected"; }
 
     const wchar_t* Music::Status() const
     {
         if (error_) return error_;
-        if (loading_.valid()) return L"Loading track…";
+        if (loading_.valid() && !voice_) return L"Loading track…";
+        if (partial_ && voice_ && position_+.26f>=float(current_.Frames())/current_.format.nSamplesPerSec)
+            return L"Buffering…";
         return nullptr;
     }
 
     float Music::Duration() const
     {
+        if (partial_ && Count()) return At(track_).duration;
         const auto& audio = current_;
         return audio.format.nSamplesPerSec ? float(audio.Frames()) / audio.format.nSamplesPerSec : clipDuration_;
     }
 
     void Music::Prepare()
     {
-        if (loading_.valid() || !current_.samples.empty()) return;
-        try { pendingKey_=At(track_).key; loading_ = std::async(std::launch::async, Decode, At(track_)); }
+        if (loading_.valid() || !Count() || !current_.samples.empty()) return;
+        try {
+            pendingKey_=At(track_).key;
+            stream_=std::make_shared<Stream>();
+            loading_=std::async(std::launch::async,Load,At(track_),stream_);
+        }
         catch (const std::exception&)
         {
             error_ = L"Could not load music";
@@ -389,10 +417,12 @@ namespace star
         if (!voice_) return;
         voice_->DestroyVoice();
         voice_ = nullptr;
+        lead_={};
     }
 
     void Music::Shutdown()
     {
+        if(stream_) stream_->canceled=true;
         DestroyVoice();
         if (output_) output_->DestroyVoice();
         output_ = nullptr;
@@ -404,7 +434,9 @@ namespace star
     {
         const auto& audio = current_;
         if (!playing_ || voice_ || audio.samples.empty()) return;
-        const size_t length = audio.Frames();
+        // A truncated MP3 can end on an incomplete frame. Keep the final
+        // quarter second for the fully decoded buffer.
+        const size_t length = audio.Frames()-(partial_?audio.format.nSamplesPerSec/4:0);
         firstFrame_ = std::min(static_cast<size_t>(position_ * audio.format.nSamplesPerSec), length);
         if (firstFrame_ == length) return;
 
@@ -414,7 +446,7 @@ namespace star
         if (SUCCEEDED(result))
         {
             XAUDIO2_BUFFER buffer{};
-            buffer.Flags = XAUDIO2_END_OF_STREAM;
+            buffer.Flags = partial_?0:XAUDIO2_END_OF_STREAM;
             buffer.AudioBytes = static_cast<UINT32>((length - firstFrame_) * audio.format.nBlockAlign);
             buffer.pAudioData = reinterpret_cast<const BYTE*>(audio.samples.data() + firstFrame_ * audio.format.nChannels);
             ApplyVolume();
@@ -442,6 +474,7 @@ namespace star
 
     void Music::Play()
     {
+        if (!Count()) {error_=L"Add music in the playlist";return;}
         error_ = nullptr;
         if (position_ >= Duration()) position_ = 0.0f;
         playing_ = true;
@@ -452,8 +485,11 @@ namespace star
     void Music::ChangeTrack(int index)
     {
         DestroyVoice();
+        if(stream_) stream_->canceled=true;
+        partial_=false;
         current_ = {};
         track_ = index;
+        if(!Count()) {position_=0;playing_=false;return;}
         position_ = 0.0f;
         error_ = nullptr;
         Prepare();
@@ -463,6 +499,7 @@ namespace star
     void Music::Select(int direction)
     {
         const int count = Count();
+        if(!count) return;
         ChangeTrack((track_ + direction + count) % count);
     }
 
@@ -509,16 +546,40 @@ namespace star
     void Music::Update(float delta, bool visualize, bool scrubbing)
     {
         pulseAge_ = std::min(pulseAge_ + delta, 1.0f);
+        if (stream_ && Count() && stream_->ready.exchange(false) && !stream_->canceled && pendingKey_==At(track_).key) {
+            partial_=true;
+            current_=std::move(stream_->opening);
+            StartVoice();
+        }
         if (loading_.valid() && loading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         {
             auto audio = loading_.get();
-            if (pendingKey_ != At(track_).key) Prepare();
+            const bool stale=stream_->canceled || !Count() || pendingKey_!=At(track_).key;
+            stream_.reset();
+            if (stale) Prepare();
             else if (audio.samples.empty())
             {
-                playing_ = false;
-                error_ = MemoryAvailable() ? L"Check the track or choose another" : L"Free memory to load music";
+                DestroyVoice();
+                current_={};
+                partial_=playing_=false;
+                error_ = MemoryAvailable() ? L"Track unavailable · retry or add local music" : L"Free memory to load music";
             }
             else {
+                // The voice owns pointers into the prefix until it consumes
+                // the first buffer. Queue only the missing PCM frames.
+                if (partial_ && voice_) {
+                    const size_t offset=current_.Frames()-current_.format.nSamplesPerSec/4;
+                    if (audio.Frames()>offset && current_.format.nSamplesPerSec==audio.format.nSamplesPerSec &&
+                        current_.format.nChannels==audio.format.nChannels) {
+                        lead_=std::move(current_);
+                        XAUDIO2_BUFFER tail{};
+                        tail.Flags=XAUDIO2_END_OF_STREAM;
+                        tail.AudioBytes=UINT32((audio.Frames()-offset)*audio.format.nBlockAlign);
+                        tail.pAudioData=reinterpret_cast<const BYTE*>(audio.samples.data()+offset*audio.format.nChannels);
+                        if(FAILED(voice_->SubmitSourceBuffer(&tail))) DestroyVoice();
+                    } else DestroyVoice();
+                }
+                partial_=false;
                 current_ = std::move(audio);
                 queue_[track_].duration = Duration();
                 StartVoice();
@@ -530,11 +591,12 @@ namespace star
         {
             XAUDIO2_VOICE_STATE state{};
             voice_->GetState(&state);
-            ended = state.BuffersQueued == 0;
+            if (state.BuffersQueued<2 && !lead_.samples.empty()) lead_={};
+            ended = !partial_ && state.BuffersQueued == 0;
             position_ = ended ? Duration() : std::min(Duration(), float(firstFrame_ + state.SamplesPlayed) /
                 current_.format.nSamplesPerSec);
         }
-        else ended = playing_ && Duration() > 0.0f && position_ >= Duration();
+        else ended = playing_ && !partial_ && Duration() > 0.0f && position_ >= Duration();
 
         if (ended && !scrubbing)
         {

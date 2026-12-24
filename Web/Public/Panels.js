@@ -129,19 +129,27 @@ export class Panels {
 
   // The guide temporarily uses the original composition. Retain the user's
   // chosen dock offsets across page swaps, hiding, resizing and recording.
-  position(host, height = host.offsetHeight) {
+  position(host) {
     const item = this.items.get(host);
     const {main, chrome, music, zone, chillzone} = this.scene;
-    if (host === this.scene.games.root) {
+    // The home pages define the anchor. Reserve the full settings and music
+    // height even when a short search result is currently visible.
+    let homeHeight = host === this.flight ? 452 : 507;
+    let height = Math.max(540, host.offsetHeight);
+    if (host === zone) {
+      // The room can extend below its controls to fit messages or video.
+      homeHeight = height = Math.min(648, 648 * zone.clientWidth / 434, zone.clientHeight);
+    } else if (host === this.scene.games.root) {
       // Anchor the search field and the portal row to the full inspection
-      // height even when the much shorter library or results are showing.
-      height = Math.min(784, chrome.clientHeight - 32);
+      // height even when shorter search results are showing.
+      homeHeight = height = Math.min(784, chrome.clientHeight - 32);
       if (item.height !== height) {
         item.height = height;
         host.style.setProperty("--deck", height + "px");
       }
     }
-    const touring = chrome.inert;
+    // Game fades also disable input, but must keep the original dock positions.
+    const touring = this.scene.guide && !this.scene.guide.hidden && !this.scene.tour.menusOnly;
     if (this.drag?.item === item && (touring || host.inert || item.button.closest("[inert],[hidden]"))) this.end(true);
     const half = chrome.clientWidth / 2;
     const left = host === this.flight;
@@ -153,7 +161,7 @@ export class Panels {
     let maxY = Math.max(0, chrome.clientHeight - top - height - 12);
     // Keep the full menu below the title bar in a short window.
     const homeX = touring ? 0 : minX;
-    const homeY = touring ? 0 : clamp((main.clientHeight - height) / 2 - chrome.offsetTop - top,maxY);
+    const homeY = touring ? 0 : clamp((main.clientHeight - homeHeight) / 2 - chrome.offsetTop - top,maxY);
     let dx = homeX + (touring ? 0 : item.x);
     let dy = clamp(homeY + (touring ? 0 : item.y),maxY);
     const grid = !zone.hidden && chillzone.room.limit>1 &&
@@ -162,12 +170,13 @@ export class Panels {
       const gap = zone.offsetLeft - this.flight.offsetLeft - this.flight.offsetWidth;
       if (gap>=425) maxX = Math.min(maxX,Math.floor((gap-425)/2));
     }
-    // Let short pages pass above the electron. At its side a panel can
+    // Leave clearance above the electron. At its side a panel can
     // slide along the orbit, then along the wider playback controls.
     const bottom = top + height + 10;
     const orbit = music.orbit;
+    const xLimit = width => Math.max(0, half - edge - width/2 - 9);
     const restrict = (width,y) => {
-      const xStop = Math.max(0, half - edge - width/2 - 9);
+      const xStop = xLimit(width);
       if (dx>xStop && bottom<=y) maxY=Math.min(maxY,y-bottom);
       if (bottom+dy>y) maxX=Math.min(maxX,xStop);
     };
@@ -201,6 +210,13 @@ export class Panels {
     if (item.offset!==offset) {
       item.offset=offset;
       host.style.translate=offset;
+    }
+    if (host === zone) {
+      // Grow below a dragged header, stopping before playback or the edge.
+      let end = chrome.clientHeight - 12;
+      if (dx > xLimit(orbit.offsetWidth)) end = Math.min(end, y-10);
+      if (dx > xLimit(music.scrubber.offsetWidth)) end = Math.min(end, y+orbit.offsetHeight-10);
+      return Math.min(zone.clientHeight, end-top-Math.round(dy));
     }
   }
 

@@ -53,6 +53,30 @@ function separator(ctx, x, y, width) {
   ctx.fillRect(x, y - .5, width, 1);
 }
 
+// Long local names need the same stroke width as short ones. Keep both
+// ends so variants stay distinguishable, and remeasure only on a change.
+const fittedTitles=new WeakMap();
+function titleInk(ctx,node,width) {
+  const source=node.textContent, font=ctx.font;
+  const cached=fittedTitles.get(node);
+  if(cached && cached.source===source && cached.font===font && cached.width===width) return cached.value;
+  let value=source;
+  if(ctx.measureText(source).width>width) {
+    const letters=Array.from(source);
+    let low=0, high=letters.length;
+    value="…";
+    while(low+1<high) {
+      const count=(low+high)>>1;
+      const tail=Math.min(5,Math.floor(count/3));
+      const candidate=letters.slice(0,count-tail).join("")+"…"+(tail?letters.slice(-tail).join(""):"");
+      if(ctx.measureText(candidate).width<=width) {low=count;value=candidate;}
+      else high=count;
+    }
+  }
+  fittedTitles.set(node,{source,font,width,value});
+  return value;
+}
+
 function text(ctx, node, color, thickness = 2) {
   const bounds = box(node);
   if (!bounds.width || !bounds.height) return;
@@ -64,7 +88,8 @@ function text(ctx, node, color, thickness = 2) {
   const right = bounds.right - parseFloat(style.paddingRight);
   ctx.textAlign = style.textAlign === "center" || style.textAlign === "right" ? style.textAlign : "left";
   const x = ctx.textAlign === "center" ? (left + right) * .5 : ctx.textAlign === "right" ? right : left;
-  outlinedText(ctx, node.textContent, x, bounds.y + bounds.height * .5, right - left + 2, thickness);
+  const value=node.classList.contains("track-title") ? titleInk(ctx,node,right-left) : node.textContent;
+  outlinedText(ctx, value, x, bounds.y + bounds.height * .5, right - left + 2, thickness);
 }
 
 export function drawMark(ctx, { x, y, width }, time, accent = "#9cdcff") {
@@ -355,6 +380,8 @@ const symbols=Object.fromEntries(Object.entries({
   cancel:"M-5 -5L5 5M-5 5L5 -5",
   impact:"M-9 -2A7 7 0 1 0 2 9M-2 -6V-1M-2 6V11M-11 3H-6M2 3H7M-2 3L8 -7",
   return:"M-10 0H6Q11 0 11 5Q11 9 6 9H1M-4 -6L-10 0L-4 6",
+  open:"M6 -2A8 8 0 1 1 -10 -2A8 8 0 1 1 6 -2ZM4 4L10 10M-6 -3L-2 -6L2 -3L0 2L-5 1Z",
+  library:"M0 -6Q-5 -10 -10 -8V6Q-5 4 0 8Q5 4 10 6V-8Q5 -10 0 -6V8",
   launch:"M-5 1Q-1 -9 10 -10Q10 1 0 5ZM-4 -2L-10 -1L-12 3L-5 1M3 4L1 10L-3 12L0 5M5 -4A1.8 1.8 0 1 1 1.4 -4A1.8 1.8 0 1 1 5 -4"
 }).map(([name,d])=>[name,new Path2D(d)]));
 
@@ -410,6 +437,10 @@ function inspectionAction(ctx,button,time,opacity) {
     glint(ctx,-2+d,3-d,"#ffba74");
   } else if(kind==="return"){
     dot(ctx,7-15*((time*.6)%1),0,1.35,ink);
+  } else if(kind==="open"){
+    dot(ctx,-2+8*Math.cos(angle),-2+8*Math.sin(angle),1.4,ink);
+  } else if(kind==="library"){
+    dot(ctx,0,1+6*Math.sin(angle*2),1.25,ink);
   }
   ctx.restore();
   focus(ctx,button,13);
@@ -418,7 +449,15 @@ function inspectionAction(ctx,button,time,opacity) {
 // The same mask is sampled into particles for the records, symbols and type.
 const albumInk=["#72eaff","#c39bff","#ffb878","#70f4c0"];
 const librarySymbols=Object.fromEntries(Object.entries({
+  songBack:"M3 -6L-3 0L3 6",songNext:"M-3 -6L3 0L-3 6",
+  now:"M0 -5.3A5.3 5.3 0 1 1 0 5.3A5.3 5.3 0 1 1 0 -5.3M0 -8V-4M0 4V8M-8 0H-4M4 0H8",
   download:"M0 -7V3M-4 -1L0 3L4 -1M-6 3V6H6V3",
+  movie:"M-7 -5H2V5H-7ZM2 -1L7 -4V4L2 1",
+  still:"M-7 -4H-3L-2 -6H2L3 -4H7V6H-7ZM3 1A3 3 0 1 1 -3 1A3 3 0 1 1 3 1",
+  menus:"M-7 -5H7V5H-7ZM-3 -5V5M3 -5V5",
+  tour:"M-6 6L0 -7L6 6L0 3ZM0 -2V2",
+  electron:"M-6 -4C-3 -8 9 2 6 5S-9 0 -6 -4ZM-6 5C-9 2 3 -8 6 -4S-3 8 -6 5Z",
+  burst:"M0 -7V-4M0 4V7M-7 0H-4M4 0H7M-5 -5L-3 -3M3 3L5 5M5 -5L3 -3M-3 3L-5 5",
   add:"M-5 0H5M0 -5V5",check:"M-6 0L-2 4L6 -5",
   confirm:"M-6 -4L0 -7L6 -4V0Q6 4 0 7Q-6 4 -6 0ZM-3 0L-1 2L3 -2",
   back:"M6 0H-6M-1 -5L-6 0L-1 5",
@@ -435,6 +474,7 @@ const librarySymbols=Object.fromEntries(Object.entries({
 }).map(([name,d])=>[name,new Path2D(d)]));
 
 function record(ctx,cx,cy,album,time,scale) {
+  album%=albumInk.length;
   const accent=albumInk[album];
   ctx.save();
   ctx.translate(cx,cy);
@@ -475,9 +515,10 @@ function libraryButton(ctx,button,time,opacity) {
   const {x,y,width:w,height:h}=box(button);
   const {library:kind,album,number,symbol}=button.dataset;
   const hot=button.matches(":enabled:is(:hover,:focus-visible)");
-  const live=kind==="playing" || kind==="now";
-  const active=hot || live || button.getAttribute("aria-pressed")==="true" || symbol==="busy" || symbol==="confirm";
-  const base=albumInk[album] || (kind==="remove"?"#ffa499":kind==="folder"?"#baa8ff":cyan);
+  const live=kind==="playing";
+  const selected=button.getAttribute("aria-pressed")==="true";
+  const active=hot || live || selected || symbol==="busy" || symbol==="confirm";
+  const base=albumInk[Number(album)%albumInk.length] || (kind==="remove"?"#ffa499":kind==="folder"?"#baa8ff":cyan);
   const accent=active?"#ffdb93":symbol==="check"?"#83f5c5":base;
   const cy=y+h/2+Number(button.matches(":active"));
   const small=w<62;
@@ -486,6 +527,10 @@ function libraryButton(ctx,button,time,opacity) {
   rounded(ctx,x+.5,y+.5,w-1,h-1,9,"#050d2287",null,opacity);
   rounded(ctx,x+.5,y+.5,w-1,h-1,9,fill,accent+(active?"be":"4c"),opacity);
   ctx.lineJoin=ctx.lineCap="round";
+  if((kind==="still" || kind==="movie") && selected) {
+    dot(ctx,x+w-15,cy,7.5,"#ffd78530");
+    line(ctx,accent,1.65,[x+w-19,cy],[x+w-16,cy+3],[x+w-11,cy-3]);
+  }
   if(kind==="album") {
     record(ctx,x+23,cy,Number(album),time,1);
     line(ctx,accent,1.35,[x+w-10,cy-3],[x+w-7,cy],[x+w-10,cy+3]);
@@ -505,8 +550,11 @@ function libraryButton(ctx,button,time,opacity) {
       ctx.fillStyle=accent;
       outlinedText(ctx,number,x+14,cy,22,2);
     }
-    const cx=kind==="pack"?x+w/2:number?x+w-15:x+(small?9:13);
-    ctx.translate(cx,kind==="pack"?cy-9:cy);
+    const above=kind==="pack" || button.parentElement.classList.contains("queue-actions");
+    const arrow=kind==="songBack" || kind==="songNext";
+    const cx=above || arrow?x+w/2:number?x+w-15:x+(small?9:13);
+    ctx.translate(cx,above?cy-9:cy);
+    if(arrow && hot) ctx.translate((kind==="songBack"?-1:1)*1.5*Math.sin(time*4),0);
     if(symbol==="busy") {
       for(let i=0;i<12;i++){
         const a=time*4-i*.48;
@@ -514,9 +562,8 @@ function libraryButton(ctx,button,time,opacity) {
         dot(ctx,6*Math.cos(a),6*Math.sin(a),1.05,accent);
       }
     } else {
-      const path=kind==="now" ? symbols[button.closest(".tools").dataset.playing==="yes"?"pause":"resume"] :
-        librarySymbols[symbol||kind] || symbols[kind];
-      const size=kind==="pack"?1.14:small?.74:kind==="restore"?.72:.9;
+      const path=librarySymbols[symbol||kind] || symbols[kind];
+      const size=kind==="pack"?1.14:above || arrow?1:small?.74:kind==="restore"?.72:.9;
       ctx.scale(size,size);
       ctx.strokeStyle="#020811f2";
       ctx.lineWidth=3.5;
@@ -524,8 +571,10 @@ function libraryButton(ctx,button,time,opacity) {
       ctx.strokeStyle=accent;
       ctx.lineWidth=1.55;
       ctx.stroke(path);
-      if(symbol==="download") dot(ctx,0,-7+10*((time*.68)%1),1.18,ink);
-      else if(hot) dot(ctx,8*Math.cos(time*2),8*Math.sin(time*2),1.02,ink);
+      if(symbol==="download" && !button.disabled) dot(ctx,0,-7+10*((time*.68)%1),1.18,ink);
+      else if(kind==="now") dot(ctx,0,0,1.15+.3*Math.cos(time*3),ink);
+      else if(hot || selected)
+        dot(ctx,8*Math.cos(time*2),8*Math.sin(time*2),1.02,ink);
     }
   }
   ctx.restore();
@@ -877,7 +926,7 @@ export class ParticleInterface {
   }
 
   revealRight() {
-    document.body.scrollTo(document.body.scrollWidth,0);
+    document.body.scrollTo(document.body.scrollWidth,document.body.scrollTop);
   }
 
   select(menu, reduced) {
@@ -927,10 +976,16 @@ export class ParticleInterface {
     // mid-flight must not change its dock, path or speed.
     const pace = this.music.settings.portalSpeed;
     const instant = reduced || !pace || this.chrome.hidden;
-    let elapsed = instant ? 2 : transfer.elapsed + dt * pace / 440;
-    if (next === "games" && !folded && !instant) elapsed = Math.min(.999, elapsed);
+    // Long GPU frames or background tabs cannot spend the whole remaining
+    // animation in one step. Cross the aperture on a frame of its own.
+    let elapsed = instant ? 2 : transfer.elapsed + Math.min(1/12, dt * pace / 440);
+    if (!instant && next === "games" && !this.games.active && globalThis.puvDesktop)
+      elapsed = folded ? 1 : 0;
     if (elapsed >= 1) {
-      if (this.menu !== next) this.swap(next);
+      if (this.menu !== next) {
+        this.swap(next);
+        if (!instant) elapsed = 1;
+      }
       // The title and the rock leave the same point on the same frame.
       // Keep that point closed while first-use shaders and grains prepare.
       if (next === "games" && this.games.preview && !rockReady && !instant) elapsed = 1;
@@ -965,6 +1020,22 @@ export class ParticleInterface {
     const position = target + (previous - target) * Math.exp(-18 * dt);
     this.positions.set(element, position);
     return position;
+  }
+
+  // Lay out the first Games page and rasterize its glyphs in the existing
+  // offscreen mask. The live menu selection, scroll and focus never change.
+  warmGames(opacity) {
+    const panel = this.games.root;
+    if (!panel.hidden || this.chrome.hidden || this.menu !== "universe") return;
+    this.context.save();
+    panel.hidden = false;
+    try {
+      this.panels.position(panel);
+      this.panel(panel, Infinity, null, opacity, 0);
+    } finally {
+      panel.hidden = true;
+      this.context.restore();
+    }
   }
 
   draw(width, height, time, dt, reduced, orbits, flight, opacity) {
@@ -1004,14 +1075,15 @@ export class ParticleInterface {
       ctx.rect(0, clip.y, this.main.clientWidth, clip.height);
       ctx.clip();
       const flightPanel=this.main.querySelector("#flight");
-      const touring=this.guide && !this.guide.hidden;
+      const touring=this.guide && !this.guide.hidden && !this.tour.menusOnly;
       const speed=this.music.settings.portalSpeed;
       let roomFrame;
       if (visible(this.zone)) {
-        roomFrame=this.chillzone.prepare(this.zone.clientWidth,this.zone.clientHeight,time,{
+        const roomHeight=this.panels.position(this.zone);
+        roomFrame=this.chillzone.prepare(this.zone.clientWidth,roomHeight,time,{
           speed:touring && speed ? Math.max(1,speed) : speed, animate:!reduced, pagePortals:true
         });
-        this.panels.position(this.zone,roomFrame.h*roomFrame.scale);
+        roomFrame.height=this.zone.clientHeight; // The floating grid uses the whole stage.
       } else if (this.games.active) {
         this.panels.position(this.games.root);
       } else if (this.transition) this.panels.position(this.universe);
@@ -1048,7 +1120,7 @@ export class ParticleInterface {
         }
         if (!touring) this.panels.paint(ctx,this.zone,opacity,reduced?0:time);
       }
-      if (!globalThis.puvDesktop) this.drawMusic(reduced);
+      if (!globalThis.puvDesktop && this.tour?.clip?.job?.electron!==false) this.drawMusic(reduced);
       ctx.restore();
     }
     if (!this.tour?.recording) for (const element of this.main.querySelectorAll(".toast:not(#error)")) {
@@ -1062,30 +1134,31 @@ export class ParticleInterface {
       for (const node of element.querySelectorAll("[data-particles]")) text(ctx, node);
     }
     if(this.guide && !this.guide.hidden) {
-      const card=this.guide,b=box(card);
-      // In an exported clip the guide ends directly below its progress bar.
-      const recording = this.tour.recording;
-      const rail=box(this.tour.track);
-      const height = recording ? rail.bottom - b.top + 15 : b.height;
-      rounded(ctx,b.x,b.y,b.width,height,16,"#071426f5",null,Math.min(.99,opacity+.38));
-      smoke(ctx,b.x,b.y,b.width,height,reduced?0:time,143);
-      rounded(ctx,b.x,b.y,b.width,height,16,null,"#92e9ff70");
-      text(ctx,card.firstChild,cyan,2.4);
-      const help=card.children[1], area=box(help);
-      ctx.font='540 12px Oxanium,"Segoe UI",sans-serif';
-      ctx.textAlign="left";ctx.textBaseline="middle";
-      ctx.fillStyle=ink;
-      let y=area.y+8, line="";
-      for(const word of help.textContent.split(" ")) {
-        if(ctx.measureText(line+word).width>area.width) {
-          outlinedText(ctx,line,area.x,y);line="";y+=16;
+      const card=this.guide, recording=this.tour.recording;
+      if(!this.tour.menusOnly) {
+        // In an exported clip the guide ends directly below its progress bar.
+        const b=box(card), rail=box(this.tour.track);
+        const height = recording ? rail.bottom - b.top + 15 : b.height;
+        rounded(ctx,b.x,b.y,b.width,height,16,"#071426f5",null,Math.min(.99,opacity+.38));
+        smoke(ctx,b.x,b.y,b.width,height,reduced?0:time,143);
+        rounded(ctx,b.x,b.y,b.width,height,16,null,"#92e9ff70");
+        text(ctx,card.firstChild,cyan,2.4);
+        const help=card.children[1], area=box(help);
+        ctx.font='540 12px Oxanium,"Segoe UI",sans-serif';
+        ctx.textAlign="left";ctx.textBaseline="middle";
+        ctx.fillStyle=ink;
+        let y=area.y+8, line="";
+        for(const word of help.textContent.split(" ")) {
+          if(ctx.measureText(line+word).width>area.width) {
+            outlinedText(ctx,line,area.x,y);line="";y+=16;
+          }
+          line+=word+" ";
         }
-        line+=word+" ";
+        outlinedText(ctx,line,area.x,y);
+        rounded(ctx,rail.x,rail.y,rail.width,rail.height,1,"#a4b3ce44");
+        const fill=rail.width*this.tour.progress;
+        if(fill>1) rounded(ctx,rail.x,rail.y,fill,rail.height,1,cyan);
       }
-      outlinedText(ctx,line,area.x,y);
-      rounded(ctx,rail.x,rail.y,rail.width,rail.height,1,"#a4b3ce44");
-      const fill=rail.width*this.tour.progress;
-      if(fill>1) rounded(ctx,rail.x,rail.y,fill,rail.height,1,cyan);
       for(const button of card.querySelectorAll("button")) {
         if (!visible(button)) continue;
         panelButton(ctx,button,.9);
@@ -1113,9 +1186,10 @@ export class ParticleInterface {
     if (!this.electronFrame) this.electronFrame = music.orbitFrame(reduced);
     const cx = orbit.x + orbit.width / 2;
     const status = music.updateControls();
+    const recorded = this.tour?.clip?.songProgress;
 
     for (const button of music.host.querySelectorAll("button")) {
-      const bounds = box(button), icon = button.dataset.icon;
+      const bounds = box(button), icon = recorded!=null && button===music.playButton ? "pause" : button.dataset.icon;
       const active = button.matches(":hover,:focus-visible");
       const x = icon === "repeat" ? bounds.x + 12 : bounds.x + bounds.width / 2;
       const y = bounds.y + bounds.height / 2;
@@ -1153,8 +1227,9 @@ export class ParticleInterface {
       const left = rail.x + 4, right = rail.right - 4;
       line(ctx, "#061120e6", 4, [left, y], [right, y]);
       line(ctx, "#526b8b", 1.6, [left, y], [right, y]);
-      if (!control.disabled) {
-        const thumb = left + (right - left) * control.valueAsNumber / Number(control.max);
+      const progress=control===music.scrubber ? recorded : null;
+      if (!control.disabled || progress!=null) {
+        const thumb = left + (right - left) * (progress ?? control.valueAsNumber / Number(control.max));
         line(ctx, cyan, 1.8, [left, y], [thumb, y]);
         const hot = control.matches(":hover,:focus-visible");
         dot(ctx, thumb, y, hot ? 4.4 : 3.3, "#142643");
@@ -1162,7 +1237,7 @@ export class ParticleInterface {
         if (control.matches(":focus-visible")) rounded(ctx,thumb-6.5,y-6.5,13,13,6.5,null,cyan);
       }
     }
-    if (status) {
+    if (status && !this.tour?.recording) {
       ctx.font = "600 11.5px Oxanium, monospace";
       ctx.textBaseline = "middle";
       ctx.textAlign = "center";
@@ -1246,7 +1321,8 @@ export class ParticleInterface {
     }
     for (const control of panel.querySelectorAll(".slider")) slider(ctx, control, opacity);
     for (const button of panel.querySelectorAll(".panel-button")) {
-      if (panel===this.games.root && this.games.inspect.contains(button)) inspectionAction(ctx,button,time,opacity);
+      if (panel===this.games.root && (this.games.inspect.contains(button) || this.games.library.contains(button)))
+        inspectionAction(ctx,button,time,opacity);
       else if(button.dataset.library) libraryButton(ctx,button,time,opacity);
       else panelButton(ctx,button,opacity);
     }

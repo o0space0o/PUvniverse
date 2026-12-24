@@ -27,11 +27,15 @@ namespace star
         case 410: return Glyph::plus;
         case 411: return Glyph::shuffle;
         case 415: case kGameReset: return Glyph::reset;
-        case 417: return music_.Playing() ? Glyph::equalizer : Glyph::note;
+        case 417: return Glyph::target;
         case 421: return Glyph::duplicate;
         case 451: return Glyph::note;
         case 453: return Glyph::wave;
-        case 458: return Glyph::camera;
+        case showMenus: return Glyph::layers;
+        case runGuide: return Glyph::play;
+        case previewVideos: return Glyph::play;
+        case generatePreviews: return Glyph::star;
+        case previewImages: case 458: return Glyph::camera;
         case 461: return Glyph::target;
         case kGameSelect: return Glyph::layers;
         case kAsteroidRotate: return asteroid_.rotating ? Glyph::pause : Glyph::reset;

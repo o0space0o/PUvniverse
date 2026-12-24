@@ -1,6 +1,8 @@
-import { cpSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { segmentMusic } from "./Music segments.mjs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { readCatalog } from "./Public/Catalog.js";
 
+// Refuse invalid release metadata before changing any generated files.
+const albums=await readCatalog(new Response(readFileSync(new URL("../Shared/Albums.json",import.meta.url))));
 const publicShared = new URL("Public/Shared/", import.meta.url);
 mkdirSync(publicShared, { recursive: true });
 cpSync(new URL("../Shared/Third-party%20notices.txt", import.meta.url), new URL("Third-party%20notices.txt", publicShared));
@@ -19,36 +21,25 @@ for (const name of ["Expansion", "Asteroid", "Asteroid light", "Black hole", "Bi
     "export default " + JSON.stringify(source) + ";\n");
 }
 
-// Windows embeds the originals. Publish only short, seekable sections here.
-const rows = readFileSync(new URL("../Shared/Music%20tracks.inc", import.meta.url), "utf8").trim().split(/\r?\n/);
-const playlist = [], retired = {}, keys = new Set();
-const audio = new URL("Audio/", publicShared);
-const streams = {}, assets = new Set();
-mkdirSync(audio, { recursive: true });
+// Legacy playlists may refer to a song by its former numbered ID.
+// Keep the digest lookup but publish no music files with the app.
+const retired = {};
+const rows = readFileSync(new URL("../Shared/Music%20tracks.inc",import.meta.url),"utf8").trim().split(/\r?\n/);
 for (const row of rows) {
+  if(!row || row.startsWith("//")) continue;
   const old = /^PUV_RETIRED\("(song\d+)", "([0-9a-f]{64})"\)$/.exec(row);
-  const entry = /^PUV_TRACK\(\w+, "(song\d+)", "([^"]+)", "Media\/([^"\/\\]+\.mp3)", (\d+)\)$/.exec(row);
-  const key = (entry ?? old)?.[1];
-  if (!key || keys.has(key) || entry?.[3].startsWith(".")) throw new Error("Invalid music track: " + row);
-  keys.add(key);
-  if (old) { retired[key] = old[2]; continue; }
-  const [, , title, file, ms] = entry;
-  const bytes = readFileSync(new URL("../Media/" + encodeURIComponent(file), import.meta.url));
-  const { duration, stream } = segmentMusic(bytes, file, Number(ms), audio, assets);
-  streams[key] = stream;
-  playlist.push({ key, title, file, duration });
+  if (!old || retired[old[1]]) throw new Error("Invalid legacy music track: " + row);
+  retired[old[1]] = old[2];
 }
-// Remove only obsolete generated parts and pre-streaming build copies.
-for (const folder of [publicShared, audio]) {
-  for (const file of readdirSync(folder, { withFileTypes: true })) {
-    if (file.isFile() && file.name.endsWith(".mp3") && !assets.has(file.name))
-      unlinkSync(new URL(encodeURIComponent(file.name), folder));
-  }
+writeFileSync(new URL("Music tracks.js",publicShared),"export const retired = "+JSON.stringify(retired,null,2)+";\n");
+// Remove only generated sections from earlier local web builds.
+const audio = new URL("Audio/", publicShared);
+for (const folder of [publicShared,audio]) {
+  if(!existsSync(folder)) continue;
+  const files = readdirSync(folder,{withFileTypes:true});
+  for (const file of files) if (file.isFile() && /\.mp3$/i.test(file.name))
+    unlinkSync(new URL(encodeURIComponent(file.name),folder));
 }
-writeFileSync(new URL("Music tracks.js", publicShared),
-  "export const retired = " + JSON.stringify(retired, null, 2) + ";\n" +
-  "export const streams = " + JSON.stringify(streams) + ";\n" +
-  "export default " + JSON.stringify(playlist, null, 2) + ";\n");
 
 const controls = readFileSync(new URL("../Shared/Controls.inc", import.meta.url), "utf8")
   .trim().split(/\r?\n/).map(line => {
@@ -57,23 +48,7 @@ const controls = readFileSync(new URL("../Shared/Controls.inc", import.meta.url)
   });
 writeFileSync(new URL("Controls.js", publicShared), "export default " + JSON.stringify(controls, null, 2) + ";\n");
 
-// Share the verified byte ranges with Windows. Never unpack paths supplied by a ZIP.
-const albums=[];
-for (const line of readFileSync(new URL("../Shared/Music%20packs.inc",import.meta.url),"utf8").split(/\r?\n/)) {
-  if (!line || line.startsWith("//")) continue;
-  const [,kind,values]=/^PUV_(ALBUM|SONG|END)\((.*)\)$/.exec(line);
-  const fields=JSON.parse("["+values+"]");
-  if (kind==="ALBUM") {
-    const [title,file,size,digest]=fields;
-    albums.push({title,file,size,digest,adult:file==="24.12.26.zip",songs:[]});
-  } else if (kind==="SONG") {
-    const [title,size,ms,digest,offset]=fields;
-    const album=albums.at(-1),last=album.songs.at(-1);
-    if (offset<0 || size<=0 || offset+size>album.size || (last && last.offset+last.size>offset) ||
-        !/^[a-f0-9]{64}$/.test(digest)) throw Error("Invalid track range for "+title);
-    album.songs.push({title,size,ms,digest,offset});
-  } else if (!albums.at(-1).songs.length) throw Error("Empty music pack");
-}
+// Keep a small metadata snapshot so the library can open during a refresh.
 writeFileSync(new URL("Albums.js",publicShared),"export default "+JSON.stringify(albums,null,2)+";\n");
 
 const guide = readFileSync(new URL("../Shared/Guide.inc", import.meta.url), "utf8")

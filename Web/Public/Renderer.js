@@ -261,9 +261,18 @@ export class Renderer {
     this.cloudCenter = [0, 0, 0];
   }
 
+  checkSurface(width, height) {
+    const gl = this.gl;
+    if (this.retired || gl.isContextLost() || gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height)
+      throw new GraphicsMemoryError("Drawing surface unavailable at the requested size.");
+  }
+
   sceneTargets(width, height, scale) {
     const gl = this.gl;
     if (Math.max(width, height) > this.maxSide) throw Error("Drawing surface exceeds the device limit.");
+    // Canvas width/height can report the requested size even when the
+    // browser could only allocate a smaller on-screen or worker surface.
+    this.checkSurface(width, height);
     // A failed resize or 4K capture must also release earlier layers of this attempt.
     const layers = [];
     const allocate = (w, h) => {
@@ -299,8 +308,29 @@ export class Renderer {
 
   releaseTargets(targets) {
     if (!targets) return;
+    if (targets.stars && this.inspection?.fieldColor===targets.stars.texture)
+      this.inspection.freeField(this.gl);
     for (const layer of targets.layers) releaseLayer(this.gl, layer);
     targets.layers.length = 0;
+  }
+
+  // Only for terminal failures and completed export workers. Normal
+  // navigation and changes of detail retain their reusable GPU storage.
+  dispose() {
+    const gl = this.gl;
+    if (this.retired || gl.isContextLost()) return;
+    this.retired = true;
+    this.releaseTargets(this.targets);
+    this.targets = null;
+    if (this.inspection) {
+      this.inspection.release(gl);
+      this.inspection.trim(gl, 1);
+      this.inspection.evict(gl, 0);
+      this.inspection = null;
+    }
+    if (this.cloud) gl.deleteBuffer(this.cloud.buffer);
+    gl.deleteTexture(this.interfaceMask);
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 
   resize(scale, clip, pixelLimit = 3840 * 2160) {
@@ -744,30 +774,45 @@ export class Renderer {
     const deadline = performance.now() + 30000;
     try {
       for (;;) {
+        if (this.retired) throw Error("Graphics interrupted.");
         const status = gl.clientWaitSync(fence, 0, 0);
         if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) return;
         if (status === gl.WAIT_FAILED || gl.isContextLost() || performance.now() >= deadline)
           throw Error("The graphics device did not finish preparing.");
         await new Promise(resolve => setTimeout(resolve, 12));
       }
-    } finally { gl.deleteSync(fence); }
+    } finally { if (!this.retired) gl.deleteSync(fence); }
   }
 
   async preload(models) {
     const gl = this.gl;
     const inspection = this.prepareInspection();
     const deadline = performance.now() + 60000;
-    while (!inspection.ready(gl)) {
+    while (!this.retired && !inspection.ready(gl)) {
       if (gl.isContextLost() || performance.now() >= deadline) throw Error("Asteroid programs did not finish linking.");
       await new Promise(resolve => setTimeout(resolve, 24));
     }
-    try {
-      await inspection.preload(this, target, models, () => this.waitForGPU());
-    } catch (error) {
-      // The reported device tier is only a starting budget. If the driver
-      // rejects extra storage, keep a single full-resolution body.
-      if (models <= 1 || gl.isContextLost() || !/storage|memory|unavailable/i.test(error.message)) throw error;
-      await inspection.preload(this, target, 1, () => this.waitForGPU());
+    if (this.retired) throw Error("Graphics interrupted.");
+    // Warm the actual point/blend pipeline while the startup mask is live.
+    // Zero gain leaves the displayed frame untouched, including on restore.
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.bindVertexArray(this.empty);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D,this.interfaceMask);
+    this.fixedViews ??= new Float32Array(48);
+    this.drawTravel({x:0,y:0,width:16,height:16,xEnd:8,yEnd:8,progress:.25,zone:2},1,0);
+    gl.activeTexture(gl.TEXTURE0);
+    // Try the preferred cache once, then keep one full-resolution body.
+    // The host can reduce scene allocation if even that does not fit.
+    for (const capacity of models > 1 ? [models, 1] : [1]) {
+      try {
+        await inspection.preload(this, target, capacity, () => this.waitForGPU());
+        return;
+      } catch (error) {
+        if (this.retired || gl.isContextLost() ||
+            !(error instanceof GraphicsMemoryError || /storage|memory|unavailable/i.test(error.message))) throw error;
+        if (capacity === 1) throw new GraphicsMemoryError(error.message);
+      }
     }
   }
 
@@ -775,6 +820,8 @@ export class Renderer {
     const gl = this.gl;
     const { final } = this.programs;
     const { width, height, scene, up } = this.targets;
+    const opening=capture?.clip.opening;
+    if (opening!=null) destination=this.targets.stars;
     const pose = scale > 0 && !destination && !capture && this.asteroid;
     const play = pose && this.play;
     let rock = null, trailing = false;
@@ -785,6 +832,7 @@ export class Renderer {
         if (pose[2]>0) rock = inspection.render(this,pose,target,play,trailing,settings.exposure,scale);
       } catch (error) {
         this.inspection?.release(gl);
+        this.inspection?.freeField(gl);
         if (!this.inspection?.draw) this.inspection = null;
         this.asteroidError = error;
       }
@@ -909,10 +957,18 @@ export class Renderer {
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (panel) gl.disable(gl.SCISSOR_TEST);
-    // Capture before adding the local cancel button. Only this small part of
-    // the preview needs a second pass. Guide pages settle before recording.
+    if (travel) this.drawTravel(travel, scale);
+    for (const p of portals) if (p?.progress) this.drawTravel(p, scale);
+    // Keep particle transitions in the export. Restore only the local
+    // cancel button after copying the complete scene into the encoder.
     if (capture) {
+      if (opening!=null) this.drawOpening(opening);
       capture.clip.write(this.canvas);
+      if (opening!=null) {
+        this.pass(final,null,[scene,up[0]]);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D,this.interfaceMask);
+      } else gl.useProgram(final.object);
       gl.uniform4f(final.uniform.menuBounds, 0, 0, 0, 0);
       gl.enable(gl.SCISSOR_TEST);
       gl.scissor(Math.floor(omit.x*scale), Math.floor(height-(omit.y+omit.height)*scale),
@@ -920,16 +976,14 @@ export class Renderer {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.disable(gl.SCISSOR_TEST);
     }
-    if (travel) this.drawTravel(travel, scale);
-    for (const p of portals) if (p?.progress) this.drawTravel(p, scale);
   }
 
-  drawTravel(menu, scale) {
+  drawTravel(menu, scale, gain = this.layerGain ?? 1) {
     const gl = this.gl;
     const { object, uniform } = this.travel;
     gl.useProgram(object);
     gl.uniform1i(uniform.mask, 2);
-    gl.uniform1f(uniform.layerGain, this.layerGain ?? 1);
+    gl.uniform1f(uniform.layerGain, gain);
     gl.uniform4fv(uniform.fixedViews,this.fixedViews);
     gl.uniform4f(uniform.surface, this.canvas.width, this.canvas.height, scale, menu.progress);
     const step = Math.max(1, scale);
@@ -945,17 +999,19 @@ export class Renderer {
   async still(camera, universe, time, settings) {
     const width = 3840;
     const height = 2160;
+    if (Math.max(width, height) > this.maxSide) throw Error("4K drawing surface unavailable");
     this.releaseTargets(this.targets);
     this.targets = null;
     try {
-      this.targets = this.sceneTargets(width, height, 1);
       resizeCanvas(this.canvas, width, height);
+      this.targets = this.sceneTargets(width, height, 1);
       this.draw(camera, universe, time, settings, true);
       this.present(time, settings);
-      const blob = new Promise((resolve) => this.canvas.toBlob(resolve, "image/png"));
-      return await blob;
+      const blob = await new Promise((resolve) => this.canvas.toBlob(resolve, "image/png"));
+      this.checkSurface(width, height);
+      return blob;
     } finally {
-      this.releaseTargets(this.targets);
+      if (!this.retired) this.releaseTargets(this.targets);
       this.targets = null;
     }
   }

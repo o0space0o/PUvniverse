@@ -43,7 +43,7 @@ namespace star
             const std::array<float, 16>& electronFrame, float opacity);
         bool AsteroidUnavailable() const { return asteroid_.unavailable; }
         void CaptureFrame();
-        std::wstring GameLight();
+        std::wstring GameLight(bool opening);
         void DrawExpansion(float progress, bool quiet=false, float chargeTime=0, bool capture=true);
         bool EnableInterface(std::wstring& error);
         void SetMenuLighting(ID3D11ShaderResourceView* light, ID3D11ShaderResourceView* sky, float gain);
@@ -108,6 +108,7 @@ namespace star
         Microsoft::WRL::ComPtr<ID3D11PixelShader> finalPS_;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> particleInterfacePS_;
         Microsoft::WRL::ComPtr<ID3D11VertexShader> menuVS_;
+        bool menuWarmed_ = false;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> menuPS_;
         Microsoft::WRL::ComPtr<ID3D11VertexShader> expansionFieldVS_;
         Microsoft::WRL::ComPtr<ID3D11VertexShader> expansionVS_;

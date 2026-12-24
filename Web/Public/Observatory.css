@@ -21,6 +21,11 @@ body { margin: 0; height: 100dvh; overflow: auto; scrollbar-width: none; overscr
 body::-webkit-scrollbar { display: none; }
 button, input, a { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent; }
 button { cursor: pointer; }
+/* Keep the particle aim and an active drag in control of their own pointer. */
+html[data-busy], html[data-busy] body, html[data-busy] #observatory,
+html[data-busy] #observatory *:not(.playing #field, #field:active, #asteroid-stage:active, .move-grip.held) {
+  cursor: progress !important;
+}
 a { text-decoration: none; }
 [hidden] { display: none !important; }
 
@@ -271,7 +276,11 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 }
 #games .panel-button { width:100%; height:34px; padding:0; font-size:12px; }
 #games .portals { right:17px; }
-#game-results { gap:5px; }
+#game-results {
+  gap:5px;
+  max-height:calc(var(--deck) - var(--head) - var(--foot) - 2px);
+  grid-auto-rows:minmax(0,29px);
+}
 #observatory.playing #field { cursor:none; }
 #observatory.playing #field:active { cursor:none; }
 #game-flight.toast {
@@ -309,14 +318,16 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
   #game-flight button { padding:0 6px; min-width:0; }
   #game-score { font-size:11px; margin-right:1px; }
 }
-#game-results button.panel-button { height:29px; }
-#game-library button.panel-button { height:76px; font-size:14px; color:#98eaff; }
-#asteroid-controls, #game-settings {
+#game-results button.panel-button { height:100%; }
+.game-instructions { display:grid; gap:7px; color:var(--soft); text-align:center; font-size:11.5px; }
+.game-instructions span:first-child { color:#b6e4ff; font-size:13px; font-weight:600; }
+#game-library, #asteroid-controls, #game-settings {
   display:grid;
   grid-template-columns:minmax(0,1fr);
   height:var(--controls);
   align-content:space-between;
 }
+#game-library { align-content:center; row-gap:clamp(16px, 4dvh, 34px); }
 .asteroid-quality-header { display:flex; align-items:center; justify-content:space-between; color:var(--soft); }
 .asteroid-quality-header .toggle { width:auto; gap:9px; font-size:11.5px; }
 @media (max-height:759px) {
@@ -352,15 +363,16 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 #asteroid-index { color:var(--soft); font-size:11px; }
 #asteroid-help { display:block; height:20px; font-size:11.5px; color:#acbfdc; }
 .asteroid-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-#asteroid-controls .asteroid-actions button {
+.asteroid-actions button:only-child { grid-column:1/-1; }
+:is(#game-library,#asteroid-controls) .asteroid-actions button {
   flex-direction:column; justify-content:flex-end; padding:0 0 3px;
   height:clamp(49px,6.7dvh,57px); min-width:0; font-weight:580; letter-spacing:.25px;
 }
-#asteroid-controls .asteroid-actions span { height:16px; }
-#asteroid-controls .asteroid-actions button:is(:hover,:focus-visible) { color:#fff; }
+:is(#game-library,#asteroid-controls) .asteroid-actions span { height:16px; }
+:is(#game-library,#asteroid-controls) .asteroid-actions button:is(:hover,:focus-visible) { color:#fff; }
 #game-settings .asteroid-actions { grid-template-columns:repeat(auto-fit,minmax(45%,1fr)); }
 .asteroid-actions [data-outline] { color:#88f0ff; }
-#games [data-asteroid="launch"] { color:#a0f4ff; font-weight:680; }
+#games [data-asteroid="launch"] { color:#82ffe7; font-weight:680; }
 .tools { display:grid; gap:8px; color:var(--soft); }
 .tools .panel-button { height:32px; font-size:11.5px; padding:0; color:var(--ink); }
 .tools-row { display:grid; gap:8px 6px; align-items:center; }
@@ -436,9 +448,6 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 .tools input[type=text] { min-width:0; width:100%; }
 .tools .panel-button { min-width:0; }
 .tools .panel-button[aria-pressed=true] { color:#97e6ff; }
-.tools .queue-item { justify-content:flex-start; padding-inline:10px; height:30px; }
-.tools .queue-item span:first-child { flex:1; text-align:left; }
-.tools .queue-item span:last-child { color:var(--soft); }
 .tools button:disabled { cursor:default; color:#8494ae; }
 
 .tools .slider + .panel-button { margin-top:3px; }
@@ -460,18 +469,52 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 .tools .panel-button[data-library=pack] { padding:24px 2px 0; font-size:10.5px; }
 .tools .panel-button:is([data-library=pack],[data-library=next]) span { text-align:center; }
 .tools .panel-button[data-library=next] { padding:0; color:#b7ecff; }
-.tools .panel-button:is([data-library=track],[data-library=back],[data-library=now]) { height:30px; }
+.tools .panel-button:is([data-library=track],[data-library=back]) { height:30px; }
 .tools .panel-button[data-library=track] { padding-inline:28px; }
+.tools[data-page=Video] [aria-pressed=true][data-library] { color:#ffe4ad; }
+.tools[data-page=Video] .panel-button[data-library=pack] { font-size:12px; }
+.tools[data-page=Video] .panel-button:is([data-library=still],[data-library=movie]) { height:42px; padding-right:29px; }
+.tools[data-page=Video] button[data-library] span+span { flex:0 0 auto; color:#b6c4df; font-size:11px; }
+.tools[data-page=Video] button[aria-pressed=true] span+span { color:#ffdf9c; }
+.tools[data-page=Video] .panel-button[disabled] span { color:#9098ab; }
 .tools .panel-button[data-library=track]:disabled { color:#bfcee1; }
 .tools .panel-button[data-library=back] { color:#a3edff; }
 .tools .panel-button[data-library=record] { padding-left:34px; }
-.tools .panel-button:is([data-library=now],[data-library=playing]) { color:#ffe4ab; }
-.tools .album-title { color:#f9f3dc; font-weight:650; }
+.tools .panel-button[data-library=playing] { color:#ffe4ab; }
+.tools .album-title { min-width:0; overflow:hidden; white-space:nowrap; color:#f9f3dc; font-weight:650; }
 .tools .lyrics-warning { color:#ffcb9c; }
-.tools .queue-line .panel-button[data-library] { height:30px; }
-.tools .panel-button:is([data-library=up],[data-library=down],[data-library=remove]) { font-size:11px; }
-.tools .panel-button:is([data-library=up],[data-library=down],[data-library=remove]),
-.tools .tools-row:has([data-library=remove]) .panel-button { padding-inline:16px 3px; }
+
+/* Preserve the header and portal positions. Only size the rows actually
+   present, including a partial queue, a lone pack or an empty saved list. */
+.flight .tools-row { column-gap:8px; }
+.flight .tools :is(.track-title,.movie-details span) { min-width:0; overflow:hidden; white-space:nowrap; }
+.flight .tools .track-title { text-overflow:ellipsis; }
+.flight .tools:is(.manage-playlist,[data-page=Video]),
+.flight .tools[data-page=Video] .tools-row { row-gap:10px; }
+.flight .tools:is(.manage-playlist,[data-page=Video]) .panel-button:not([data-library=still],[data-library=movie],[data-library=pack]) { height:34px; }
+.flight .manage-playlist > span:first-child { height:18px; line-height:18px; }
+.flight .manage-playlist input[type=text] { height:32px; }
+.flight .manage-playlist .panel-button[data-library] { padding-inline:27px 5px; }
+.flight .tools.track-queue { row-gap:7px; }
+.flight .track-queue .panel-button[data-library] { height:31px; }
+.flight .track-queue .panel-button[data-library=now] { color:#98e6ff; }
+.flight .track-queue .panel-button[data-library] span+span {
+  flex:none; text-align:right; color:#b6c8dd; font-size:11px; font-variant-numeric:tabular-nums;
+}
+.flight .track-queue .panel-button[data-library=playing] span+span { color:#ffe3a2; }
+.flight .tools .queue-actions { column-gap:6px; }
+.flight .queue-actions .panel-button[data-library] {
+  height:46px; padding:22px 2px 0; font-size:11px;
+}
+.flight .queue-actions .panel-button[data-library] span { flex:none; text-align:center; }
+.flight .tools.music-packs { row-gap:6px; }
+.flight .tools.music-packs .panel-button[data-library=album] { padding-right:15px; }
+.flight .tools.music-packs .panel-button[data-library=pack] span { flex:none; }
+.flight .tools[data-page=Video] .movie-details { row-gap:2px; text-align:center; font-size:11.5px; line-height:18px; }
+.flight .movie-details span:first-child { color:#bbdeff; }
+.flight .tools[data-page=Video] :is([data-library=songBack],[data-library=songNext]) { padding:0; }
+.flight .tools[data-page=Video] .panel-button .track-title { padding-inline:4px; }
+.flight .tools.preview-options > span:first-child { text-align:center; font-size:12.5px; color:#acddff; }
 
 .guide-link { background:none; padding:0; border:0; color:#99e8ff; }
 .guide-link:hover { color:white; }
@@ -490,6 +533,8 @@ legend { padding: 0; margin-bottom: 8px; line-height: 19px; }
 #tour[data-capturing] .panel-button:not(.capture) { display:none; }
 #tour[data-capturing] .capture { grid-column:1/-1; margin-top:14px; }
 #tour .capture { white-space:nowrap; }
+#tour[data-menus] { left:calc(50% - 167px); right:auto; }
+#tour[data-menus] > :is(span,.step-progress) { display:none; }
 
 /* Keep an identical 16:9 composition in a small window, at high DPI and
    in fullscreen. The GPU renders the scene and particle mask at 3840 × 2160. */

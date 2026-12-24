@@ -6,3 +6,4 @@
 /Web/.dev.vars*
 /Web/.env*
 /Web/Public/Shared/
+/Web/Public/Previews/Media/

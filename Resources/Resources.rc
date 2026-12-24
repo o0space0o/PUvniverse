@@ -36,8 +36,4 @@ IDR_OXANIUM RCDATA "Resources/Oxanium.ttf"
 IDR_OXANIUM_LICENSE RCDATA "Resources/Oxanium license.txt"
 IDR_THIRD_PARTY_NOTICES RCDATA "Shared/Third-party notices.txt"
 IDR_GAMES_BUNDLE RCDATA "Games.bin"
-#define PUV_TRACK(resource, key, title, file, ms) resource RCDATA file
-#define PUV_RETIRED(key, hash)
-#include "../Shared/Music tracks.inc"
-#undef PUV_RETIRED
-#undef PUV_TRACK
+IDR_MUSIC_CATALOG RCDATA "Shared/Albums.json"

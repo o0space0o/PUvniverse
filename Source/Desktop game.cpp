@@ -128,6 +128,8 @@ namespace star
         LPARAM session = 0;
         int models = 1;
         bool entering = false;
+        bool parkOnReady = false;
+        bool panelBusy = false;
         bool prepared = false;
         bool ready = false;
         int ceiling = -1;
@@ -160,6 +162,20 @@ namespace star
             if (overlay) SetWindowPos(overlay, nullptr, 0, 0, bounds.right, bounds.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
             controller->put_Bounds(bounds);
             controller->NotifyParentWindowPositionChanged();
+        }
+
+        bool HidePanel()
+        {
+            if (FAILED(view->PostWebMessageAsJson(LR"({"type":"park"})")) ||
+                FAILED(controller->put_IsVisible(FALSE))) return false;
+            ShowWindow(overlay, SW_HIDE);
+            ready = entering = parkOnReady = playing = paused = typing = pending = panelBusy = false;
+            left = top = right = bottom = 0;
+            yaw = pitch = bank = 0;
+            menuOpacity = 1.f;
+            queuedKey.clear();
+            ceiling = -1;
+            return true;
         }
 
         bool Hit(POINT p) const
@@ -313,8 +329,10 @@ namespace star
         {
             composition = host;
             ComPtr<ICoreWebView2Controller2> background;
+            // Only ShowWindow reveals the child. Keep WebView2 active behind
+            // it so startup shader and fence polls run at foreground cadence.
             if (FAILED(composition.As(&controller)) || FAILED(controller->get_CoreWebView2(&view)) ||
-                FAILED(controller->put_IsVisible(FALSE)) || FAILED(controller.As(&background)) ||
+                FAILED(controller->put_IsVisible(TRUE)) || FAILED(controller.As(&background)) ||
                 FAILED(background->put_DefaultBackgroundColor({0,0,0,0}))) return E_FAIL;
             overlay = CreateOverlay(window);
             if (!overlay || FAILED(DCompositionCreateDevice2(nullptr, IID_PPV_ARGS(&device))) ||
@@ -414,6 +432,9 @@ namespace star
                 const auto data = JsonObject::Parse(json);
                 const auto type = data.GetNamedString(L"type", L"");
                 if (type == L"prepared" && !prepared) {
+                    // The preload fence has completed. Park the warm model
+                    // and let the native flight have the frame budget back.
+                    if (FAILED(controller->put_IsVisible(FALSE))) { Post(failed); return; }
                     prepared = true;
                     Post(DesktopGame::prepared);
                 } else if (type == L"panel" && entering) {
@@ -422,13 +443,20 @@ namespace star
                     right = std::clamp(data.GetNamedNumber(L"right", 0), left, 1.);
                     bottom = std::clamp(data.GetNamedNumber(L"bottom", 0), top, 1.);
                 } else if (type == L"ready" && entering && prepared && !ready) {
-                    Size();
-                    if (FAILED(controller->put_IsVisible(TRUE))) { Post(failed); return; }
+                    if (parkOnReady) {
+                        // The click was canceled while the GPU was working. Drain
+                        // this entry before accepting another, without revealing it.
+                        Post(HidePanel() ? DesktopGame::prepared : DesktopGame::failed);
+                        return;
+                    }
+                    // Resize already tracks the host while hidden. Reapplying
+                    // bounds here could invalidate the just-finished frame.
                     ShowWindow(overlay, SW_SHOWNOACTIVATE);
                     ready = true;
                     controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                     Post(DesktopGame::ready);
                 } else if (type == L"ack" && ready) {
+                    panelBusy = data.GetNamedBoolean(L"panelBusy", panelBusy);
                     pending = false;
                     if (!queuedKey.empty()) Sync(std::exchange(queuedKey, std::wstring{}));
                 } else if (type == L"fade" && ready) {
@@ -490,11 +518,14 @@ namespace star
         return false;
     }
 
-    bool DesktopGame::Prepared() const { return state_ && state_->prepared; }
+    bool DesktopGame::Prepared() const { return state_ && state_->prepared && !state_->parkOnReady; }
 
     bool DesktopGame::Begin(const std::wstring& configuration)
     {
-        if (!Prepared() || state_->entering || FAILED(state_->view->PostWebMessageAsJson(configuration.c_str()))) return false;
+        // Wake the renderer before it starts assembling the first frame.
+        // Its child HWND and input remain hidden until the ready message.
+        if (!Prepared() || state_->entering || FAILED(state_->controller->put_IsVisible(TRUE)) ||
+            FAILED(state_->view->PostWebMessageAsJson(configuration.c_str()))) return false;
         state_->entering = true;
         return true;
     }
@@ -508,19 +539,16 @@ namespace star
 
     bool DesktopGame::Park()
     {
-        if (!Ready()) return false;
-        auto& state = *state_;
-        state.CancelDrag();
-        if (FAILED(state.view->PostWebMessageAsJson(LR"({"type":"park"})")) ||
-            FAILED(state.controller->put_IsVisible(FALSE))) return false;
-        ShowWindow(state.overlay, SW_HIDE);
-        state.ready = state.entering = state.playing = state.paused = state.typing = state.pending = false;
-        state.left = state.top = state.right = state.bottom = 0;
-        state.yaw = state.pitch = state.bank = 0;
-        state.menuOpacity = 1.f;
-        state.queuedKey.clear();
-        state.ceiling = -1;
-        SetFocus(state.window);
+        if (!state_) return false;
+        if (!Ready()) {
+            // A cold preload can finish normally. An entry already in flight
+            // must park at its own ready message before a new entry begins.
+            state_->parkOnReady = state_->entering;
+            return true;
+        }
+        state_->CancelDrag();
+        if (!state_->HidePanel()) return false;
+        SetFocus(state_->window);
         return true;
     }
 
@@ -545,6 +573,7 @@ namespace star
     }
 
     bool DesktopGame::CanSync() const { return Ready() && !state_->pending; }
+    bool DesktopGame::PanelBusy() const { return Ready() && !state_->playing && state_->panelBusy; }
     void DesktopGame::Sync(const std::wstring& json) { if (Ready()) state_->Sync(json); }
     void DesktopGame::Close() { state_.reset(); }
     void DesktopGame::ParentMoved()

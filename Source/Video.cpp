@@ -22,7 +22,7 @@ namespace star
         void CheckVideoMemory(uint64_t bytes)
         {
             if (!MemoryAvailable(bytes))
-                throw std::wstring(L"4K export stopped · free more memory and try again");
+                throw std::wstring(L"Export stopped · free more memory and try again");
         }
 
         void CheckFrameMemory(unsigned index)
@@ -35,7 +35,7 @@ namespace star
         std::wstring EncodingError(HRESULT hr)
         {
             wchar_t message[100]{};
-            swprintf_s(message,L"4K encoding failed · 0x%08X",unsigned(hr));
+            swprintf_s(message,L"Video encoding failed · 0x%08X",unsigned(hr));
             return message;
         }
 
@@ -44,14 +44,14 @@ namespace star
             return path+L"."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64())+L".mp4";
         }
 
-        ComPtr<IMFMediaType> Picture(GUID subtype)
+        ComPtr<IMFMediaType> Picture(GUID subtype,UINT w,UINT h)
         {
             ComPtr<IMFMediaType> type;
             Require(MFCreateMediaType(&type));
             Require(type->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video));
             Require(type->SetGUID(MF_MT_SUBTYPE,subtype));
             Require(type->SetUINT32(MF_MT_INTERLACE_MODE,MFVideoInterlace_Progressive));
-            Require(MFSetAttributeSize(type.Get(),MF_MT_FRAME_SIZE,width,height));
+            Require(MFSetAttributeSize(type.Get(),MF_MT_FRAME_SIZE,w,h));
             Require(MFSetAttributeRatio(type.Get(),MF_MT_FRAME_RATE,fps,1));
             Require(MFSetAttributeRatio(type.Get(),MF_MT_PIXEL_ASPECT_RATIO,1,1));
             Require(type->SetUINT32(MF_MT_YUV_MATRIX,MFVideoTransferMatrix_BT709));
@@ -76,21 +76,23 @@ namespace star
         struct Encoder
         {
             DWORD video{}, audio{};
+            const UINT frameWidth,frameHeight;
             ComPtr<IMFSinkWriter> writer;
-            Encoder(const std::wstring& file,int mbps,bool cpu,bool withAudio)
+            Encoder(const std::wstring& file,int mbps,bool cpu,bool withAudio,bool halfSize=false) :
+                frameWidth(halfSize?width/2:width), frameHeight(halfSize?height/2:height)
             {
                 ComPtr<IMFAttributes> attrs;
                 // Let WriteSample wait for the encoder when 4K frames arrive faster than it can consume them.
                 Require(MFCreateAttributes(&attrs,1));
                 Require(attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,!cpu));
                 Require(MFCreateSinkWriterFromURL(file.c_str(),nullptr,attrs.Get(),&writer));
-                auto output=Picture(MFVideoFormat_H264);
+                auto output=Picture(MFVideoFormat_H264,frameWidth,frameHeight);
                 Require(output->SetUINT32(MF_MT_AVG_BITRATE,mbps*1000000));
                 Require(output->SetUINT32(MF_MT_MPEG2_PROFILE,100)); // H.264 High
                 Require(writer->AddStream(output.Get(),&video));
                 if (withAudio) Require(writer->AddStream(Sound(true).Get(),&audio));
-                auto input=Picture(MFVideoFormat_NV12);
-                Require(input->SetUINT32(MF_MT_DEFAULT_STRIDE,width));
+                auto input=Picture(MFVideoFormat_NV12,frameWidth,frameHeight);
+                Require(input->SetUINT32(MF_MT_DEFAULT_STRIDE,frameWidth));
                 Require(writer->SetInputMediaType(video,input.Get(),nullptr));
                 if (withAudio) Require(writer->SetInputMediaType(audio,Sound(false).Get(),nullptr));
                 Require(writer->BeginWriting());
@@ -115,21 +117,37 @@ namespace star
             }
         };
 
-        // Limited-range BT.709. Each interleaved UV pair covers four pixels.
+        // Limited-range BT.709. For 1080p average each 2x2 BGRA block before
+        // rounding. Integrating the box filter here avoids a second RGB surface.
+        template<int scale>
         void NV12(const D3D11_MAPPED_SUBRESOURCE& source, BYTE* dst)
         {
-            auto uv=dst+width*height;
-            for(UINT y=0;y<height;y+=2) {
-                auto p=static_cast<const BYTE*>(source.pData)+source.RowPitch*y;
-                auto q=p+source.RowPitch;
-                auto row=dst+y*width;
-                auto luma=[](const BYTE* c){return BYTE(16+((47*c[2]+157*c[1]+16*c[0]+128)>>8));};
-                for(UINT x=0;x<width;x+=2,p+=8,q+=8) {
-                    row[x]=luma(p);row[x+1]=luma(p+4);
-                    row[width+x]=luma(q);row[width+x+1]=luma(q+4);
-                    int r=p[2]+p[6]+q[2]+q[6],g=p[1]+p[5]+q[1]+q[5],b=p[0]+p[4]+q[0]+q[4];
-                    *uv++=BYTE(128+((112*b-26*r-86*g+512)>>10));
-                    *uv++=BYTE(128+((112*r-102*g-10*b+512)>>10));
+            constexpr UINT w=width/scale, h=height/scale;
+            constexpr int area=scale*scale;
+            constexpr int uvShift=scale==1?10:12; // 4 or 16 source pixels per chroma sample.
+            const auto pitch=source.RowPitch;
+            auto uv=dst+w*h;
+            for(UINT y=0;y<h;y+=2) {
+                auto p=static_cast<const BYTE*>(source.pData)+pitch*y*scale;
+                auto q=p+pitch*scale;
+                auto row=dst+y*w;
+                for(UINT x=0;x<w;x+=2,p+=8*scale,q+=8*scale) {
+                    int r=0,g=0,b=0;
+                    const auto luma=[&](const BYTE* pixel) {
+                        int red=pixel[2],green=pixel[1],blue=pixel[0];
+                        if constexpr (scale==2) {
+                            const auto lower=pixel+pitch;
+                            red+=pixel[6]+lower[2]+lower[6];
+                            green+=pixel[5]+lower[1]+lower[5];
+                            blue+=pixel[4]+lower[0]+lower[4];
+                        }
+                        r+=red;g+=green;b+=blue;
+                        return BYTE(16+(47*red+157*green+16*blue+128*area)/(256*area));
+                    };
+                    row[x]=luma(p);row[x+1]=luma(p+4*scale);
+                    row[w+x]=luma(q);row[w+x+1]=luma(q+4*scale);
+                    *uv++=BYTE(128+((112*b-26*r-86*g+512*area)>>uvShift));
+                    *uv++=BYTE(128+((112*r-102*g-10*b+512*area)>>uvShift));
                 }
             }
         }
@@ -138,11 +156,14 @@ namespace star
         {
             ComPtr<ID3D11Texture2D> staging;
 
-            void Write(Graphics& graphics, Encoder& sink, int index, LONGLONG end)
+            template<class Consume>
+            void Read(Graphics& graphics,Consume consume)
             {
                 if (!staging) {
                     D3D11_TEXTURE2D_DESC desc{};
                     graphics.FrameTexture()->GetDesc(&desc);
+                    if (desc.Width!=width || desc.Height!=height || desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM)
+                        throw E_INVALIDARG;
                     desc.BindFlags=0;
                     desc.Usage=D3D11_USAGE_STAGING;
                     desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
@@ -150,11 +171,32 @@ namespace star
                 }
                 auto context=graphics.Context();
                 context->CopyResource(staging.Get(),graphics.FrameTexture());
-                sink.Write(sink.video,width*height*3/2,index*second/fps,end,[&](BYTE* data){
-                    D3D11_MAPPED_SUBRESOURCE mapped{};
-                    Require(context->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped));
-                    NV12(mapped,data);
-                    context->Unmap(staging.Get(),0);
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                Require(context->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped));
+                struct Scope {
+                    ID3D11DeviceContext* context;
+                    ID3D11Texture2D* texture;
+                    ~Scope() { context->Unmap(texture,0); }
+                } scope{context,staging.Get()};
+                consume(mapped);
+            }
+
+            void Write(Graphics& graphics, Encoder& sink, int index, LONGLONG end)
+            {
+                Read(graphics,[&](const D3D11_MAPPED_SUBRESOURCE& mapped) {
+                    sink.Write(sink.video,sink.frameWidth*sink.frameHeight*3/2,index*second/fps,end,[&](BYTE* data){
+                        if (sink.frameWidth==width) NV12<1>(mapped,data);
+                        else NV12<2>(mapped,data);
+                    });
+                });
+            }
+
+            void Png(Graphics& graphics,const std::wstring& path)
+            {
+                Read(graphics,[&](const D3D11_MAPPED_SUBRESOURCE& mapped) {
+                    std::wstring error;
+                    if (!Renderer::SavePng(path,static_cast<BYTE*>(mapped.pData),width,height,mapped.RowPitch,error))
+                        throw error;
                 });
             }
         };
@@ -234,42 +276,71 @@ namespace star
         }
     }
 
-    // Nothing is sampled from the desktop or from a live call. Use an isolated
-    // copy of the observatory and its normal particle UI at 1536 by 864 DIPs.
+    // A single offscreen observatory serves the entire job. The live window
+    // remains interactive and never contributes pixels or microphone audio.
     struct GuideCapture::State
     {
+        static constexpr unsigned previewStep=5*fps, clipFrames=4*previewStep;
+        CapturePlan plan;
         FlightSnapshot scene;
         Graphics graphics;
         Renderer renderer;
         Interface ui;
         Readback output;
         HWND host{};
-        bool mediaReady=false, waiting=false;
-        unsigned index=0;
+        bool mediaReady=false, waiting=false, software=false;
+        unsigned index=0, frames=guideFrames, photo=0, clip=0;
         ULONGLONG deadline=0;
-        std::wstring path, temporary;
+        std::wstring path, temporary, directory;
+        std::vector<std::wstring> pending;
         std::unique_ptr<Encoder> sink;
+        std::future<Music::Audio> decoding;
+        LONGLONG samples=0, cursor=0;
+        double duration=0, songSeconds=0;
 
-        State(FlightSnapshot snapshot,const std::wstring& file) :
-            scene(std::move(snapshot)), path(file), temporary(TemporaryFile(file)) {}
+        State(FlightSnapshot snapshot,const std::wstring& file,CapturePlan job) :
+            plan(std::move(job)),scene(std::move(snapshot)),path(file) {}
 
         ~State()
         {
             sink.reset();
             if (mediaReady) MFShutdown();
             if (!temporary.empty()) DeleteFileW(temporary.c_str());
+            // Only our new files are removed on cancel. Never delete an
+            // existing folder or any file the user may have placed in it.
+            for (const auto& file:pending) DeleteFileW(file.c_str());
+            if (!directory.empty()) RemoveDirectoryW(directory.c_str());
             ui.Shutdown();
             renderer.Shutdown();
             graphics.Shutdown();
             if (host) DestroyWindow(host);
         }
 
+        void CreateFolder()
+        {
+            SYSTEMTIME now{};
+            GetLocalTime(&now);
+            wchar_t name[80]{};
+            swprintf_s(name,L"PUvniverse previews %04u-%02u-%02u %02u-%02u-%02u",
+                unsigned(now.wYear),unsigned(now.wMonth),unsigned(now.wDay),
+                unsigned(now.wHour),unsigned(now.wMinute),unsigned(now.wSecond));
+            const auto base=(std::filesystem::path(path)/name).wstring();
+            for(unsigned attempt=0;attempt<100;++attempt) {
+                auto candidate=attempt?base+L" ("+std::to_wstring(attempt+1)+L")":base;
+                if(CreateDirectoryW(candidate.c_str(),nullptr)) {
+                    directory=std::move(candidate);
+                    return;
+                }
+                if(GetLastError()!=ERROR_ALREADY_EXISTS) break;
+            }
+            throw std::wstring(L"Cannot create the previews folder");
+        }
+
         void Prepare(const Interface& owner,bool cpu)
         {
             CheckVideoMemory(videoHeadroom);
+            software=cpu;
             std::wstring error;
-            // A hidden HWND gives the offline lesson its own WebView2 composition
-            // target without disturbing an active conversation in the main window.
             host=CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,L"STATIC",L"",WS_POPUP,
                 0,0,width,height,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
             if (!host) throw std::wstring(L"Could not prepare guide recording");
@@ -278,88 +349,166 @@ namespace star
                 !renderer.Initialize(graphics,error) || !renderer.MovieTargets(graphics,error) ||
                 !ui.Initialize(host,graphics,error)) throw error;
 
+            scene.settings.hideInterface=false;
             ui.particleTime_=owner.particleTime_;
             ui.orbit_=owner.orbit_;
             ui.channel_=owner.channel_;
-            ui.listName_=owner.listName_;
-            ui.savedName_=owner.savedName_;
-            ui.listStart_=owner.listStart_;
-            ui.savedStart_=owner.savedStart_;
-            ui.music_.queue_=owner.music_.queue_;
-            ui.music_.track_=owner.music_.track_;
+            ui.movie_.quality=owner.movie_.quality;
+            ui.movie_.opening=owner.movie_.opening;
+            ui.movie_.electron=!plan.track || owner.movie_.electron;
+            ui.movie_.menus=owner.movie_.menus;
+            ui.movie_.guide=owner.movie_.guide;
+            ui.listsRead_=true;
             ui.music_.volume_=owner.music_.volume_;
             ui.music_.muted_=owner.music_.muted_;
             ui.music_.repeat_=owner.music_.repeat_;
             ui.music_.playing_=owner.music_.playing_;
             ui.music_.position_=owner.music_.position_;
             ui.music_.clipDuration_=owner.music_.Duration();
-            ui.movie_.selected=owner.movie_.selected;
-            ui.movie_.quality=owner.movie_.quality;
-            ui.movie_.opening=owner.movie_.opening;
-            ui.movie_.electron=owner.movie_.electron;
-            ui.Visit(owner.tourStep_,scene.settings);
-            ui.holdTour_=true;
-
+            if(plan.Batch()) {
+                CreateFolder();
+                frames=clipFrames;
+                if (plan.lessons.empty()) return; // PNG-only jobs need no encoder.
+            } else if(plan.track) {
+                // Record the requested song on a deterministic clock. The
+                // demonstration queue never reads local playlist names.
+                frames=0;
+                decoding=std::async(std::launch::async,Music::Decode,*plan.track);
+            } else {
+                ui.listName_=owner.listName_;
+                ui.savedName_=owner.savedName_;
+                ui.listStart_=owner.listStart_;
+                ui.savedStart_=owner.savedStart_;
+                ui.lists_=owner.lists_;
+                ui.music_.queue_=owner.music_.queue_;
+                ui.music_.track_=owner.music_.track_;
+                ui.movie_.selected=owner.movie_.selected;
+            }
             Require(MFStartup(MF_VERSION));
             mediaReady=true;
-            sink=std::make_unique<Encoder>(temporary,Video::rates[1],cpu,false);
+        }
+
+        void OpenClip()
+        {
+            if(plan.Batch()) {
+                path=directory+L"\\Guide "+std::to_wstring(clip+1)+L".mp4";
+            }
+            temporary=TemporaryFile(path);
+            const int mbps=plan.Batch()?16:Video::rates[plan.track?ui.movie_.quality:1];
+            sink=std::make_unique<Encoder>(temporary,mbps,software,plan.track.has_value(),plan.Batch());
+        }
+
+        void PrepareSong()
+        {
+            auto& audio=ui.music_.current_;
+            audio=decoding.get();
+            CheckVideoMemory(64*MiB);
+            if(audio.samples.empty()) throw std::wstring(L"Cannot decode this song");
+            songSeconds=double(audio.Frames())/audio.format.nSamplesPerSec;
+            duration=plan.preview?std::min(3.,songSeconds):songSeconds;
+            frames=unsigned(std::ceil(duration*fps));
+            samples=std::llround(duration*rate);
+            ui.music_.playing_=true;
+            ui.music_.position_=0;
+        }
+
+        void ShowStep(int step,float time,bool animate)
+        {
+            if(!ui.Guiding() || ui.tourStep_!=step) {
+                ui.animateLessonChange_=animate;
+                ui.Visit(step,scene.settings);
+                ui.holdTour_=true;
+            }
+            ui.tourTime_=time;
+            ui.UpdateGuide(scene.settings,1.f/fps);
         }
 
         bool Frame(const Interface& owner)
         {
             CheckFrameMemory(index);
+            if (decoding.valid()) {
+                if (decoding.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return false;
+                PrepareSong();
+            }
+            const bool still=photo<plan.stills.size();
+            if(!still && !sink) OpenClip();
             constexpr float dt=1.f/fps;
             auto& s=scene.settings;
-            ui.tourTime_=index*dt;
-            const bool room=ui.demoRoom_>=-1;
+            const double seconds=double(index)/fps;
             if (!waiting) {
-                ui.UpdateGuide(s,dt);
-                if (!s.paused) {
+                if (still) ShowStep(plan.stills[photo],2.96f,false);
+                else if (!plan.lessons.empty()) {
+                    // Scale the complete 5.6-second motion into each 5-second
+                    // preview slot. Use integer frame boundaries for both clips.
+                    const unsigned span=plan.Batch()?previewStep:guideFrames;
+                    const size_t slot=plan.Batch()?clip*4+index/span:(index/span)%plan.lessons.size();
+                    ShowStep(plan.lessons.at(slot),5.6f*(index%span)/span,index>0);
+                }
+                if(!s.paused) {
                     scene.time+=dt*s.motionSpeed;
                     s.cloudTime+=dt*s.motionSpeed*s.currents;
                 }
                 scene.camera.Update(dt,s,{},scene.universe,float(scene.time));
                 scene.universe.Configure(s);
                 scene.universe.Update(s.paused?0.0f:dt,s.palette,scene.camera.position);
-                if (ui.music_.Playing() && !owner.music_.current_.samples.empty() &&
-                    owner.music_.At(owner.music_.Index()).key==ui.music_.At(ui.music_.Index()).key) {
+                if (plan.track) ui.music_.AnalyzeAt(ui.music_.current_,float(seconds));
+                else if (ui.music_.Playing() && owner.music_.Count() && ui.music_.Count() && !owner.music_.current_.samples.empty() &&
+                    (plan.Batch() || owner.music_.At(owner.music_.Index()).key==ui.music_.At(ui.music_.Index()).key))
                     ui.music_.AnalyzeAt(owner.music_.current_,ui.music_.position_+dt);
-                }
+                renderer.UpdateScope(s,dt,!still && ui.particleMotion_);
                 renderer.MovieFrame(graphics,s,scene.camera,scene.universe,float(scene.time),nullptr);
                 graphics.CaptureFrame();
                 deadline=GetTickCount64()+30000;
             }
+            const bool room=ui.demoRoom_>=-1;
             if (room) ui.lesson_.DemoTime(ui.tourTime_);
             ui.Draw(graphics,s,UiFrame{width,height,2.5f},waiting?0.f:dt);
             if (room && !ui.lessonReady_) {
-                // Allow WebView2 to return this exact animation sample. The sky,
-                // decoder and particle clocks stay still between attempts.
                 if (ui.lesson_.Failed() || GetTickCount64()>deadline)
                     throw std::wstring(L"Could not render the offline Chillzone lesson");
                 waiting=true;
                 return false;
             }
             waiting=false;
-            output.Write(graphics,*sink,index,(index+1)*second/fps);
-            if (++index<guideFrames) return false;
+            if (still) {
+                pending.push_back(directory+L"\\Screenshot "+std::to_wstring(photo+1)+L".png");
+                output.Png(graphics,pending.back());
+                return ++photo==plan.stills.size() && plan.lessons.empty();
+            }
+            if (plan.track && ui.movie_.opening && seconds<std::min(songSeconds,14.))
+                graphics.DrawExpansion(float(seconds/std::min(songSeconds,14.)),!ui.particleMotion_);
+            LONGLONG end=(index+1)*second/fps;
+            if (plan.track) end=std::min(end,LONGLONG(duration*second));
+            output.Write(graphics,*sink,index,end);
+            if (plan.track) {
+                const auto next=std::min(samples,LONGLONG(index+1)*rate/fps);
+                if(next>cursor)
+                    sink->Write(sink->audio,DWORD(next-cursor)*4,cursor*second/rate,next*second/rate,
+                        [&](BYTE* data){Stereo(ui.music_.current_,cursor,UINT(next-cursor),data);});
+                cursor=next;
+            }
+            if (++index<frames) return false;
             Require(sink->writer->Finalize());
             sink.reset();
-            if (!MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            const DWORD flags=MOVEFILE_WRITE_THROUGH|(plan.Batch()?0:MOVEFILE_REPLACE_EXISTING);
+            if (!MoveFileExW(temporary.c_str(),path.c_str(),flags))
                 throw std::wstring(L"Cannot save the MP4 at this location");
+            if (plan.Batch()) pending.push_back(path);
             temporary.clear();
-            return true;
+            index=0;
+            return !plan.Batch() || ++clip*4>=plan.lessons.size();
         }
     };
 
     GuideCapture::GuideCapture()=default;
     GuideCapture::~GuideCapture()=default;
 
-    void GuideCapture::Start(Interface& owner,FlightSnapshot scene,const std::wstring& path,bool cpu)
+    void GuideCapture::Start(Interface& owner,FlightSnapshot scene,const std::wstring& path,bool cpu,CapturePlan plan)
     {
-        if (Active() || !owner.Guiding() || path.empty()) return;
+        if (Active() || path.empty() || (plan.lessons.empty() && plan.stills.empty() && !plan.track)) return;
         if (owner.movie_.worker.valid()) return owner.ShowToast(L"Finish the current export first",false);
         try {
-            auto state=std::make_unique<State>(std::move(scene),path);
+            auto state=std::make_unique<State>(std::move(scene),path,std::move(plan));
             state->Prepare(owner,cpu);
             state_=std::move(state);
         } catch (HRESULT hr) {owner.ShowToast(EncodingError(hr),false);}
@@ -369,7 +518,31 @@ namespace star
 
     float GuideCapture::Progress() const
     {
-        return state_?float(state_->index)/guideFrames:0.f;
+        if (!state_) return 0.f;
+        const auto& job=*state_;
+        if(!job.plan.Batch()) return job.frames?float(job.index)/job.frames:0.f;
+        const auto total=job.plan.stills.size()+job.plan.lessons.size()*State::previewStep;
+        return float(job.photo+job.clip*State::clipFrames+job.index)/float(total);
+    }
+
+    bool GuideCapture::PreparingAudio() const
+    {
+        return state_ && state_->decoding.valid();
+    }
+
+    bool GuideCapture::SingleLesson() const
+    {
+        return state_ && !state_->plan.track && !state_->plan.Batch();
+    }
+
+    std::wstring GuideCapture::Status() const
+    {
+        if (!state_) return {};
+        const auto& job=*state_;
+        if (job.decoding.valid()) return L"Preparing audio";
+        if (job.photo<job.plan.stills.size()) return L"Screenshot "+std::to_wstring(job.photo+1)+L" / 5";
+        if (job.plan.Batch()) return L"Guide video "+std::to_wstring(job.clip+1)+L" / 2";
+        return std::to_wstring(job.index)+L" / "+std::to_wstring(job.frames)+L" frames";
     }
 
     void GuideCapture::Cancel()
@@ -382,7 +555,9 @@ namespace star
         if (!Active()) return;
         try {
             if (!state_->Frame(owner)) return;
-            owner.ShowToast(L"4K guide clip ready",true);
+            state_->pending.clear();
+            state_->directory.clear();
+            owner.ShowToast(state_->plan.Batch()?L"Previews saved":state_->plan.track?L"MP4 saved":L"4K guide clip ready",true);
         } catch (HRESULT hr) {owner.ShowToast(EncodingError(hr),false);}
         catch (const std::wstring& error) {owner.ShowToast(error,false);}
         catch (...) {owner.ShowToast(L"4K recording failed",false);}

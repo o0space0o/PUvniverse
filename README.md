@@ -6,6 +6,12 @@ PUvniverse is a real-time space observatory for Windows and the web. Fly through
 
 Tiny particles form the menus, lettering and music visualizer. Choose a black hole in a menu and the controls spiral through it to reveal the next page.
 
+## See it in flight
+
+[Watch the preview videos and browse the 4K screenshots](https://o0space0o.app/Previews/), or [download the full set from the Windows release](https://github.com/o0space0o/PUvniverse/releases/latest).
+
+[![A Guide screenshot from PUvniverse](https://github.com/o0space0o/PUvniverse/releases/download/v2026.12.24.3/Screenshot-1.jpg)](https://github.com/o0space0o/PUvniverse/releases/tag/v2026.12.24.3)
+
 ## Get PUvniverse
 
 | Platform | Start here | What you need |
@@ -15,7 +21,7 @@ Tiny particles form the menus, lettering and music visualizer. Choose a black ho
 | Windows on Intel or AMD | [Download x64](https://github.com/o0space0o/PUvniverse/releases/latest/download/PUvniverse-x64.exe) | Windows 11 on an x64 PC |
 | Microsoft Store | [View PUvniverse](https://apps.microsoft.com/detail/9MZ6WTZ6CT1P) | See the listing for availability and device requirements |
 
-On Windows, run the downloaded executable directly. The environment and seven included songs work offline. **Games** runs locally and needs Microsoft Edge WebView2 with WebGL 2 support. **Chillzone** needs WebView2 and an internet connection. Launching with `--cpu` uses Microsoft WARP for the Windows environment. Games still uses WebView2.
+On Windows, run the downloaded executable directly. The environment and local music work offline. Streaming and new downloads need an internet connection. **Games** runs locally and needs Microsoft Edge WebView2 with WebGL 2 support. **Chillzone** needs WebView2 and an internet connection. Launching with `--cpu` uses Microsoft WARP for the Windows environment. Games still uses WebView2.
 
 > **Hardware and stability**
 > We tested PUvniverse on a Microsoft Windows Dev Kit 2023 with **32 GB of RAM**. We haven’t tested PCs with less memory and can’t guarantee they’ll run it reliably. The app may crash. If the PC stops responding, it may restart unexpectedly. Save your work before testing higher particle quality or 4K exports.
@@ -31,7 +37,7 @@ Opening PUvniverse again on Windows brings the existing window forward. In brows
 3. **Make the view yours.** Try **Deep blue** in **Colors**, then adjust **Dark dust** in **Clouds** and **Bloom** in **Optics**. Choose **Universe → Save environment** to revisit this environment on the same device.
 4. **Capture the moment.** Press **F12** or choose **Generate 4K image** to save a 3840 × 2160 PNG without the controls. Windows saves it in `Pictures\PUvniverse`. Your browser downloads it.
 
-Choose **Guide** in the title bar for an 82-step tour on Windows and the web. It covers 43 settings, introduces Games and music packs, and restores your settings when you finish or exit. The [written guide](Guide.md) covers the controls, including how to transfer your space, camera and electron settings.
+Choose **Guide** in the title bar for an 84-step tour on Windows and the web. It covers 43 settings, introduces Games and music packs, and restores your settings when you finish or exit. The [written guide](Guide.md) covers the controls, including how to transfer your space, camera and electron settings.
 
 ### Flight controls
 
@@ -64,9 +70,9 @@ Use the **Hold to drag** grip to move a menu on its side of the screen. Choose *
 
 ## Games
 
-Choose the gamepad in the title bar, then **Inspect → Launch game** for a single-player flight. The menus, electron and rock preview fade away as the sight and score appear. Your flight continues in the same environment and the music keeps playing. Reduced motion or zero **Portal motion** makes the switch immediate.
+Choose the gamepad in the title bar, then **Library → Launch game** for a single-player flight. The menus, electron and rock preview fade away as the sight and score appear. Your flight continues in the same environment and the music keeps playing. Reduced motion or zero **Portal motion** makes the switch immediate.
 
-Watch the glow at the edge for the next star’s color and launch side. Move the sight and click to shoot, or aim with the arrow keys and press **Enter**. A hit turns the sight amber. Press **P** to pause, **Tab** to hide the score or **Esc** to bring the inspector back. See [Playing Shoot the asteroid](Guide.md#playing-shoot-the-asteroid).
+Watch the glow at the edge for the next star’s color and launch side. Move the sight and click to shoot, or aim with the arrow keys and press **Enter**. A hit turns the sight amber. Press **P** to pause, **Tab** to hide the score or **Esc** to return to the game library. See [Playing Shoot the asteroid](Guide.md#playing-shoot-the-asteroid).
 
 In **Inspect**, use **Previous** and **Next** to compare five rotating asteroids. Click a ridge or choose **Test impact** for a diagonal shot. Each hit sends a shockwave through the whole rock. Watch the recoil and fine particles scatter in front of and behind the menu. **Pause** lets you orbit the debris. The timeline runs backward automatically to rebuild the specimen. **Restore rock** resets it immediately.
 
@@ -74,11 +80,13 @@ In **Inspect**, use **Previous** and **Next** to compare five rotating asteroids
 
 ## Music and 4K video
 
-Each launch or refresh shuffles the seven included tracks. The browser streams the current song in short sections after the first light appears. If it waits for permission to play audio, choose **Play** below the electron. Add local MP3 and WAV files in **Music**. Saved playlists keep their own order.
+Each launch or refresh shuffles the starting mix. PUvniverse checks the [GitHub music catalog](Shared/Albums.json) in the background and streams the selected song. If a browser waits for permission, choose **Play** below the electron. Add local MP3 or WAV files in **Music**. Saved playlists keep their own order.
 
 Listen for a beat and watch the bright strands tumble. Adjust the motion, color and response to bass and treble in **Electron**.
 
-Open **Video**, choose a song and frame your flight. Include the electron or the Big Bang opening if you like. **Preview** shows the opening seconds. **Export MP4** renders the full flight at 3840 × 2160 and 30 frames per second. Chat, guest video and microphone audio stay out of the recording.
+Choose **Video → Movie** to preview three seconds or export a 4K music video. **Show menus** adds the main controls. **Run Guide** shows a guided tour during the song. Chat, guest video and microphone audio stay out of the recording.
+
+Choose **Video → Previews → Generate previews** to save five random 4K Guide screenshots and two 20-second 1080p videos. You can also select just the screenshots or just the videos. See [Generating previews](Guide.md#generating-previews).
 
 Windows uses Media Foundation for encoding. Browser video export requires OffscreenCanvas and WebCodecs with H.264 and AAC encoding. See the [video guide](Guide.md#recording-a-music-video) for quality levels and file sizes.
 
@@ -97,7 +105,7 @@ The packs are free on GitHub. PUvniverse verifies downloads before adding them t
 | [24.12.26 · 18+ · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/24.12.26.zip) | 5 | Calm in My Own Company · Calm in My Own Company ( v2. ) · Deep Field Solitude · Forgetting Distant Stars · I Trust It Now |
 | [Friends · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/Friends.zip) | 1 | Tony |
 
-The four packs contain 21 tracks. Seven already come with the app, leaving 14 additional songs. To [add tracks manually](Guide.md#adding-a-music-pack), extract a ZIP above, choose **Music → Manage → Add track**, select the MP3 files and save your playlist.
+The four packs contain 21 tracks. Seven are in the starting mix, leaving 14 additional songs. To [add tracks manually](Guide.md#adding-a-music-pack), extract a ZIP above, choose **Music → Manage → Add track**, select the MP3 files and save your playlist.
 
 ## Chillzone
 

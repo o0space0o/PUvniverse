@@ -34,6 +34,7 @@ function charge() {
 
 async function open() {
   if (signal.aborted) return;
+  document.documentElement.toggleAttribute("data-busy", true);
   notice.hidden = true;
   if (!globalThis.puvDesktop) charge();
   await import("./Observatory.js");
@@ -45,6 +46,7 @@ async function launch() {
   if (globalThis.puvDesktop || !navigator.locks) return open();
   // A refresh may briefly wait for the previous document to finish unloading.
   const timer = setTimeout(() => {
+    document.documentElement.removeAttribute("data-busy");
     notice.textContent = "PUvniverse is open in another tab. Close that tab to start here.";
     notice.hidden = false;
   }, 500);
@@ -60,6 +62,7 @@ async function launch() {
 
 launch().catch(error => {
   if (signal.aborted) return;
+  document.documentElement.removeAttribute("data-busy");
   document.getElementById("singularity")?.remove();
   console.error(error);
   if (globalThis.puvDesktop) window.chrome.webview.postMessage(JSON.stringify({ type: "failed" }));

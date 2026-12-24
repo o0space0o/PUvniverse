@@ -26,9 +26,10 @@ namespace star
         void Shutdown();
         void Loop();
         void UpdateSimulation(float deltaTime);
-        bool CheckMemory(uint64_t extra = 0);
+        bool CheckMemory(uint64_t extra = 0, bool resizing = false);
         void UpdateQualityCeiling();
         void RenderOnce();
+        int GameCacheSize() const;
         void OpenGames();
         void EnterGames();
         std::wstring GameFrame(bool opening);
@@ -51,6 +52,7 @@ namespace star
         void BeginLookDrag(POINT origin);
         void EndLookDrag();
         void UpdateCursor();
+        void UpdateLoading(bool waiting, ULONGLONG tick);
         void OnResize(uint32_t width, uint32_t height);
 
         float ToDipX(int pixelX) const { return static_cast<float>(pixelX) / dpiScale_; }
@@ -64,6 +66,8 @@ namespace star
         HWND window_ = nullptr;
         bool systemsReady_ = false;
         bool openingStarted_ = false;
+        bool loadingCursor_ = true;
+        ULONGLONG waitingSince_ = 0;
         bool openingFrameCached_ = false;
         float chargeTime_ = 0;
         ULONGLONG preparationDeadline_ = 0;
@@ -87,6 +91,7 @@ namespace star
         ULONGLONG gameStarted_ = 0;
         ULONGLONG nextPanelSync_ = 0;
         bool panelHidden_ = false;
+        bool panelFolded_ = false;
         bool enteringGames_ = false;
         Graphics graphics_;
         Renderer renderer_;

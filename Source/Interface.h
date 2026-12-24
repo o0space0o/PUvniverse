@@ -34,7 +34,7 @@ namespace star
         uiActionBinaryStar = 1u << 7,
         uiActionBlackHole = 1u << 8,
         uiActionNewSky=512, uiActionSaveSky=1024, uiActionLoadSky=2048, uiActionVideo=4096, uiActionPreview=8192,
-        uiActionRecordGuide=16384, uiActionGames=32768, uiActionOpenPacks=65536
+        uiActionRecordGuide=16384, uiActionGames=32768, uiActionOpenPacks=65536, uiActionGeneratePreviews=131072
     };
 
     struct UiFrame
@@ -75,20 +75,24 @@ namespace star
         void ParentMoved() { chillzone_.ParentMoved(); }
         void OpenQuick(float x,float y,const Settings&,bool keyboard=false);
         void PrepareLocalResources(bool panels) {
-            music_.Preload();
+            musicPacks_.Refresh();
+            waitingForCatalog_=true;
             if (panels) {
                 chillzone_.Prepare(window_);
                 lesson_.Prepare(window_, -1);
             }
         }
         bool PreparingLocalResources() const {
-            return music_.Preparing() || chillzone_.Preparing() || lesson_.Preparing();
+            return chillzone_.Preparing() || lesson_.Preparing();
         }
         void ReleaseIdlePanels() {
             chillzone_.ReleaseIdle();
             lesson_.ReleaseIdle();
         }
-        void StartMusic() { music_.Play(); }
+        void StartMusic() {
+            if (waitingForCatalog_) playAfterSync_=true;
+            else if (music_.Count()) music_.Play();
+        }
         void SetGamesOverlay(bool visible, bool playing);
         bool GamesFolded() const { return gamesOverlay_ && menuPhase_ >= 1.f; }
         void SetGamesOpacity(float opacity)
@@ -97,6 +101,7 @@ namespace star
             gamesOpacity_ = gamesOverlay_ ? std::clamp(opacity, 0.f, 1.f) : 1.f;
         }
         void SetGamesLoading(bool loading) { gamesLoading_ = loading; }
+        void BeginPreviews(const Settings&,const Camera&,const Universe&,double,bool);
         void BeginGuideClip(Settings&,const Camera&,const Universe&,double,bool);
         bool ParticleMotionEnabled() const { return particleMotion_; }
         bool ExportActive() const { return movie_.worker.valid() || clip_.Active(); }
@@ -122,6 +127,7 @@ namespace star
         bool IsGamesButtonAt(float dipX, float dipY) const { return HitTestWidget(dipX, dipY) == kIdMiniGames; }
         bool TitleBarVisible() const { return titleBarVisible_ && gamesOpacity_ >= 1.f; }
         bool WantsHandCursor() const;
+        bool WaitingForContent() const;
 
         uint32_t ConsumeActions();
         static constexpr auto kHiddenHint = L"Interface hidden · press Tab to show";
@@ -232,6 +238,7 @@ namespace star
         static constexpr float kChromeInset = 16.0f;
         static constexpr float kLeftWidth = 292.0f;
         static constexpr float kFlightPanelHeight = 452.0f;
+        static constexpr float kUniversePanelHeight = 507.0f;
         static constexpr int gripId=70, quickId=700, pageId=670, pageStride=6;
         struct Dock {
             D2D1_RECT_F bounds{}, content{};
@@ -386,10 +393,16 @@ namespace star
         Video movie_;
         GuideCapture clip_;
         friend class GuideCapture;
-        bool recordingScene_=false, lessonReady_=false;
+        bool recordingScene_=false, lessonReady_=false, animateLessonChange_=false;
         Music music_;
         MusicPacks musicPacks_;
-        enum PackControl { packBrowse = 465, packDownload = 469, packBack = 473, songDownload = 474 };
+        enum VideoControl { showMenus=482, runGuide, previewImages, previewVideos, generatePreviews };
+        enum PackControl { packBrowse=500,packDownload=532,packBack=564,songDownload=565 };
+        bool waitingForCatalog_=false,playAfterSync_=false;
+        int packPage_=0,trackPage_=0;
+        int PackPages() const {
+            return album_<0 ? (musicPacks_.Count()+3)/4 : (musicPacks_.Tracks(album_)+5)/6;
+        }
         int album_ = -1, songFocus_ = -1, confirmPack_ = -1;
         ULONGLONG confirmUntil_ = 0;
         void OpenResult(int side, const Navigation::Match& item);

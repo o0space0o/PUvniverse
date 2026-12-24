@@ -15,6 +15,7 @@ for (const file of files) {
   if (!file.isFile() || !type) continue;
   const path = join(file.parentPath, file.name);
   const name = relative(root, path).split(/[\\/]/).map(encodeURIComponent).join("/");
+  if (name.startsWith("Previews/")) continue;
   const bytes = await readFile(path);
   const route = Buffer.from(name);
   if (route.length > 255) throw Error("Invalid game path " + basename(path));

@@ -277,8 +277,11 @@ namespace star
     {
         d2dTarget_.Reset();
         interfaceView_.Reset();
-        sceneCopyView_.Reset();
-        sceneCopy_.Reset();
+        // The offscreen encoder already owns a matching backdrop texture.
+        if (window_ || !sceneCopyView_) {
+            sceneCopyView_.Reset();
+            sceneCopy_.Reset();
+        }
 
         D3D11_TEXTURE2D_DESC desc{};
         backBuffer_->GetDesc(&desc);
@@ -288,11 +291,13 @@ namespace star
         if (FAILED(hr)) { error = FormatError(L"Interface texture allocation", hr); return false; }
         hr = device_->CreateShaderResourceView(interfaceTexture.Get(), nullptr, &interfaceView_);
         if (FAILED(hr)) { error = FormatError(L"Interface texture view", hr); return false; }
-        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        hr = device_->CreateTexture2D(&desc, nullptr, &sceneCopy_);
-        if (FAILED(hr)) { error = FormatError(L"Interface backdrop allocation", hr); return false; }
-        hr = device_->CreateShaderResourceView(sceneCopy_.Get(), nullptr, &sceneCopyView_);
-        if (FAILED(hr)) { error = FormatError(L"Interface backdrop view", hr); return false; }
+        if (!sceneCopyView_) {
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            hr = device_->CreateTexture2D(&desc, nullptr, &sceneCopy_);
+            if (FAILED(hr)) { error = FormatError(L"Interface backdrop allocation", hr); return false; }
+            hr = device_->CreateShaderResourceView(sceneCopy_.Get(), nullptr, &sceneCopyView_);
+            if (FAILED(hr)) { error = FormatError(L"Interface backdrop view", hr); return false; }
+        }
 
         ComPtr<IDXGISurface> surface;
         hr = interfaceTexture.As(&surface);
@@ -625,6 +630,14 @@ namespace star
                 row[15] = std::round(p.bounds.bottom * dpi);
             }
         }
+        // Prime the particle point-list pipeline during startup. One cell just
+        // outside the frame reads transparent ink and cannot cover any controls.
+        if (!menuWarmed_ && menu.progress <= 0.f) {
+            constants[4] = constants[0];
+            constants[5] = constants[1];
+            constants[6] = constants[4] + 1.f;
+            constants[7] = constants[5] + 1.f;
+        }
         constants[175] = opacity;
         std::memcpy(constants + 64, menu.tiles, sizeof menu.tiles);
         std::memcpy(constants + 112, menu.fixedViews, sizeof menu.fixedViews);
@@ -655,7 +668,7 @@ namespace star
         context_->PSSetConstantBuffers(4, 1, &empty);
         for (int pass = -1; pass < 3; ++pass)
         {
-            if (pass < 0 && menu.progress <= 0.0f) continue;
+            if (pass < 0 && menu.progress <= 0.0f && menuWarmed_) continue;
             if (pass >= 0)
             {
                 const auto& p = menu.portals[pass];
@@ -665,6 +678,7 @@ namespace star
                 constants[10] = p.phase; constants[11] = p.direction * 2;
                 context_->UpdateSubresource(buffer, 0, nullptr, constants, 0, 0);
             }
+            if (constants[6] <= constants[4] || constants[7] <= constants[5]) continue;
             context_->OMSetBlendState(menuBlend_.Get(), nullptr, 0xffffffff);
             context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
             context_->VSSetShader(menuVS_.Get(), nullptr, 0);
@@ -672,6 +686,7 @@ namespace star
             context_->VSSetConstantBuffers(3, 1, &buffer);
             context_->PSSetShader(menuPS_.Get(), nullptr, 0);
             context_->Draw(static_cast<UINT>((constants[6] - constants[4]) * (constants[7] - constants[5])), 0);
+            menuWarmed_ = true;
             context_->VSSetShaderResources(0, 1, nullSources);
             context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
         }
@@ -681,8 +696,13 @@ namespace star
 
     // Sample the small existing bloom target, never the full window. Copy
     // asynchronously and skip busy frames instead of making Present wait.
-    std::wstring Graphics::GameLight()
+    std::wstring Graphics::GameLight(bool opening)
     {
+        if (opening) {
+            // A parked overlay can belong to a different flight or palette.
+            lightPending_ = false;
+            nextLightSample_ = 0;
+        }
         if (!menuLight_) return {};
         const auto now = GetTickCount64();
         if (now < nextLightSample_) return {};
@@ -784,6 +804,7 @@ namespace star
         menuBlend_.Reset();
         menuPS_.Reset();
         menuVS_.Reset();
+        menuWarmed_ = false;
         d2dTarget_.Reset();
         interfaceView_.Reset();
         interfaceConstants_.Reset();

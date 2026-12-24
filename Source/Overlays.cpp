@@ -138,9 +138,13 @@ namespace star
         const bool touring=Guiding();
         const float inset=GutterX()+16,top=GutterY()+64,half=viewWidth_/2-inset-w;
         const float reach=asteroid_.shown ? 104.f : 10.f;
-        float maxX=std::max(0.f,half-reach),maxY=std::max(0.f,viewHeight_-GutterY()-top-h-12);
+        // Anchor to the home page and reserve room for settings and music.
+        // Only the backing and hit bounds grow when the user changes pages.
+        const float homeHeight=side?kUniversePanelHeight:kFlightPanelHeight;
+        const float reserved=std::max(h,540.f);
+        float maxX=std::max(0.f,half-reach),maxY=std::max(0.f,viewHeight_-GutterY()-top-reserved-12);
         const float homeX=touring?0.f:-inset;
-        const float homeY=touring?0.f:std::clamp((viewHeight_-h)*.5f-top,0.f,maxY);
+        const float homeY=touring?0.f:std::clamp((viewHeight_-homeHeight)*.5f-top,0.f,maxY);
         if(!side && gridShown_) {
             float gap=viewWidth_-GutterX()-inset-w-std::min(434.f,viewWidth_*.5f-GutterX()-152);
             maxX=std::min(maxX,std::max(0.f,(gap-425)*.5f));
@@ -149,7 +153,7 @@ namespace star
         float x=homeX+(touring?0.f:dock.dx);
         float y=std::clamp(homeY+(touring?0.f:dock.dy),0.f,maxY);
         auto constrain=[&](float width,float start) {
-            float stop=std::max(0.f,half-width/2-9),clearance=start-top-h-10;
+            float stop=std::max(0.f,half-width/2-9),clearance=start-top-reserved-10;
             if(x>stop && clearance>=0) maxY=std::min(maxY,clearance);
             if(y>clearance) maxX=std::min(maxX,stop);
         };
@@ -410,6 +414,7 @@ namespace star
             bool list=id>=pageId+4 && id<=pageId+5;
             int at=list?(n.leaf[2]==2?savedStart_:listStart_)/5:n.query.empty()?n.leaf[n.page]:n.resultOffset;
             int count=list?((n.leaf[2]==2?int(lists_.size()):music_.Count())+4)/5:n.count;
+            if (list && n.leaf[2]==3) {at=album_<0?packPage_:trackPage_;count=PackPages();}
             if(count<2) return true;
             int to=key==VK_HOME?0:key==VK_END?count-1:(at+dx+count)%count;
             if(at==to) return true;

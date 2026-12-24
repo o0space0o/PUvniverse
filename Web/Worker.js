@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import albums from "./Public/Shared/Albums.js";
+import bundledAlbums from "./Public/Shared/Albums.js";
+import { readCatalog } from "./Public/Catalog.js";
 
 const desktopOrigin = "https://chillzone.puvniverse.invalid";
 const roomLimit = 64;
@@ -33,42 +34,106 @@ function trackStream(body, { offset, size }) {
   });
 }
 
-// Only catalogue entries are public. Never forward a client URL, headers or
-// cookies to GitHub. All ranges refer to stored (uncompressed) ZIP entries.
-async function albumDownload(url, method) {
-  const album = albums.find(item => url.pathname === "/albums/" + item.file);
-  const index = /^\?track=(0|[1-9]\d*)$/.exec(url.search)?.[1];
-  const song = album?.songs[index];
-  if (!album || (url.search && !song)) return new Response(null, { status: 404 });
-  if (method !== "GET" && method !== "HEAD") {
-    return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
-  }
-  const size = song?.size ?? album.size;
-  const range = song && song.offset + "-" + (song.offset + size - 1);
-  const headers = { Accept: "application/octet-stream", "User-Agent": "PUvniverse", "Accept-Encoding": "identity" };
-  if (song) headers.Range = "bytes=" + range;
+// Retain only validated metadata, never a request body, signed URL or audio.
+// Each isolate occasionally revalidates the same public manifest with GitHub.
+const catalogSource = "https://raw.githubusercontent.com/o0space0o/PUvniverse/main/Shared/Albums.json";
+let listing, tag, checked = 0, healthy = false;
+async function currentAlbums() {
+  const now = Date.now();
+  if (now-checked < (healthy ? 30000 : 5000)) return listing ?? bundledAlbums;
   try {
-    const source = await fetch("https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/" + album.file, {
-      method, redirect: "follow", headers,
+    const headers = { Accept:"application/json", "User-Agent":"PUvniverse" };
+    if (tag) headers["If-None-Match"]=tag;
+    const source=await fetch(catalogSource, {
+      headers, redirect:"error", cache:"no-store", signal:AbortSignal.timeout(6000)
     });
-    const length = Number(source.headers.get("Content-Length"));
-    const full = source.status === 200 && length === album.size;
-    const partial = song && source.status === 206 && length === size &&
-      source.headers.get("Content-Range") === "bytes " + range + "/" + album.size;
-    if ((full || partial) && (method === "HEAD" || source.body)) {
-      const body = method === "HEAD" ? null : song && full ? trackStream(source.body, song) : source.body;
-      const name = song ? "Track-" + (Number(index) + 1) + ".mp3" : album.file;
-      return new Response(body, { headers: {
-        "Accept-Ranges": "none",
-        "Content-Type": song ? "audio/mpeg" : "application/zip", "Content-Length": String(size),
-        "Content-Disposition": 'attachment; filename="' + name + '"',
-        "Cache-Control": "public, max-age=86400, immutable",
-        "Cross-Origin-Resource-Policy": "same-origin", "X-Content-Type-Options": "nosniff",
-      } });
+    if (source.status!==304 || !listing) {
+      listing=await readCatalog(source);
+      tag=source.headers.get("ETag");
+    }
+    healthy=true;
+  } catch { healthy=false; }
+  checked=Date.now();
+  return listing ?? bundledAlbums;
+}
+
+function trackRange(value,size) {
+  const parts=/^bytes=(\d*)-(\d*)$/i.exec(value);
+  if (!parts || (!parts[1] && !parts[2])) return null;
+  const start=parts[1]?Number(parts[1]):Math.max(0,size-Number(parts[2]));
+  const end=parts[1] && parts[2]?Math.min(size-1,Number(parts[2])):size-1;
+  return start<=end ? {start,end} : null;
+}
+
+// Manual redirects keep even a signed asset URL confined to the GitHub CDN.
+async function releaseAsset(album, method, headers) {
+  const tag=encodeURIComponent(album.release), file=encodeURIComponent(album.file);
+  const url="https://github.com/o0space0o/PUvniverse/releases/download/"+tag+"/"+file+"?v="+album.digest;
+  const options={method,headers,redirect:"manual",cache:"no-store"};
+  const source=await fetch(url,options);
+  if (![301,302,303,307,308].includes(source.status)) return source;
+  await source.body?.cancel();
+  const next=new URL(source.headers.get("Location"));
+  if (next.protocol!=="https:" || next.username || next.password ||
+      !["release-assets.githubusercontent.com","objects.githubusercontent.com"].includes(next.host))
+    throw Error("Unexpected release host");
+  return fetch(next,options);
+}
+
+// Resolve only a published album and track. Client offsets are relative to
+// the MP3 and are translated here, never forwarded to the ZIP host directly.
+async function albumDownload(url, request) {
+  const {method}=request;
+  if (method !== "GET" && method !== "HEAD")
+    return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+  const albums=await currentAlbums();
+  if (url.pathname==="/albums/catalog.json") {
+    if (!healthy) return new Response(null,{status:503,headers:{"Cache-Control":"no-store"}});
+    return new Response(method==="HEAD"?null:JSON.stringify({version:1,albums}),{headers:{
+      "Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store",
+      "Cross-Origin-Resource-Policy":"same-origin","X-Content-Type-Options":"nosniff"
+    }});
+  }
+  const album=albums.find(item=>url.pathname==="/albums/"+encodeURIComponent(item.file));
+  const index=url.searchParams.get("track"), version=url.searchParams.get("v");
+  const song=/^(0|[1-9]\d*)$/.test(index) ? album?.songs[index] : undefined;
+  if (!album || (index!==null && !song) || url.searchParams.size!==Number(index!==null)+Number(version!==null))
+    return new Response(null,{status:404});
+  if (version!==null && version!==album.digest)
+    return new Response(null,{status:409,headers:{"Cache-Control":"no-store"}});
+
+  const total=song?.size ?? album.size;
+  const etag='"'+(song?.digest ?? album.digest)+'"';
+  const rangeValue=song && method==="GET" && request.headers.get("Range");
+  const requested=rangeValue && (!request.headers.has("If-Range") || request.headers.get("If-Range")===etag);
+  const range=requested ? trackRange(rangeValue,total) : {start:0,end:total-1};
+  if (!range) return new Response(null,{status:416,headers:{"Content-Range":"bytes */"+total}});
+  const size=range.end-range.start+1;
+  const offset=(song?.offset ?? 0)+range.start;
+  const assetRange="bytes "+offset+"-"+(offset+size-1)+"/"+album.size;
+  const headers={Accept:"application/octet-stream","User-Agent":"PUvniverse","Accept-Encoding":"identity"};
+  if (song) headers.Range="bytes="+offset+"-"+(offset+size-1);
+  try {
+    const source=await releaseAsset(album,method,headers);
+    const length=Number(source.headers.get("Content-Length"));
+    const full=source.status===200 && length===album.size;
+    const partial=song && source.status===206 && length===size && source.headers.get("Content-Range")===assetRange;
+    if ((full || partial) && (method==="HEAD" || source.body)) {
+      const body=method==="HEAD"?null:song && full?trackStream(source.body,{offset,size}):source.body;
+      const name=song?"Track-"+(Number(index)+1)+".mp3":album.file;
+      const result={
+        "Accept-Ranges":song?"bytes":"none",
+        "Content-Type":song?"audio/mpeg":"application/zip", "Content-Length":String(size),
+        "Content-Disposition":(song?"inline":"attachment")+'; filename="'+name+'"',
+        "Cache-Control":version?"public, max-age=86400, immutable":"no-store",
+        "Cross-Origin-Resource-Policy":"same-origin","X-Content-Type-Options":"nosniff",ETag:etag
+      };
+      if (requested) result["Content-Range"]="bytes "+range.start+"-"+range.end+"/"+total;
+      return new Response(body,{status:requested?206:200,headers:result});
     }
     await source.body?.cancel();
   } catch { /* Do not forward upstream errors or signed release URLs. */ }
-  return new Response(null, { status: 502 });
+  return new Response(null,{status:502});
 }
 
 function send(socket, packet) {
@@ -100,7 +165,7 @@ function description(sdp, type, kind) {
 export default {
   fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/albums/")) return albumDownload(url, request.method);
+    if (url.pathname.startsWith("/albums/")) return albumDownload(url, request);
     if (url.pathname !== "/chillzone") return env.ASSETS.fetch(request);
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("WebSocket required", { status: 426 });

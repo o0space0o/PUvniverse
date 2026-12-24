@@ -28,6 +28,8 @@ namespace star
         void MovieFrame(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe,
             float time, const std::array<float,16>* electron);
 
+        static bool SavePng(const std::wstring& path, uint8_t* pixels, uint32_t width, uint32_t height,
+            uint32_t sourcePitch, std::wstring& error);
         bool RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
             uint32_t width, uint32_t height, std::wstring& savedPath, std::wstring& error);
 

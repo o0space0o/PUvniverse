@@ -44,36 +44,37 @@ namespace star
             if (!left.empty() && (left.back() == L'\\' || left.back() == L'/')) return left + right;
             return left + L"\\" + right;
         }
+    }
 
-        bool SavePng(const std::wstring& path, uint8_t* pixels, uint32_t width, uint32_t height, uint32_t sourcePitch, std::wstring& error)
-        {
-            ComPtr<IWICImagingFactory> factory;
-            HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
-            if (FAILED(hr)) { error = FormatError(L"Image encoder creation", hr); return false; }
+    bool Renderer::SavePng(const std::wstring& path, uint8_t* pixels, uint32_t width, uint32_t height,
+        uint32_t sourcePitch, std::wstring& error)
+    {
+        ComPtr<IWICImagingFactory> factory;
+        HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+        if (FAILED(hr)) { error = FormatError(L"Image encoder creation", hr); return false; }
 
-            ComPtr<IWICStream> stream;
-            hr = factory->CreateStream(&stream);
-            if (SUCCEEDED(hr)) hr = stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE);
-            if (FAILED(hr)) { error = FormatError(L"Image file creation", hr); return false; }
+        ComPtr<IWICStream> stream;
+        hr = factory->CreateStream(&stream);
+        if (SUCCEEDED(hr)) hr = stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE);
+        if (FAILED(hr)) { error = FormatError(L"Image file creation", hr); return false; }
 
-            ComPtr<IWICBitmapEncoder> encoder;
-            hr = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder);
-            if (SUCCEEDED(hr)) hr = encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache);
-            ComPtr<IWICBitmapFrameEncode> frame;
-            if (SUCCEEDED(hr)) hr = encoder->CreateNewFrame(&frame, nullptr);
-            if (SUCCEEDED(hr)) hr = frame->Initialize(nullptr);
-            if (SUCCEEDED(hr)) hr = frame->SetSize(width, height);
-            WICPixelFormatGUID pixelFormat = GUID_WICPixelFormat32bppBGRA;
-            if (SUCCEEDED(hr)) hr = frame->SetPixelFormat(&pixelFormat);
-            if (FAILED(hr)) { error = FormatError(L"PNG frame setup", hr); return false; }
+        ComPtr<IWICBitmapEncoder> encoder;
+        hr = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder);
+        if (SUCCEEDED(hr)) hr = encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache);
+        ComPtr<IWICBitmapFrameEncode> frame;
+        if (SUCCEEDED(hr)) hr = encoder->CreateNewFrame(&frame, nullptr);
+        if (SUCCEEDED(hr)) hr = frame->Initialize(nullptr);
+        if (SUCCEEDED(hr)) hr = frame->SetSize(width, height);
+        WICPixelFormatGUID pixelFormat = GUID_WICPixelFormat32bppBGRA;
+        if (SUCCEEDED(hr)) hr = frame->SetPixelFormat(&pixelFormat);
+        if (FAILED(hr)) { error = FormatError(L"PNG frame setup", hr); return false; }
 
-            // WIC accepts the native D3D row pitch, including alignment padding.
-            hr = frame->WritePixels(height, sourcePitch, sourcePitch * height, pixels);
-            if (SUCCEEDED(hr)) hr = frame->Commit();
-            if (SUCCEEDED(hr)) hr = encoder->Commit();
-            if (FAILED(hr)) { error = FormatError(L"PNG encoding", hr); return false; }
-            return true;
-        }
+        // WIC accepts the native D3D row pitch, including alignment padding.
+        hr = frame->WritePixels(height, sourcePitch, sourcePitch * height, pixels);
+        if (SUCCEEDED(hr)) hr = frame->Commit();
+        if (SUCCEEDED(hr)) hr = encoder->Commit();
+        if (FAILED(hr)) { error = FormatError(L"PNG encoding", hr); return false; }
+        return true;
     }
 
     bool Renderer::Initialize(Graphics& graphics, std::wstring& error)

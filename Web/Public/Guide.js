@@ -1,4 +1,5 @@
 import { GuideClip } from "./Video.js";
+import { whileWaiting } from "./Files.js";
 import { bounds, frameStage } from "./Layout.js";
 import tour from "./Shared/Tour.js";
 import controls from "./Shared/Controls.js";
@@ -54,6 +55,67 @@ export class Guide {
     this.scene.tour=this;
   }
 
+  // The encoder asks for exactly one complete frame. It may spend any
+  // amount of wall time encoding it without advancing the simulation.
+  async capture(job,work) {
+    if(this.restore || this.transfer || this.clip) throw Error("Finish the current Guide first");
+    const clip={
+      job, dt:1/30, waiting:true, settings:this.settings, steps:this.steps,
+      take:(frame,write)=>new Promise((resolve,reject)=>{
+        if(this.clip!==clip || job.cancel) return reject(clip.error || new DOMException("Canceled","AbortError"));
+        Object.assign(clip,frame);
+        clip.waiting=false;
+        clip.reject=reject;
+        clip.write=canvas=>{
+          clip.waiting=true;
+          resolve(write(canvas));
+          clip.reject=null;
+        };
+        this.invalidate();
+      })
+    };
+    this.start();
+    this.transfer=null;
+    this.clip=clip;
+    this.recording=true;
+    this.menusOnly=!job.guide;
+    this.scene.title.inert=true;
+    this.card.dataset.capturing="true";
+    this.recordButton.title="Cancel recording (Esc)";
+    this.recordButton.focus({preventScroll:true});
+    try {
+      frameStage(this.main,true);
+      for(const panel of this.portals.panels) {
+        panel.visit("",0);
+        panel.settle();
+      }
+      if(this.menusOnly) this.card.dataset.menus="true";
+      // Music and Video can show filenames. Room lessons use the Guide's
+      // offline demo only, and the public room stays behind the mask.
+      clip.tour=this.steps.map((_,i)=>i).filter(i=>!["Music","Video"].includes(this.steps[i].page));
+      const result=await work(clip);
+      if(clip.error) throw clip.error;
+      return result;
+    } finally {
+      if(this.clip===clip) this.endClip(clip);
+    }
+  }
+
+  updateCapture(clip) {
+    this.recordButton.firstChild.textContent=clip.label+" · Cancel";
+    if(this.menusOnly) return;
+    const frameCount=Math.round(stepSeconds/clip.dt);
+    const lesson=clip.lesson ?? clip.tour[Math.floor(clip.index/frameCount)%clip.tour.length];
+    const phase=clip.phase ?? (clip.index%frameCount)/frameCount;
+    if(lesson!==this.index || clip.index===0) {
+      this.visit(lesson,clip.index===0 || !clip.length);
+      if(this.transfer) return;
+    }
+    this.progress=phase;
+    this.elapsed=phase*stepSeconds;
+    this.demonstrate();
+  }
+
   async record() {
     if(this.returning?.exit) return;
     if (this.clip) return this.endClip(this.clip, "Recording canceled");
@@ -73,7 +135,7 @@ export class Guide {
     this.recordButton.firstChild.textContent="Preparing 4K · Cancel";
     this.recordButton.focus({preventScroll:true});
     try {
-      await clip.prepare();
+      await whileWaiting(clip.prepare());
       if(this.clip!==clip) return;
       this.portals.panels.forEach(panel=>panel.settle());
       const step=this.steps[this.index];
@@ -88,16 +150,26 @@ export class Guide {
 
   finishFrame() {
     const clip=this.clip;
-    if(clip.index!==clip.length || clip.finishing) return;
+    if(clip.job || clip.index!==clip.length || clip.finishing) return;
     const step=this.steps[this.index];
     const name="PUvniverse - Guide "+String(this.index+1).padStart(2,"0")+" - "+step.title+".mp4";
-    clip.finish(name).then(()=>this.endClip(clip,"4K guide clip ready"),
+    whileWaiting(clip.finish(name)).then(()=>this.endClip(clip,"4K guide clip ready"),
       error=>this.endClip(clip,error.message));
   }
 
   endClip(clip,message) {
     if (this.clip!==clip) return;
-    clip.close();
+    if(clip.job) {
+      if(message) {
+        const canceled=message==="Recording canceled";
+        if(canceled) clip.job.cancel=true;
+        clip.error=canceled ? new DOMException(message,"AbortError") : Error(message);
+        clip.reject?.(clip.error);
+        clip.job.stop?.();
+      }
+      this.menusOnly=false;
+      delete this.card.dataset.menus;
+    } else clip.close();
     if (this.recording) {
       frameStage(this.main,false,true);
       this.recording=false;
@@ -107,6 +179,11 @@ export class Guide {
     delete this.card.dataset.capturing;
     this.recordButton.title=this.recordTip;
     this.recordButton.firstChild.textContent="Record 4K";
+    if(clip.job) {
+      this.stop(true);
+      this.transfer=null;
+      return;
+    }
     this.visit(this.index);
     if(message) this.show(message.slice(0,68));
   }
@@ -181,7 +258,10 @@ export class Guide {
       this.invalidate();
       return;
     }
-    if(this.clip) this.endClip(this.clip);
+    if(this.clip) {
+      this.endClip(this.clip,"Recording canceled");
+      if(!this.restore) return;
+    }
     if(!immediate && !this.reduced.matches && this.base!=null && this.wave) {
       // Use the same easing as Next, even if the visitor pauses midway through a lens demo.
       this.returning??={elapsed:0,from:this.wave};
@@ -215,7 +295,7 @@ export class Guide {
   }
 
   visit(index,immediate=false) {
-    if(this.clip || this.returning?.exit) return;
+    if((this.clip && !this.clip.job) || this.returning?.exit) return;
     if(index>=this.steps.length) return this.stop();
     index=Math.max(0,index);
     // Keep the current lesson and its controls mounted until the effect
@@ -304,6 +384,7 @@ export class Guide {
       if(pending.capture) return this.record();
       return this.visit(pending.index);
     }
+    if(this.clip?.job) return this.updateCapture(this.clip);
     if(this.paused && !this.recording) return;
     if(this.recording) {
       this.elapsed=this.clip.index*this.clip.dt;
@@ -312,6 +393,11 @@ export class Guide {
     const t=this.elapsed;
     this.progress=this.recording ? (this.clip.index+1)/this.clip.length : Math.min(1,t/stepSeconds);
     if(t>=stepSeconds) return this.visit(this.index+1);
+    this.demonstrate();
+  }
+
+  demonstrate() {
+    const t=this.elapsed;
     if(!this.field || t<.82) return;
     // Show one stable alternate value without a moving sweep under reduced motion.
     const phase=(t-.82)/4.3;
@@ -321,7 +407,7 @@ export class Guide {
 
   travel(rows) {
     const move=this.transfer;
-    if (!move?.phase || this.recording) return;
+    if (!move?.phase || this.recording && !this.clip?.job) return;
     const target=bounds(this.scene.title.querySelector(".guide-link"));
     const dock=Number(this.card.dataset.side);
     for(let i=0;i<2;++i) {

@@ -4,6 +4,9 @@
 #include <wrl/client.h>
 
 #include <array>
+#include <atomic>
+#include <memory>
+#include <span>
 #include <string>
 #include <future>
 #include <vector>
@@ -17,10 +20,13 @@ namespace star
 
         struct Entry {
             std::wstring title, key, path;
-            int resource{};
+            bool remote{};
             float duration{};
+            std::wstring release,archive,digest;
+            unsigned offset{},size{},archiveBytes{};
+            std::vector<std::wstring> chunks;
         };
-        Music();
+        void Catalog(std::vector<Entry> songs,bool startup);
         int Count() const { return int(queue_.size()); }
         int Index() const { return track_; }
         const Entry& At(int i) const { return queue_.at(i); }
@@ -35,8 +41,6 @@ namespace star
         bool SaveList(const std::wstring& path) const;
         void Restore();
         ~Music();
-        void Preload() { if (Count()) Prepare(); }
-        bool Preparing() const { return loading_.valid(); }
         void Play();
         void Update(float delta, bool visualize, bool scrubbing = false);
         void Shutdown();
@@ -54,6 +58,7 @@ namespace star
         float Volume() const { return volume_; }
         bool Muted() const { return muted_; }
         bool Playing() const { return playing_; }
+        bool Buffering() const { return playing_ && !error_ && loading_.valid() && Status(); }
         Repeat RepeatMode() const { return repeat_; }
         const std::array<float, 3>& Bands() const { return bands_; }
         float Loudness() const { return loudness_; }
@@ -74,7 +79,13 @@ namespace star
     private:
         friend class GuideCapture;
         float clipDuration_ = 0.0f;
-        static Audio ReadAudio(const Entry& entry);
+        struct Stream {
+            std::atomic<bool> ready=false,canceled=false;
+            Audio opening;
+        };
+        static Audio Load(Entry entry,const std::shared_ptr<Stream>& stream);
+        static Audio ReadAudio(const Entry& entry,const std::shared_ptr<Stream>& stream);
+        static Audio DecodeBytes(const std::wstring& path,std::span<const BYTE> bytes);
         void Smooth(float delta);
         void Prepare();
         void StartVoice();
@@ -84,7 +95,10 @@ namespace star
         void Measure(const Audio& audio);
         void ResetSpectrum();
 
-        std::vector<Entry> queue_;
+        std::vector<Entry> queue_,defaults_;
+        std::shared_ptr<Stream> stream_;
+        Audio lead_;
+        bool partial_=false;
         std::wstring pendingKey_;
         std::future<Audio> loading_;
         Audio current_;

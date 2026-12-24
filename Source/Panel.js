@@ -105,11 +105,12 @@ function advance(value,delta,max,min=0,resist=moved) {
   return delta>0?max-(left<1?0:left):left<1?0:left;
 }
 
-function position(width,height,frame,grid) {
+function position(width,height,roomHeight,grid) {
   if(panel.controls.inert) end(true);
   const dockWidth=width-size.rightInset;
   const half=(dockWidth+12)/2, roomWidth=Math.min(434,half-152);
-  const top=30, panelHeight=frame.h*frame.scale, bottom=top+panelHeight+10;
+  // Keep the header fixed while pages, messages or camera feeds change.
+  const top=30, panelHeight=Math.min(648,648*roomWidth/434,roomHeight), bottom=top+panelHeight+10;
   let maxX=Math.max(0,half-roomWidth-10), maxY=Math.max(0,height-bottom-2);
   const touring=demo>=-1;
   // The host starts below the 48-pixel title bar and inside the vertical gutters.
@@ -118,8 +119,9 @@ function position(width,height,frame,grid) {
   const xStart=homeX+(touring?0:dockX);
   const yStart=Math.max(0,Math.min(maxY,homeY+(touring?0:dockY)));
   if (grid) maxX=Math.min(maxX,Math.max(0,dockWidth-roomWidth-gridLeft-420));
+  const xLimit=span=>Math.max(0,half-roomWidth-span/2-9);
   const restrict=(span,y,x,dy)=>{
-    const stop=Math.max(0,half-roomWidth-span/2-9);
+    const stop=xLimit(span);
     if(x>stop && bottom<=y) maxY=Math.min(maxY,y-bottom);
     if(bottom+dy>y) maxX=Math.min(maxX,stop);
   };
@@ -133,7 +135,11 @@ function position(width,height,frame,grid) {
   deltaX=deltaY=0;
   moved=false;
   const x = dx === -size.rightInset ? width-roomWidth : Math.round(dockWidth-roomWidth-dx);
-  return {x,y:top+Math.round(dy)};
+  const y=top+Math.round(dy);
+  let end=height-12;
+  if (dx>xLimit(size.orbit)) end=Math.min(end,height-69-size.orbit);
+  if (dx>xLimit(292)) end=Math.min(end,height-69);
+  return {x,y,available:Math.min(roomHeight,end-y)};
 }
 
 function grip(opacity,time) {
@@ -243,9 +249,10 @@ function paint(now) {
     const roomH=size.narrow?Math.min(860,Math.max(540,h-72)):Math.min(h-46,860);
     const options={speed:demo>=-1 && speed?Math.max(1,speed):speed,
       animate:!motion.matches,pagePortals:true,smoke};
-    const measured=panel.prepare(roomW,roomH,time,options);
-    grid=measured.grid && !!(panel.page===1 || panel.room.watched.length || panel.gridTrip);
-    const {x,y}=position(w,h,measured,grid);
+    grid=panel.room.limit>1 && !!(panel.page===1 || panel.room.watched.length || panel.gridTrip);
+    const {x,y,available}=position(w,h,roomH,grid);
+    const measured=panel.prepare(roomW,available,time,options);
+    measured.height=roomH; // Keep the floating grid independent of panel travel.
     panel.controls.style.translate=x+"px "+y+"px";
     const left=x+measured.left, bottom=y+measured.h*measured.scale;
     box=[left,y-15*measured.scale,left+434*measured.scale,bottom];

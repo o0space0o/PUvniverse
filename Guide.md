@@ -13,7 +13,7 @@ The browser cannot check free system RAM. In browsers with Web Locks, a second t
 
 ## Taking the tour
 
-Choose **Guide** in the title bar. The tour has **82 steps** on Windows and in the browser, including 43 settings and a lesson on [downloading music packs](#adding-a-music-pack). Seven steps highlight the gamepad and explain asteroid inspection and play. The tour leaves Games closed and fires no shots.
+Choose **Guide** in the title bar. The tour has **84 steps** on Windows and in the browser, including 43 settings and a lesson on [downloading music packs](#adding-a-music-pack). Seven steps highlight the gamepad and explain asteroid inspection and play. The tour leaves Games closed and fires no shots.
 
 The tour advances automatically. Each lesson lasts 5.6 seconds, with a little extra time for menu transitions. Choose **Pause** to study a step and **Play** to resume. Use **Back** and **Next** or the left and right arrow keys to move between steps. **Home** and **End** jump to the first and last steps. **Finish**, **Exit** and **Esc** restore your settings and menus. Flight continues from your current position and heading. Reduced motion starts the tour paused.
 
@@ -32,6 +32,8 @@ The clip includes only the observatory. Live conversations, cameras, hint text a
 Choose a black hole by its label to open a menu. The active portal becomes **Return**. Smaller portals below **Search** jump directly to a section. Search works separately in each menu. Try *blue* on the right or *volume* in Chillzone.
 
 In playlists and search results, **Previous** and **Next** loop around the list. The number between them shows your page and the total. From the environment, press **Shift + Tab** to move focus to the controls. Use **Tab** or **Shift + Tab** to reach a portal. The left and right arrow keys change pages, and **Home** and **End** jump to the first and last pages.
+
+A small spinning ring beside the pointer means the app is preparing something, such as a new asteroid or a music download. Quick actions usually finish before it appears. You can still use available controls while the ring is visible. During gameplay the particle sight stays in place.
 
 ### Arranging the menus
 
@@ -113,7 +115,7 @@ These are artistic false-color simulations. The bands draw on the temperature an
 
 ## Inspecting asteroids
 
-Select the gamepad in the title bar to open **Games**. The right menu opens on **Inspect**. **Library** lists *Shoot the asteroid*. Choose it to return to the inspector. Both **Inspect** and **Settings** show the rock against your current flight. The music keeps playing.
+Select the gamepad in the title bar to open **Games**. The right menu opens on **Library**. Choose **Launch game** to play *Shoot the asteroid* or **Inspect rock** to study the preview. The same interactive rock stays in view across **Library**, **Inspect** and **Settings**. The music keeps playing.
 
 On Windows, Games runs locally in Microsoft Edge WebView2 and needs WebGL 2. While **Opening Games** is visible, press **Esc** or select the gamepad again to cancel. You can drag the empty part of the title bar to move the window. If Games cannot open, finish any 4K export, close the expanded video viewer and resolve any permission prompt. Stop sharing your microphone, camera or screen in Chillzone before changing menus. Opening Games leaves the room.
 
@@ -128,11 +130,11 @@ On Windows, Games runs locally in Microsoft Edge WebView2 and needs WebGL 2. Whi
 - The timeline shows the phase, simulation time in seconds and playback direction. A tick marks contact. When **Forward** changes to **Rewinding**, the marker moves left and the timer counts down.
 - The inspector rewinds automatically as the burst thins out, after at most seven seconds of unpaused playback. You can pause and orbit in either direction. **Restore rock** resets the specimen immediately at the current viewing angle. Choosing another asteroid starts a fresh inspection.
 - In **Settings**, adjust auto rotation, rotation speed (0.25–2×), zoom (65–120%) and impact speed (0.5–1.5×). **Star power** (0.25–1.5×) controls how deeply the next shot travels. **Impact speed** controls playback. Turn off auto rotation, set impact speed to 0.5× and click the same spot at two power levels, restoring the rock between shots. **Reset controls** restores the Games defaults. These preferences last for the current session and stay out of exported environment settings.
-- Use **Search games** to find a control. Hold the grip to drag the menu. **Return** or **Esc** brings back the Universe menu. The inspection stays out of 4K environment stills.
+- Use **Search games** to find a control. Hold the grip to drag the menu. **Back to library** brings back the launch controls. **Return** in the library or **Esc** outside play brings back the Universe menu. The inspection stays out of 4K environment stills.
 
 ## Playing Shoot the asteroid
 
-Open **Games → Inspect → Launch game**. The title bar, menus, visualizer and inspection fade out together. The sight, score and game controls fade in over the same flight. **Esc** can cancel the switch. With reduced motion or **Portal motion** at zero, the controls change immediately.
+Open **Games → Library → Launch game**. The title bar, menus, visualizer and inspection fade out together. The sight, score and game controls fade in over the same flight. **Esc** can cancel the switch. With reduced motion or **Portal motion** at zero, the controls change immediately.
 
 This is a single-player game. Five rocks pass one at a time in shuffled order. Set **Star power**, **Impact speed**, rotation, zoom and asteroid quality in **Games → Settings** before launch.
 
@@ -144,7 +146,7 @@ This is a single-player game. Five rocks pass one at a time in shuffled order. S
 - Try a glancing strike. Watch the asteroid tilt and scatter into fine particles all the way to the far rim.
 - The camera banks gently with the pass unless you prefer reduced motion.
 - Press **P** to pause or resume the game and flight together. With the play area focused, **Tab** hides or shows the score and controls. **F11** toggles full screen. **F12** saves the underlying environment without the asteroid, sight or controls.
-- Choose **End game** or press **Esc** to fade the menus back in and return to the same inspection. Launch again for a new score.
+- Choose **End game** or press **Esc** to return to **Library** with the same preview. Launch again for a new score.
 
 ## Transferring settings
 
@@ -160,17 +162,19 @@ PUvniverse starts with its defaults on launch or refresh. Import applies a setti
 
 ## Music and the electron
 
-Each Windows launch or browser refresh shuffles the seven included songs once. Each song appears once per pass through that queue. Opening a saved or imported list preserves its order. Windows plays the included music offline. The browser streams one section ahead and can reuse locally cached sections. If the connection drops, press **Play** to retry from the interruption.
+Every Windows launch or browser refresh shuffles the starting queue. It currently has seven songs. The app checks the GitHub catalog in the background. Opening **Music → Packs** checks it again. New releases can take a few minutes to appear. Choose **Restore songs** for the latest starting mix. Opening a saved or imported list preserves its order.
+
+The music streams on demand. The first play requires internet access unless you already have the track locally. To keep a song, download it through **Music → Packs**, then save the playlist. You can also add your own MP3 or WAV files. The environment starts even when music is unavailable. Adult packs stay out of automatic playback.
 
 The transport below the electron controls playback, track selection, repeat, mute, volume and seeking. If browser autoplay is blocked, click Play. Open **Electron** and choose **Sound** for sensitivity, bass and treble, **Motion** for beat response, tumble and orbital speed, or **Energy** for luminosity, stereo response and color shift.
 
-1. Open **Music** and browse **Queue**. Use **Previous**, **Next** or the mouse wheel to loop through tracks five at a time. Choose the current track heading to return to its page. Select a track to play it. **+1** moves a track directly after the current song. Move the current song up or down, or remove it from this list.
-2. Under **Manage**, name a playlist, add local MP3 or WAV recordings, shuffle or restore the seven included songs. Save the list before closing. Duplicate makes an editable copy. Enter a new name before choosing Rename. Each local file can be up to 256 MiB. In the browser, each local track must also fit within 512 MiB after decoding. Long recordings and multichannel WAV files can reach that limit even when the file itself is small.
+1. Open **Music** and browse **Queue**. Use **Previous**, **Next** or the mouse wheel to loop through tracks five at a time. Choose the current track heading to return to its page. Select a track to play it. **+1** moves a track directly after the current song. The toolbar below the songs lets you move or remove the current track and add a local file.
+2. Under **Manage**, name a playlist, add local MP3 or WAV recordings, shuffle or restore the starting mix. Save the list before closing. Duplicate makes an editable copy. Enter a new name before choosing Rename. Each local file can be up to 256 MiB. In the browser, each local track must also fit within 512 MiB after decoding. Long recordings and multichannel WAV files can reach that limit even when the file itself is small.
 3. Choose **Saved** to reopen a saved list. Under **Manage**, **Export** creates a `.puvlist` file with song names, durations, order and identifiers. **Import** opens the list. If an older playlist includes a recording that no longer ships with the app, use **Add track** to relink the original file. Its position in the playlist stays the same.
 
 On Windows, keep your original recordings in place. The app remembers where to find them. A browser can keep copies in site storage. Clearing that storage removes the saved copies and lists. Removing a song from a playlist leaves its original file intact. Playlist exports exclude audio data and local file paths.
 
-**Music → Manage → Restore songs** replaces the current queue with the seven included songs. Save your playlist first if you want to keep its order and local tracks.
+**Music → Manage → Restore songs** replaces the current queue with the shuffled starting mix. Save your playlist first if you want to keep its order and local tracks.
 
 ### Adding a music pack
 
@@ -194,7 +198,7 @@ On **Windows**, PUvniverse verifies the download and saves the MP3s under `Music
 
 #### Manual download
 
-You can also download the ZIP files directly from GitHub. The four packs contain 21 tracks, including the seven that come with the app. **Bold** titles are already in the starting queue.
+You can also download the ZIP files directly from GitHub. The four packs contain 21 tracks, including the seven in the starting mix. **Bold** titles are already in the starting queue.
 
 | Track | [22.12.26 · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/22.12.26.zip) | [23.12.26 · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/23.12.26.zip) | [24.12.26 · 18+ · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/24.12.26.zip) |
 | --- | --- | --- | --- |
@@ -211,12 +215,32 @@ The fourth pack, [Friends · ZIP](https://github.com/o0space0o/PUvniverse/releas
 
 1. Download the ZIP you want and extract it into a folder you want to keep. In Windows, right-click the ZIP and choose **Extract All**.
 2. Open **Music → Manage → Add track** in PUvniverse. **Import** opens a saved playlist file instead.
-3. Select the extracted MP3 files. You can select several at once. If the seven included songs are still in your queue, skip tracks 6–8 of *22.12.26* and tracks 4–7 of *23.12.26* to avoid duplicates.
-4. Open **Queue** to check the track order. To reposition the current track, choose **Up** or **Down** on Windows, or **Move ↑** or **Move ↓** in the browser. Return to **Manage**, enter a playlist name and choose **Save**. Reopen it later in **Music → Saved**.
+3. Select the extracted MP3 files. You can select several at once. If the seven starting songs are still in your queue, skip tracks 6–8 of *22.12.26* and tracks 4–7 of *23.12.26* to avoid duplicates.
+4. Open **Queue** to check the track order. Use **Up** and **Down** in the toolbar beneath the list to move the current track. Return to **Manage**, enter a playlist name and choose **Save**. Reopen it later in **Music → Saved**.
+
+## Generating previews
+
+Choose **Video → Previews** on the left. Both options start selected. Turn either one off to generate only the other kind of preview.
+
+| Selection | What you get |
+|---|---|
+| Screenshots | Five 3840 × 2160 PNG images from different randomly selected Guide topics |
+| Videos | Two silent 1920 × 1080 MP4 clips, each 20 seconds at 30 fps. One shows flight and camera controls, the other shows color, stars and dust. |
+
+Choose **Generate previews**. On Windows, select a parent folder for a new dated subfolder. In the browser, choose where to save one ZIP if prompted, or look in your downloads. Keep the app open and the browser tab visible. Use **Cancel export** or **Esc** to stop. Rendering can take longer than the clips.
+
+The app renders its own Guide demonstrations. It leaves out personal playlists, messages, live camera feeds, the desktop and microphone audio. Review the files locally before sharing them. Generating previews does not upload anything.
 
 ## Recording a music video
 
-Open **Video**, choose a song and frame the flight. Video quality starts at **Medium**, with **Electron** on and **Big Bang** off. Change either option to include or remove it. **Preview 3 s** renders the opening seconds and remembers your starting view. To change it, reframe the flight and select **Use current view**. **Export MP4** renders from the beginning of the song. The recording includes the flight and selected song. Menus, gameplay, chat, shared video, microphone input and notifications stay out of it.
+Open **Video → Movie**, choose a song and frame the flight. The starting quality is **Medium**, with **Electron** on and **Big Bang** off. **Preview 3 s** renders the opening seconds and remembers your starting view. To reframe, select **Use current view**. **Export MP4** renders from the beginning of the song.
+
+- Leave **Show menus** off for a clean flight.
+- Turn **Show menus** on to include the flight and environment controls.
+- Turn **Run Guide** on to record the tour with its explanations, menus and the selected song. This mode skips Music and Video lessons so private file names stay out of the recording. Turning **Show menus** off also turns off **Run Guide**.
+- To capture just one lesson, choose **Record 4K** inside the Guide.
+
+The recording leaves out live gameplay, chat, shared video, microphone input and notifications.
 
 | Quality | Video target | About three minutes |
 | --- | --- | --- |
@@ -224,7 +248,7 @@ Open **Video**, choose a song and frame the flight. Video quality starts at **Me
 | Medium | 40 Mb/s | 904 MB |
 | High | 65 Mb/s | 1.47 GB |
 
-All three use 3840 × 2160 at 30 frames per second with H.264 and 48 kHz AAC stereo. Watch the frame count and estimated time remaining. Actual size and speed depend on the scene, hardware and encoder. Keep the app open until it finishes. **Cancel export** stops the job. Windows uses Media Foundation. The browser needs WebGL 2, OffscreenCanvas and WebCodecs with H.264 and AAC encoding. Long exports may require extra local storage.
+All three use 3840 × 2160 at 30 frames per second with H.264 and 48 kHz AAC stereo. Use the progress indicator to follow the export. Actual size and speed depend on the scene, hardware and encoder. Keep the app open until it finishes. **Cancel export** stops the job. Windows uses Media Foundation. The browser needs WebGL 2, OffscreenCanvas and WebCodecs with H.264 and AAC encoding. Long exports may require extra local storage.
 
 ## Chillzone
 

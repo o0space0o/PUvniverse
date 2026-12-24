@@ -1,7 +1,8 @@
 import { bounds } from "./Layout.js";
 import { qualityNames } from "./Quality.js";
 import controls from "./Shared/Controls.js";
-import albums from "./Shared/Albums.js";
+import { catalog } from "./Catalog.js";
+import { whileWaiting } from "./Files.js";
 
 export function defaults() {
   return Object.fromEntries(controls.map(([,id,,, ,v]) => [id, v]));
@@ -19,7 +20,7 @@ export function action(parent, title, run) {
   button.type = "button";
   button.className = "panel-button";
   button.append(ink(title));
-  button.onclick = run;
+  button.onclick = event => whileWaiting(run.call(button, event));
   parent.append(button);
   return button;
 }
@@ -50,13 +51,15 @@ function searchActions(side) {
     add("Music",2,"Saved playlists");
     add("Music",0,"Play next");
     add("Music",1,"Rename","Duplicate","Shuffle","Add tracks","Save","Import","Export","Restore songs");
-    add("Video",0,"Song","Quality","Export MP4","Preview","4K","Big Bang");
+    add("Video",0,"Song","Quality","Export MP4","Preview 3 s","4K","Big Bang","Show menus","Run Guide");
+    add("Video",1,"Generate previews","Screenshots","Videos");
   }
   return entries;
 }
 const destinations = {
   Camera:["Movement","Shortcuts"],
   Music:["Queue","Manage","Saved","Packs"],
+  Video:["Movie","Previews"],
   Electron:["Sound","Motion","Energy"],
   Stars:["Starlight","Motion"],
   Clouds:["Gas","Dust","Distance"],
@@ -196,13 +199,27 @@ export class Portals {
           ...list.map(([,id,title],i)=>[title,name,pageFor(name,i),controlAliases[id]]));
       }
       index.push(...searchActions(side));
-      if (!side) for (const album of albums) {
-        index.push([album.title,"Music",3,"Albums GitHub "+album.file,album]);
-        for (const song of album.songs) index.push([song.title,"Music",3,null,album,song]);
-      }
+      // Rebuild only the music portion of search when a published list changes.
+      const fixed=index.length;
+      let indexed, searching=false;
+      const syncCatalog=async()=>{
+        if (side || settings.touring) return;
+        const {albums,status}=catalog;
+        await whileWaiting(catalog.refresh());
+        if (albums===catalog.albums && status===catalog.status) return;
+        if (albums!==catalog.albums) library.catalogChanged();
+        if (settings.touring || (state.elapsed<1 && !state.swapped)) return;
+        if (search.value || (state.selected==="Music" && state.leaf===3)) {
+          swap();
+          invalidate();
+        }
+      };
       const navigate = (name,leaf,focus=false,trip=null,album=null,song=null) => {
         if (state.elapsed < 1) return;
-        if (!side && !settings.touring && !trip?.loop) library.browse(album,song);
+        if (!side && !settings.touring && !trip?.loop) {
+          library.browse(album,song);
+          if (name==="Music" && leaf===3 && (state.selected!=="Music" || state.leaf!==3)) syncCatalog();
+        }
         state.clearSearch=!trip;
         state.trip=trip;
         state.slot = Math.max(0,names.indexOf(name||state.selected));
@@ -231,6 +248,15 @@ export class Portals {
           search.setAttribute("aria-label",search.placeholder);
         }
         const query = searchKey(search.value);
+        if (!side && query && indexed!==catalog.albums) {
+          index.length=fixed;
+          indexed=catalog.albums;
+          for (const album of indexed) {
+            index.push([album.title,"Music",3,"Albums GitHub "+album.file,album]);
+            for (const song of album.songs) index.push([song.title,"Music",3,null,album,song]);
+          }
+        }
+        searching=!!query;
         const results = query ? index.filter(([label,,,alias])=>searchKey(label).includes(query) ||
           (alias && searchKey(alias).includes(query))) : [];
         const list = specs[name]??[];
@@ -266,7 +292,9 @@ export class Portals {
             const result=action(body,label,()=>navigate(page,n,true,null,album,song));
             if(album) {
               result.dataset.library=song?"note":"record";
-              result.dataset.album=albums.indexOf(album);
+              result.dataset.album=catalog.albums.indexOf(album);
+              result.firstChild.className="track-title";
+              result.title=label;
             }
           }
         } else {
@@ -290,15 +318,19 @@ export class Portals {
             swap();
             if (active) {
               const buttons=[...host.querySelectorAll(".tools button:enabled")];
-              const same=buttons.find(b=>b.textContent===active.textContent);
+              const label=active.getAttribute("aria-label");
+              const same=buttons.find(b=>label ? b.getAttribute("aria-label")===label : b.textContent===active.textContent);
               (same || buttons[0] || search).focus({preventScroll:true});
             }
             invalidate();
           };
-          if (list.length) action(body,"Restore defaults",() => {
-            for (const [,id,,,,value] of list) settings[id] = value;
-            refresh();
-          });
+          if (list.length) {
+            const restore=action(body,"Restore defaults",() => {
+              for (const [,id,,,,value] of list) settings[id] = value;
+              refresh();
+            });
+            if (!side) restore.dataset.library="restore";
+          }
           const listPages=(title,pages,at,apply)=>{
             if(pages<2) return;
             const turn=(index,keyboard=false,reverse=index<at)=>{
@@ -349,7 +381,12 @@ export class Portals {
       });
       host.prepend(nav,bar);
       bar.append(search);
-      search.oninput=()=>{state.leaf=search.value ? 0 : state.pages[state.selected]??0; swap();invalidate();};
+      search.oninput=()=>{
+        if(search.value && !searching) syncCatalog();
+        state.leaf=search.value ? 0 : state.pages[state.selected]??0;
+        swap();
+        invalidate();
+      };
       search.onkeydown=e=>{
         if(e.key==="Enter" && search.value) host.querySelector(".tools button")?.click();
       };
@@ -366,7 +403,9 @@ export class Portals {
       const speed = this.settings.touring && pace ? Math.max(1,pace) : pace;
       const finish = hidden || host.hidden || reduced || !speed || (side && roomTransition);
       if (state.elapsed < 1) {
-        state.elapsed = finish ? 1 : Math.min(1,state.elapsed + dt*speed/(state.trip?.loop ? .42 : .70));
+        // Preserve the departure and arrival even after a slow layout frame.
+        const step=Math.min(1/12,dt*speed/(state.trip?.loop ? .42 : .70));
+        state.elapsed = finish ? 1 : Math.min(1,state.elapsed + step);
         if (state.elapsed>=.5 && !state.swapped) { state.swap(); state.swapped=true; }
         if (state.elapsed===1) {
           if (!side || !roomTransition) host.inert = false;

@@ -101,6 +101,7 @@ export class Games {
       this.syncPower();
     };
     this.buttons.open.onclick = () => this.go(this.inspect, this.buttons.previous);
+    this.buttons.library.onclick = () => this.go(this.library, this.buttons.launch);
     this.buttons.previous.onclick = () => this.change(-1);
     this.buttons.next.onclick = () => this.change(1);
     this.buttons.return.onclick = close;
@@ -138,9 +139,9 @@ export class Games {
       };
     }
     const links = query => [
-      ["Library", this.library, this.buttons.open],
-      ["Shoot the asteroid", this.inspect, this.stage, "Inspect"],
-      ["Launch game", this.inspect, this.buttons.launch, "Play"],
+      ["Launch game", this.library, this.buttons.launch, "Play Shoot the asteroid"],
+      ["Library", this.library, this.buttons.launch],
+      ["Inspect rock", this.inspect, this.stage, "Preview"],
       ["Previous asteroid", this.inspect, this.buttons.previous],
       ["Next asteroid", this.inspect, this.buttons.next],
       [this.buttons.rotate.textContent, this.inspect, this.buttons.rotate, this.impact >= 0 ? "Pause Resume" : "Pause Rotate"],
@@ -168,7 +169,7 @@ export class Games {
       event.preventDefault();
       this.results.querySelector("button")?.click();
     };
-    this.show(this.inspect);
+    this.show(this.library);
     this.root.addEventListener("click", invalidate);
     this.bindStage();
   }
@@ -375,7 +376,7 @@ export class Games {
       this.search.value = "";
     }
     this.body.replaceChildren(page);
-    this.stage.hidden = page !== this.inspect && page !== this.settings;
+    this.stage.hidden = page === this.results;
     for (let i = 0; i < this.pages.length; ++i)
       this.nav.children[i].setAttribute("aria-pressed", String(this.pages[i] === page));
     this.invalidate();
@@ -388,8 +389,8 @@ export class Games {
       focus.focus();
       return;
     }
-    const from = this.preview ? this.pages.indexOf(this.page) : 0;
-    this.trip = { page, focus, elapsed:0, from, reverse:this.pages.indexOf(page) < from };
+    const from = this.pages.indexOf(this.page);
+    this.trip = { page, focus, elapsed:0, keepPreview:this.preview, reverse:this.pages.indexOf(page) < from };
     this.release();
     this.clear();
     this.root.inert = true;
@@ -404,7 +405,7 @@ export class Games {
     this.queuedPower = null;
     this.syncActions();
     delete this.root.dataset.passage;
-    this.show(this.inspect);
+    this.show(this.library);
   }
 
   // Use the ordinary menu transfer for page navigation. The search and grip stay in place.
@@ -414,7 +415,7 @@ export class Games {
     // Portal time is independent of the flight simulation step and rock detail.
     const trip = this.trip;
     if (trip) {
-      trip.elapsed = pace ? Math.min(1, trip.elapsed + playback * pace / .70) : 1;
+      trip.elapsed = pace ? Math.min(1, trip.elapsed + Math.min(1/24, playback * pace / .70)) : 1;
       if (trip.elapsed >= .5 && this.body.firstChild !== trip.page) this.show(trip.page);
       if (trip.elapsed === 1) {
         this.trip = null;
@@ -425,16 +426,15 @@ export class Games {
           if (!this.scene.chrome.hidden) trip.focus.focus();
         }
       } else {
-        // Inspect and Settings share a stationary viewport. Only transfer
-        // their controls. Library and search transfer the full page.
-        trip.dock = trip.from && trip.page !== this.library ?
+        // All three pages share the rock. Only search hides the viewport.
+        trip.dock = trip.keepPreview ?
           bounds(this.readout).bottom - bounds(this.root).top + 5 : 119;
         this.root.dataset.dock = trip.dock;
         this.root.dataset.passage = Math.min(1,5*Math.min(trip.elapsed,1-trip.elapsed));
       }
     }
     if (!this.preview || this.scene.transition) return;
-    const step = pace ? playback * Math.min(1.6,Math.max(.5,pace)) / .56 : 1;
+    const step = pace ? Math.min(1/12, playback * Math.min(1.6,Math.max(.5,pace)) / .56) : 1;
     if (this.model !== this.target) {
       // Freeze the shot, including its already released grains, until the
       // last particle has crossed the portal and the next seed can take over.

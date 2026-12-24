@@ -1,6 +1,7 @@
 #include "Application.h"
 
 #include "Memory budget.h"
+#include "Loading cursor.h"
 #include "Resources.h"
 #include <dwmapi.h>
 #include <dxgi1_4.h>
@@ -24,6 +25,20 @@ namespace star
         constexpr float kDefaultHeight = 940.0f;
         constexpr float kMinWidth = 960.0f;
         constexpr float kMinHeight = 640.0f;
+
+        bool IsDevKit2023()
+        {
+            // Read only the local manufacturer and model, once at startup.
+            const auto matches = [](const wchar_t* name, const wchar_t* expected) {
+                wchar_t value[128]{};
+                DWORD size = sizeof(value);
+                return RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS",
+                    name, RRF_RT_REG_SZ, nullptr, value, &size) == ERROR_SUCCESS &&
+                    CompareStringOrdinal(value, -1, expected, -1, TRUE) == CSTR_EQUAL;
+            };
+            return matches(L"SystemManufacturer", L"Microsoft Corporation") &&
+                   matches(L"SystemProductName", L"Windows Dev Kit 2023");
+        }
 
         float LayoutScale(float dpiScale, int width, int height)
         {
@@ -157,6 +172,7 @@ namespace star
 
         ShowWindow(window_, showCommand);
         UpdateWindow(window_);
+        if (PointerOverClient(window_)) UpdateCursor();
         return true;
     }
 
@@ -206,6 +222,7 @@ namespace star
 
     void Application::Loop()
     {
+        const bool shareGraphicsTime = IsDevKit2023();
         MSG message{};
         while (running_)
         {
@@ -255,14 +272,28 @@ namespace star
             uint64_t now = 0;
             QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&now));
             const float elapsed = static_cast<float>(CounterSeconds(now - lastCounter_, counterFrequency_));
+            // The native flight and WebView2 share one GPU. Give a busy Games
+            // panel room to present its grains, without blocking input, advancing
+            // the clock twice or pacing actual gameplay and ordinary flight.
+            constexpr float flightInterval = 1.f / 30.f;
+            if (shareGraphicsTime && desktopGame_.PanelBusy() && ui_.GamesFolded() && !settings_.hideInterface &&
+                elapsed < flightInterval - .001f) {
+                const auto wait = static_cast<DWORD>(std::ceil((flightInterval - elapsed) * 1000.f));
+                MsgWaitForMultipleObjectsEx(0, nullptr, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                continue;
+            }
             lastCounter_ = now;
             const float deltaTime = std::clamp(elapsed, 1.0f / 1000.0f, 0.1f);
 
             uiDelta_ = deltaTime;
 
+            const bool charging = openingProgress_ <= kChargePoint;
+            const bool panelsPending = charging && tick < preparationDeadline_ && ui_.PreparingLocalResources();
+            const bool preparing = charging && (!openingStarted_ || panelsPending ||
+                (desktopGame_.Exists() && !desktopGame_.Prepared()));
+            UpdateLoading(preparing || gameStarted_ || ui_.WaitingForContent(), tick);
+
             if (openingProgress_ < 1.0f && openingStarted_) {
-                const bool panelsPending = ui_.PreparingLocalResources() && tick < preparationDeadline_;
-                const bool preparing = panelsPending || (desktopGame_.Exists() && !desktopGame_.Prepared());
                 const bool waiting = preparing && openingProgress_ >= kChargePoint;
                 chargeTime_ += deltaTime;
                 openingProgress_ = std::min(preparing ? kChargePoint : 1.f, openingProgress_ + deltaTime / 14.f);
@@ -327,20 +358,24 @@ namespace star
         }
     }
 
-    bool Application::CheckMemory(uint64_t extra)
+    bool Application::CheckMemory(uint64_t extra, bool resizing)
     {
         const auto now = GetTickCount64();
         if (!extra && now < nextMemoryCheck_) return true;
         nextMemoryCheck_ = now + 250;
         if (MemoryAvailable(extra)) return true;
 
-        // Stop submission before the modal loop, release the HDR layers and
-        // keep the camera, settings and playlist for a successful retry.
+        // Shed idle surfaces first. On retry the swap chain and UI still
+        // exist. Only a resize needs another complete set at the new size.
         systemsReady_ = false;
+        ui_.ReleaseIdlePanels();
+        if (!gameStarted_ && !desktopGame_.Ready()) desktopGame_.Close();
         renderer_.ReleaseWindowTargets(graphics_);
         graphics_.Context()->Flush();
-        const auto required = std::max(extra, SurfaceMemory(graphics_.Width(), graphics_.Height()));
-        do {
+        Settings minimum = settings_;
+        minimum.quality = Quality::medium;
+        const auto required = resizing ? extra : renderer_.FrameAllocation(graphics_, minimum);
+        while (!MemoryAvailable(required)) {
             const int choice = MessageBoxW(window_,
                 L"Rendering paused to keep 2 GiB of RAM available.\n\nClose other apps and choose Retry to continue, or Cancel to exit PUvniverse.",
                 kWindowTitle, MB_RETRYCANCEL | MB_ICONWARNING);
@@ -350,7 +385,9 @@ namespace star
                 if (window_) DestroyWindow(window_);
                 return false;
             }
-        } while (!MemoryAvailable(required));
+        }
+        qualityCeiling_ = 0;
+        nextQualityCheck_ = 0;
         systemsReady_ = true;
         QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&lastCounter_));
         return true;
@@ -413,20 +450,30 @@ namespace star
             view.right = camera_.right * std::cos(angle) + camera_.up * std::sin(angle);
             view.up = camera_.up * std::cos(angle) - camera_.right * std::sin(angle);
         }
-        if (!renderer_.RenderFrame(graphics_, live, view, universe_, static_cast<float>(universeTime_), error))
-        {
-            StopRendering(error.c_str());
-            return;
-        }
-
-        if (desktopGame_.CanSync()) {
-            const auto tick = GetTickCount64();
-            if (desktopGame_.Playing() || tick >= nextPanelSync_ || settings_.hideInterface != panelHidden_) {
-                nextPanelSync_ = tick + 80;
-                panelHidden_ = settings_.hideInterface;
-                desktopGame_.Sync(GameFrame(false));
+        // A retry can lower the ceiling after the initial detail selection.
+        if (QualityLevel(live.quality) > qualityCeiling_)
+            live.quality = renderer_.UpdateDetail(live.quality, 0, false, qualityCeiling_);
+        const auto render = [&] {
+            return renderer_.RenderFrame(graphics_, live, view, universe_, static_cast<float>(universeTime_), error);
+        };
+        if (!render()) {
+            // A driver can reject an allocation even after the budget check.
+            // Retry this exact flight frame once at the smallest working set.
+            if (live.quality == Quality::medium || FAILED(graphics_.Device()->GetDeviceRemovedReason())) {
+                StopRendering(error.c_str());
+                return;
+            }
+            qualityCeiling_ = 0;
+            nextQualityCheck_ = GetTickCount64() + 10000;
+            desktopGame_.MemoryCeiling(0);
+            live.quality = renderer_.UpdateDetail(live.quality, 0, false, 0);
+            if (!CheckMemory(renderer_.FrameAllocation(graphics_, live))) return;
+            if (!render()) {
+                StopRendering(error.c_str());
+                return;
             }
         }
+
         graphics_.CaptureFrame();
         UiFrame frame;
         frame.pixelWidth = graphics_.Width();
@@ -438,6 +485,17 @@ namespace star
         frame.looking = lookDragging_;
         ui_.SetGamesOpacity(desktopGame_.MenuOpacity());
         ui_.Draw(graphics_, settings_, frame, uiDelta_);
+
+        // Draw advances the native deck. Hand off this very frame when it reaches
+        // the icon, even between camera samples. Keep one packet in flight.
+        if (desktopGame_.CanSync()) {
+            const auto tick = GetTickCount64();
+            if (desktopGame_.Playing() || tick >= nextPanelSync_ ||
+                settings_.hideInterface != panelHidden_ || ui_.GamesFolded() != panelFolded_) {
+                nextPanelSync_ = tick + 80;
+                desktopGame_.Sync(GameFrame(false));
+            }
+        }
 
         if (openingProgress_ < 1.f) {
             graphics_.DrawExpansion(openingProgress_, !ui_.ParticleMotionEnabled(), chargeTime_);
@@ -459,9 +517,16 @@ namespace star
             const bool ample = MemoryAvailable(1536 * MiB);
             ui_.PrepareLocalResources(ample);
             if (MemoryAvailable(640 * MiB))
-                desktopGame_.Prepare(window_, MemoryAvailable(1024 * MiB) && !graphics_.CpuRendering() ? 5 : 1);
+                desktopGame_.Prepare(window_, GameCacheSize());
             QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&lastCounter_));
         }
+    }
+
+    int Application::GameCacheSize() const
+    {
+        // Match the live renderer's GPU budget as well as available host RAM.
+        // Warming five models on a one-model device forces an eviction at entry.
+        return qualityCeiling_ >= 2 && !graphics_.CpuRendering() && MemoryAvailable(1024 * MiB) ? 5 : 1;
     }
 
     void Application::OpenGames()
@@ -471,18 +536,19 @@ namespace star
             return;
         }
         if (gameStarted_) {
-            CloseGames(false);
+            CloseGames(true);
             return;
         }
         if (!MemoryAvailable(320 * MiB)) {
             ui_.ShowToast(L"Free more memory before opening Games", false);
             return;
         }
-        if (!desktopGame_.Prepare(window_, MemoryAvailable(1024 * MiB) ? 5 : 1)) {
+        if (!desktopGame_.Prepare(window_, GameCacheSize())) {
             ui_.ShowToast(L"Games requires the Microsoft Edge WebView2 Runtime", false);
             return;
         }
         gameStarted_ = GetTickCount64();
+        preparationDeadline_ = gameStarted_ + 60000;
         ui_.SetGamesLoading(true);
         if (desktopGame_.Prepared()) EnterGames();
     }
@@ -494,6 +560,8 @@ namespace star
         const auto [x,y,z,w] = camera_.Orientation();
         const auto& p = camera_.position;
         const int level = std::min(QualityLevel(settings_.quality), qualityCeiling_);
+        panelHidden_ = settings_.hideInterface;
+        panelFolded_ = ui_.GamesFolded();
         wchar_t packet[768]{};
         swprintf_s(packet,
             LR"({"type":"%ls","time":%.9g,"position":[%.15g,%.15g,%.15g],"orientation":[%.10g,%.10g,%.10g,%.10g],)"
@@ -501,17 +569,17 @@ namespace star
             LR"("particleLevel":%d,"ceiling":%d,"folded":%ls,"reduced":%ls)",
             opening ? L"enter" : L"sync", universeTime_, p.x,p.y,p.z,x,y,z,w,
             settings_.fieldOfView,settings_.lookGain,settings_.exposure,settings_.overlayOpacity,
-            settings_.hideInterface ? L"true" : L"false",settings_.portalSpeed,level,qualityCeiling_,
-            ui_.GamesFolded() ? L"true" : L"false", ui_.ParticleMotionEnabled() ? L"false" : L"true");
+            panelHidden_ ? L"true" : L"false",settings_.portalSpeed,level,qualityCeiling_,
+            panelFolded_ ? L"true" : L"false", ui_.ParticleMotionEnabled() ? L"false" : L"true");
         std::wstring frame(packet);
-        if (auto light = graphics_.GameLight(); !light.empty()) frame += L",\"light\":\"" + light + L"\"";
+        if (auto light = graphics_.GameLight(opening); !light.empty()) frame += L",\"light\":\"" + light + L"\"";
         frame += L"}";
         return frame;
     }
 
     void Application::EnterGames()
     {
-        if (!gameStarted_ || enteringGames_) return;
+        if (!gameStarted_ || enteringGames_ || !desktopGame_.Prepared()) return;
         enteringGames_ = true;
         UpdateQualityCeiling();
         if (!desktopGame_.Begin(GameFrame(true))) CloseGames(false, L"Games could not receive the current view");
@@ -532,10 +600,12 @@ namespace star
     void Application::ProcessActions(uint32_t actions)
     {
         if (actions & uiActionGames) OpenGames();
-        if (actions & (uiActionRecordGuide | uiActionVideo | uiActionPreview))
+        if (actions & (uiActionRecordGuide | uiActionVideo | uiActionPreview | uiActionGeneratePreviews))
         {
             if (!MemoryAvailable(videoHeadroom))
                 ui_.ShowToast(L"Free more memory before exporting 4K video", false);
+            else if (actions & uiActionGeneratePreviews)
+                ui_.BeginPreviews(settings_,camera_,universe_,universeTime_,graphics_.CpuRendering());
             else if (actions & uiActionRecordGuide)
                 ui_.BeginGuideClip(settings_,camera_,universe_,universeTime_,graphics_.CpuRendering());
             else
@@ -595,6 +665,7 @@ namespace star
         if (!MemoryAvailable(448 * MiB)) return ui_.ShowToast(L"Free more memory before capturing a 4K image", false);
         std::wstring savedPath;
         std::wstring error;
+        const LoadingScope loading(window_);
         if (renderer_.RenderStill(graphics_, settings_, camera_, universe_, static_cast<float>(universeTime_),
             kStillWidth, kStillHeight, savedPath, error))
         {
@@ -827,6 +898,19 @@ namespace star
         }
     }
 
+    void Application::UpdateLoading(bool waiting, ULONGLONG tick)
+    {
+        // Avoid flashing for cache hits and short operations. Startup and
+        // synchronous work show the system cursor immediately.
+        if (!waiting) waitingSince_ = 0;
+        else if (!waitingSince_) waitingSince_ = tick;
+        const bool show = waiting && (loadingCursor_ || tick - waitingSince_ >= 150);
+        if (loadingCursor_ == show) return;
+        loadingCursor_ = show;
+        // A stationary pointer receives no new WM_SETCURSOR on completion.
+        if (!inSizeMove_ && PointerOverClient(window_)) UpdateCursor();
+    }
+
     void Application::UpdateCursor()
     {
         if (desktopGame_.Ready() && desktopGame_.Mouse(WM_SETCURSOR, 0, HTCLIENT)) return;
@@ -835,17 +919,17 @@ namespace star
             SetCursor(nullptr);
             return;
         }
-        SetCursor(ui_.WantsHandCursor() ? HandCursor() : ArrowCursor());
+        SetCursor(loadingCursor_ && !ui_.Picking() && !uiCaptured_ ? LoadingCursor() :
+            ui_.WantsHandCursor() ? HandCursor() : ArrowCursor());
     }
 
     void Application::OnResize(uint32_t width, uint32_t height)
     {
-        desktopGame_.Resize();
         if (!systemsReady_ || width == 0 || height == 0) return;
         ApplyDpi(LayoutScale(static_cast<float>(GetDpiForWindow(window_)) / 96.0f, width, height));
         if (width == graphics_.Width() && height == graphics_.Height()) return;
         openingFrameCached_ = false;
-        if (!CheckMemory(SurfaceMemory(width, height))) return;
+        if (!CheckMemory(SurfaceMemory(width, height), true)) return;
         renderer_.ReleaseWindowTargets(graphics_);
         ui_.ReleaseTarget();
         if (!graphics_.Resize(width, height))
@@ -853,6 +937,9 @@ namespace star
             StopRendering(L"Could not resize the rendering surface.");
             return;
         }
+        nextQualityCheck_ = 0;
+        nextMemoryCheck_ = 0;
+        desktopGame_.Resize();
         if (inSizeMove_ && !IsIconic(window_))
         {
             uiDelta_ = 0.016f;
@@ -887,14 +974,14 @@ namespace star
         }
         if (gameStarted_ && !desktopGame_.Ready()) {
             if (message == WM_KEYDOWN && wParam == VK_ESCAPE) {
-                CloseGames(false);
+                CloseGames(true);
                 return 0;
             }
             // A new interaction takes precedence over a delayed game launch.
             if (message == WM_LBUTTONDOWN || message == WM_CONTEXTMENU || message == WM_MOUSEWHEEL) {
                 const bool cancel = message == WM_LBUTTONDOWN &&
                     ui_.IsGamesButtonAt(ToDipX(GET_X_LPARAM(lParam)), ToDipY(GET_Y_LPARAM(lParam)));
-                CloseGames(false);
+                CloseGames(true);
                 if (cancel) return 0;
             }
         }
@@ -1015,14 +1102,7 @@ namespace star
         case WM_SETCURSOR:
             if (LOWORD(lParam) == HTCLIENT)
             {
-                if (lookDragging_)
-                {
-                    SetCursor(nullptr);
-                }
-                else
-                {
-                    SetCursor(ui_.WantsHandCursor() ? HandCursor() : ArrowCursor());
-                }
+                UpdateCursor();
                 return TRUE;
             }
             break;

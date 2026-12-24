@@ -1,5 +1,7 @@
-import songs from "./Shared/Music%20tracks.js";
-import { readPart, streamFor } from "./Music%20stream.js";
+import albums from "./Shared/Albums.js";
+import { catalog, albumUrl } from "./Catalog.js";
+import { beginWait } from "./Files.js";
+import { openStream, readPart, streamFor } from "./Music%20stream.js";
 
 const fftSize = 1024;
 const modes = ["Off", "One", "All"];
@@ -66,8 +68,8 @@ function timeLabel(seconds, precise) {
 export class Music {
   constructor(host) {
     this.host = host;
-    this.songs = songs.map(t=>({...t}));
-    this.bundled=this.songs.slice();
+    this.songs = [];
+    this.station = [];
     if (host) {
       this.orbit = host.querySelector(".music-orbit");
       this.level = host.querySelector(".music-volume");
@@ -103,7 +105,7 @@ export class Music {
     this.soft = { bass: 0, mids: 0, treble: 0, level: 0, brightness: 0, stereo: 0 };
 
     if (!host) return;
-    this.shuffle(false);
+    this.updateStation(albums);
     this.playButton.addEventListener("click", () => {
       if (this.playing) this.pause();
       else this.play();
@@ -146,19 +148,47 @@ export class Music {
     }, { passive: false });
   }
 
+  // Refresh only the untouched starting queue. Never replace playback,
+  // a hand-edited queue or any locally downloaded track on a late response.
+  updateStation(albums) {
+    const seen=new Set(), tracks=[];
+    for(const album of albums) if(!album.adult) for(const song of album.songs) {
+      if(song.autoplay!==true || !song.chunks || seen.has(song.digest)) continue;
+      seen.add(song.digest);
+      tracks.push({
+        key:song.key ?? song.digest,digest:song.digest,title:song.title,
+        duration:song.ms/1000,file:song.title+".mp3",size:song.size,
+        url:albumUrl(album,song),chunks:song.chunks
+      });
+    }
+    const original=this.station;
+    if(tracks.length===original.length && tracks.every((t,i)=>t.url===original[i].url &&
+        t.digest===original[i].digest && t.key===original[i].key)) return;
+    this.station=tracks;
+    if(this.attempt || this.songs.length!==original.length ||
+        this.songs.some(t=>t.local || !original.includes(t))) return;
+    this.songs=tracks.slice();
+    this.shuffle(false);
+  }
+
   shuffle(keepCurrent = true) {
     const list = this.songs, playing = list[this.index];
     for (let i = list.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [list[i], list[j]] = [list[j], list[i]];
     }
-    this.index = keepCurrent ? list.indexOf(playing) : 0;
+    this.index = keepCurrent && playing ? list.indexOf(playing) : 0;
   }
 
-  get title() { return this.songs[this.index].title; }
+  get title() { return this.songs[this.index]?.title ?? "Add a track"; }
+  get loading() { return !!this.buffering; }
+  set loading(value) {
+    if (value) this.buffering ??= beginWait();
+    else { this.buffering?.(); this.buffering = null; }
+  }
   get duration() {
     const track = this.songs[this.index];
-    return streamFor(track)?.duration ?? track.audio?.duration ?? (track.local ? track.duration : 0);
+    return track ? streamFor(track)?.duration ?? track.audio?.duration ?? (track.local ? track.duration : 0) : 0;
   }
   get audible() {
     // Audio runs on its own clock even if a busy frame delays onended.
@@ -248,7 +278,7 @@ export class Music {
   replace(tracks) {
     const resume = this.playing;
     this.pause();
-    delete this.songs[this.index].audio;
+    if(this.songs.length) delete this.songs[this.index].audio;
     this.songs=tracks.slice();
     this.index=0;
     this.select(0,resume);
@@ -264,8 +294,13 @@ export class Music {
     if (this.attempt || this.startup) return;
     const startup = this.startup = new AbortController();
     const { signal } = startup;
-    const begin = () => {
-      if (!signal.aborted && this.context.state === "running") this.play();
+    // Metadata can arrive during the expansion. No MP3 range is requested
+    // until the browser has actually allowed audio output.
+    const ready=catalog.refresh().then(albums=>this.updateStation(albums));
+    const begin = async () => {
+      if (signal.aborted || this.context.state!=="running") return;
+      await ready;
+      if (!signal.aborted && this.context.state === "running" && this.songs.length) this.play();
     };
     const resume = () => this.context.resume().then(begin, () => { /* Wait for another gesture. */ });
     const activate = event => {
@@ -291,19 +326,26 @@ export class Music {
   }
 
   async play() {
+    if(!this.songs.length) { this.error="Add a song in Music"; return; }
     this.startup?.abort();
     this.stopVoice();
     const attempt = ++this.attempt;
     this.playing = true;
     this.error = "";
-    this.loading = true;
+    this.loading = false;
     try {
       await this.audioContext().resume();
       if (attempt !== this.attempt) return;
+      // Autoplay may wait for a user gesture indefinitely. Only indicate
+      // an actual buffer wait, never a permission wait or a queued section.
+      this.loading = true;
       const stream = streamFor(this.songs[this.index]);
       if (this.offset >= this.duration) this.offset = 0;
       if (stream) {
         this.reader = new AbortController();
+        await openStream(stream,this.reader.signal);
+        if(attempt!==this.attempt) return;
+        if(this.offset>=stream.duration) this.offset=0;
         const index = Math.floor(this.offset / stream.seconds);
         const part = await readPart(this.context, stream, index, this.reader.signal);
         if (attempt !== this.attempt) return;
@@ -351,7 +393,7 @@ export class Music {
     this.voice = this.nextVoice;
     this.nextVoice = null;
     if (this.voice) this.queuePart(stream, this.voice.index + 1);
-    else if (stream && slot.index + 1 < stream.parts.length) {
+    else if (stream && slot.index + 1 < stream.count) {
       // If the connection stalled, resume at the first unheard sample.
       if (this.pendingError) this.streamError();
       else this.loading = true;
@@ -359,7 +401,7 @@ export class Music {
   }
 
   async queuePart(stream, index) {
-    if (index >= stream.parts.length) return;
+    if (index >= stream.count) return;
     const { signal } = this.reader;
     try {
       const part = await readPart(this.context, stream, index, signal);
@@ -400,6 +442,7 @@ export class Music {
   }
 
   select(direction, resume = this.playing) {
+    if(!this.songs.length) {this.index=0;return;}
     this.pause();
     delete this.songs[this.index].audio;
     this.index = (this.index + direction + this.songs.length) % this.songs.length;

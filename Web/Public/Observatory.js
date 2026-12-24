@@ -1,5 +1,5 @@
 import { formatSettings, parseSettings, settingsLimit } from "./Settings.js";
-import { choose, download } from "./Files.js";
+import { beginWait, choose, download, whileWaiting } from "./Files.js";
 import {Guide} from "./Guide.js";
 import {Video} from "./Video.js";
 import {Library} from "./Library.js";
@@ -21,6 +21,7 @@ const hostMessage = packet => window.chrome?.webview?.postMessage(JSON.stringify
 const byId = (id) => document.getElementById(id);
 const canvas = byId("field");
 let preparing = true;
+let stopped = false;
 let parked = Boolean(desktop);
 const controlOrbits = new ControlOrbits();
 const main = byId("observatory");
@@ -43,18 +44,30 @@ if (desktop) {
   particleInterface.music.host.hidden = true;
   window.chrome.webview.addEventListener("message", ({data}) => {
     if (!data) return;
-    if (data.type === "enter" && parked && !preparing) enterDesktop(data);
-    if (data.type === "park") parkDesktop();
+    if (data.type === "enter" && parked) {
+      if (preparing) desktop.pendingEntry = data;
+      else whileWaiting(enterDesktop(data));
+    }
+    if (data.type === "park") {
+      desktop.pendingEntry = null;
+      parkDesktop();
+    }
     if (data.type === "leave" && !parked) leaveGames();
     if (data.type === "sync") {
       try { if (!parked && renderer) syncDesktop(data); }
-      finally { hostMessage({type:"ack"}); }
+      finally {
+        // Piggyback presentation pressure on the existing camera response.
+        // On slower GPUs a second full-speed renderer can starve the overlay.
+        const late = last !== undefined && performance.now() - last > 45;
+        hostMessage({type:"ack", panelBusy: !!(!play && data.folded && !settings.hidden &&
+          (particleInterface.transition || games.trip || games.exchanging || gameFade || late || desktop.slowUntil > performance.now()))});
+      }
     }
     if (data.type === "key" && !parked) {
       main.dispatchEvent(new KeyboardEvent("keydown", {key:data.key, bubbles:true, cancelable:true}));
       hostMessage({type:"ack"});
     }
-    if (data.type === "memory") {
+    if (data.type === "memory" && budget.hostCeiling !== data.ceiling) {
       budget.hostCeiling = data.ceiling;
       if (budget.maxLevel < 2) renderer?.inspection?.trim(renderer.gl, 1);
     }
@@ -209,7 +222,7 @@ function makeSlider(parent,key,name,min,max,format,warm,center,state=settings) {
     return sync;
 }
 
-const camera = new Camera();
+let camera = new Camera();
 let universe = new Universe(settings.palette, settings);
 particleInterface.music.settings = settings;
 let pointerY = -100;
@@ -239,7 +252,7 @@ const flightSwitches = new Map([...document.querySelectorAll(".flight-toggles .t
 function exportBusy() {
   return renderingStill || !!movie.job || !!guide.clip;
 }
-const movie=new Video(particleInterface.music,()=>({camera,universe,time}),show,exportBusy);
+const movie=new Video(particleInterface.music,()=>({camera,universe,time}),show,exportBusy,recordFlight);
 const library=new Library(particleInterface.music,show);
 function importSettings(body,refresh) {
   choose(".puvsettings",false,async file=>{
@@ -266,7 +279,7 @@ const viewer = particleInterface.viewer = particleInterface.chillzone.viewer = n
   invalidate();
 });
 function openPage(name,body,leaf,refresh,listPages) {
-  if(name==="Video") movie.open(body,refresh);
+  if(name==="Video") movie.open(body,refresh,leaf);
   if(name==="Music") library.open(body,leaf,refresh,listPages,!!settings.touring);
   if(name==="Colors") colors(settings,body,refresh,show,invalidate,colorState);
   if(name==="Universe") {
@@ -392,6 +405,7 @@ async function save() {
   if (!renderer || closed) return;
   if (exportBusy()) return show("Finish the current export first");
   renderingStill = true;
+  const ready = beginWait(true);
   main.classList.add("exporting");
   show("Rendering 4K still…");
   try {
@@ -408,6 +422,7 @@ async function save() {
     console.error(error);
     show("Could not render the 4K still");
   } finally {
+    ready();
     renderingStill = false;
     main.classList.remove("exporting");
     invalidate();
@@ -455,6 +470,37 @@ const guide=new Guide(main,particleInterface,portals,settings,motion,()=>{
     syncVisibility();
   };
 },invalidate,show,()=>exportBusy() || !renderer);
+
+// Lend the foreground renderer to the Guide instead of allocating a second
+// 4K context. Restore the exact live flight after capture or cancellation.
+async function recordFlight(job,scene,work) {
+  if(closed || !renderer || opening || viewer.active || games.active || particleInterface.transition ||
+      gameFade || panels.drag || guide.restore || guide.transfer || guide.clip)
+    throw Error("Return to the universe before recording");
+  const live={camera,universe,time,cloudTime:settings.cloudTime,inkTime};
+  const source=scene ?? live;
+  const device=renderer;
+  try {
+    camera=Object.assign(new Camera(),structuredClone(source.camera));
+    universe=Object.assign(Object.create(Universe.prototype),structuredClone(source.universe));
+    universe.options=settings;
+    time=source.time;
+    settings.cloudTime=source.cloudTime;
+    device.resetClouds();
+    if(job.opening) device.prepareOpening();
+    return await guide.capture(job,work);
+  } finally {
+    ({camera,universe,time,inkTime}=live);
+    settings.cloudTime=live.cloudTime;
+    if(device===renderer) {
+      if(job.opening && device.grains) device.finishOpening();
+      device.resetClouds();
+      device.updateScope(settings,0,false);
+    }
+    last=undefined;
+    invalidate();
+  }
+}
 
 function launchGame() {
   if (gameFade || play || !renderer || closed || !games.preview || opening || games.trip ||
@@ -520,7 +566,7 @@ function updateGameFade() {
   const now = performance.now();
   const pace = settings.portalSpeed;
   const instant = motion.matches || desktop?.reduced || !pace;
-  const step = Math.max(0, now - fade.last) * pace / 600;
+  const step = Math.min(1/24, Math.max(0, now - fade.last) * pace / 600);
   fade.last = now;
   const goal = Number(fade.entering);
   let phase = instant ? goal : Math.max(0, Math.min(1, fade.phase + (goal ? step : -step)));
@@ -553,6 +599,7 @@ function parkDesktop() {
   parked = true;
   main.inert = true;
   desktop.leaving = false;
+  desktop.slowUntil = 0;
   discardGame();
   if (frame !== undefined) cancelAnimationFrame(frame);
   frame = last = undefined;
@@ -643,13 +690,27 @@ window.addEventListener("pointerdown", (event) => {
   }
 }, true);
 
+// Every retry must strictly lower the available scene tier or pixel cap.
+// At the minimum tier and 720p cap recover() returns false, even at startup.
+function recoverGraphics(error, current) {
+  if (!(error instanceof GraphicsMemoryError) || !current || current !== renderer ||
+      current.gl.isContextLost() || !budget.recover(current.resident ?? 0)) return false;
+  current.inspection?.trim(current.gl, 1);
+  current.releaseTargets(current.targets);
+  current.targets = null;
+  current.updateDetail(settings, 0, false);
+  current.resetClouds();
+  dirty = true;
+  return true;
+}
+
 function draw(now) {
   frame = undefined;
   const clip = guide.recording ? guide.clip : null;
   try {
     if (!clip) return render(now, null);
     if (clip.error) throw clip.error;
-    if (clip.waiting) return invalidate();
+    if (clip.waiting) return clip.job ? undefined : invalidate();
     render(now, clip);
     guide.finishFrame();
   } catch (error) {
@@ -657,31 +718,15 @@ function draw(now) {
       guide.endClip(clip, error.message || "4K recording failed");
       return;
     }
-    // A lost context has its own recovery event. Do not retry a failed
-    // allocation every animation frame when the device is still connected.
-    if (!renderer || renderer.gl.isContextLost()) return;
-    if (error instanceof GraphicsMemoryError && budget.recover(renderer.resident)) {
-      renderer.inspection?.trim(renderer.gl, 1);
-      renderer.updateDetail(settings, 0, false);
-      renderer.releaseTargets(renderer.targets);
-      renderer.targets = null;
-      renderer.resetClouds();
-      invalidate();
-      return;
-    }
-    console.error(error);
-    if (frame !== undefined) cancelAnimationFrame(frame);
-    frame = undefined;
-    renderer.releaseTargets(renderer.targets);
-    renderer = null;
-    main.inert = true;
-    if (desktop) hostMessage({ type: "failed" });
-    byId("error").textContent = "Rendering stopped. Close other graphics apps and reload PUvniverse.";
-    byId("error").hidden = false;
+    if (recoverGraphics(error, renderer)) return invalidate();
+    stopGraphics(error, renderer, "Rendering stopped.");
   }
 }
 
 function render(now, clip) {
+  // Windows draws the departing controls itself. Its folded notification
+  // starts the incoming half. Leave this transparent surface idle meanwhile.
+  if (!preparing && awaitingFold()) return;
   if (gameFade && !renderingStill) updateGameFade();
   if (pendingGuide && !particleInterface.transition && !games.active) {
     pendingGuide = false;
@@ -699,6 +744,7 @@ function render(now, clip) {
   const progress = opening ? openingTime / openingDuration : 1;
   // A prior explicit draw can be newer than a queued animation timestamp.
   const measured = last === undefined ? 16.7 : Math.max(0, now - last);
+  if (desktop && !play && measured > 45) desktop.slowUntil = now + 500;
   const dt = clip?.dt ?? Math.min(0.10, measured / 1000);
   const clock = clip ? clip.index * 1000 * dt : undefined;
   controlOrbits.clock = clock;
@@ -746,7 +792,8 @@ function render(now, clip) {
     }
     // The electron clock advances on every rendered frame, independently of the
     // throttled interface canvas repaint, so its motion stays perfectly smooth.
-    particleInterface.frameElectron(motion.matches, clip?.dt);
+    if (clip?.orbit) particleInterface.electronFrame=clip.orbit;
+    else particleInterface.frameElectron(motion.matches, clip?.dt);
   }
   // A still or context restoration may have removed the cached scene while closed.
   if (closed && !renderingStill && !renderer.targets) renderer.draw(camera, universe, time, settings);
@@ -763,7 +810,14 @@ function render(now, clip) {
     // The game HUD only changes on input, a score change or a new message.
     // Aim, the incoming shot and the debris are independent GPU passes.
     const refreshInk = now >= inkingAt && !(desktop && play);
-    if (viewing || clip || switching || wasMoving || portals.moving || refreshInk || dirty || panels.drag) {
+    // The Windows overlay owns only the Games panel. During its transfer the
+    // controls are inert. Move the same grains on the GPU instead of painting
+    // and uploading a full-window canvas for every step. Rebuild on input,
+    // a new transfer, size or opacity, and on the first settled frame.
+    const transfer = desktop && games.active && particleInterface.transition;
+    if (transfer?.maskReady && !dirty && !panels.drag && !chrome.hidden) {
+      particleInterface.measureTravel();
+    } else if (viewing || clip || switching || wasMoving || portals.moving || refreshInk || dirty || panels.drag) {
       const { width, height } = canvas;
       const orbits = settings.hidden || closed || motion.matches ? null : controlOrbits;
       const moving = !opening && !settings.paused;
@@ -776,6 +830,7 @@ function render(now, clip) {
       };
       const mask = particleInterface.draw(width, height, inkTime, dt, motion.matches, orbits, flight, settings.overlayOpacity);
       renderer.uploadInterface(mask);
+      if (transfer) transfer.maskReady = !!particleInterface.travel;
       inkingAt = now + 32;
     }
     // The star target is free after grading. Use it for the complete live page during expansion.
@@ -788,7 +843,7 @@ function render(now, clip) {
     const travel = particleInterface.travel;
     if (travel?.grid) rows[2] = {...travel,...travel.grid,row:[0,0,0,0]};
     // The guide hides one deck. Hide its shader portals in the same frame.
-    if (guide.restore) rows[1-Number(guide.card.dataset.side)] = null;
+    if (guide.restore && !guide.menusOnly) rows[1-Number(guide.card.dataset.side)] = null;
     if(roomActive) [room.portal,room.gridPortal].forEach((p,i)=>{
       if(!p) return;
       const logical=([x,y,stride,hot])=>[x/scale,y/scale,stride/scale,hot];
@@ -804,9 +859,18 @@ function render(now, clip) {
     // The chosen rock detail is independent of flight timing. Memory limits still apply.
     renderer.asteroidLevel = Math.min(games.quality, budget.maxAsteroidLevel);
     if (!play) renderer.asteroid = games.asteroid(rows);
+    // Warm games and ordinary portal motion need no progress indicator.
+    // Check GPU completion only after a real cache miss or surface change.
+    const rock = !preparing && !clip && !opening && renderer.asteroid?.[2] > 0;
+    const surface = rock && renderer.inspection?.layer;
+    const missing = rock && !renderer.inspection?.models.has(renderer.asteroid[3]);
     renderer.present(time, settings, opening ? renderer.targets.stars : null,
       canvas.width / main.clientWidth, inkTime, particleInterface.travel, particleInterface.chillzone.videoPreview,
       particleInterface.electronBounds, particleInterface.electronFrame, rows,roomActive?room.tiles:[],clip ? guide : null);
+    if (rock && !renderer.asteroidError && renderer.inspection?.layer && (missing || surface !== renderer.inspection.layer)) {
+      const ready = beginWait();
+      renderer.waitForGPU().then(ready, ready);
+    }
     if (play) play.resolve(renderer.inspection);
     else if (renderer.asteroid && renderer.inspection?.missed) games.setImpact(-1);
     else if (renderer.asteroid && renderer.inspection?.cleared) games.rewind();
@@ -1136,7 +1200,10 @@ motion.addEventListener("change", (event) => {
   }
 });
 canvas.addEventListener("webglcontextlost", (event) => {
+  // A deliberately disposed context has no pending restore.
+  if (stopped) return;
   event.preventDefault();
+  if (renderer) renderer.retired = true;
   // Old buffers and visibility queries belong to the lost context.
   if (play) play.reset();
   games.release();
@@ -1154,15 +1221,20 @@ canvas.addEventListener("webglcontextlost", (event) => {
 });
 canvas.addEventListener("webglcontextrestored", start);
 
-function startupFailed(error, current) {
-  // A restored context owns a new startup job. Discard stale completions.
-  if (current !== renderer || current?.gl.isContextLost()) return;
+function stopGraphics(error, current, message = "Could not prepare the graphics resources.") {
+  // Unexpected loss has its own recovery event. A stale completion must
+  // never release the resources belonging to a restored context.
+  if (stopped || current !== renderer || current?.gl.isContextLost()) return;
   console.error(error);
+  stopped = true;
+  preparing = true;
   if (frame !== undefined) cancelAnimationFrame(frame);
   frame = undefined;
+  renderer = null;
+  current?.dispose();
   main.inert = true;
   byId("singularity")?.remove();
-  byId("error").textContent = "Could not prepare the graphics resources. Close other graphics apps and reload PUvniverse.";
+  byId("error").textContent = message + " Close other graphics apps and reload PUvniverse.";
   byId("error").hidden = false;
   if (desktop) hostMessage({ type: "failed" });
 }
@@ -1228,6 +1300,13 @@ function syncDesktop(data) {
   }
   // An active layer already has an animation loop. A camera sample does
   // not dirty the text mask or force another full canvas upload.
+  if (particleInterface.transition && !awaitingFold() && frame===undefined) invalidate();
+}
+
+function awaitingFold() {
+  return desktop && !desktop.folded && !desktop.leaving && !games.active &&
+    particleInterface.transition?.next === "games" && !chrome.hidden &&
+    !motion.matches && !desktop.reduced && settings.portalSpeed;
 }
 
 async function enterDesktop(data) {
@@ -1246,25 +1325,36 @@ async function enterDesktop(data) {
     syncVisibility();
     toggleGames();
     await presentDesktop(current);
-  } catch (error) { startupFailed(error, current); }
+  } catch (error) { stopGraphics(error, current); }
 }
 
 async function presentDesktop(current) {
   last = undefined;
   inkingAt = 0;
   dirty = true;
-  render(performance.now(), null);
+  if (awaitingFold()) {
+    // Discard the last visible frame from the previous visit before the
+    // host shows this view. Do not spend a full scene pass on a blank deck.
+    current.draw(camera,universe,time,settings);
+    const gl=current.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.clearColor(0,0,0,0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  } else render(performance.now(), null);
   if (current.asteroidError) throw current.asteroidError;
   await current.waitForGPU();
   if (current !== renderer || current.gl.isContextLost()) return;
   last = undefined;
   preparing = false;
+  if (parked) return;
   main.inert = false;
   hostMessage({ type: "ready" });
-  invalidate();
+  if (!awaitingFold()) invalidate();
 }
 
 async function start() {
+  if (stopped) return;
+  const ready = beginWait(true);
   let current = renderer;
   preparing = true;
   try {
@@ -1279,29 +1369,37 @@ async function start() {
     controlOrbits.clear();
     // Draw the real environment and particle mask once before warming the
     // private rock surfaces. Do not start a second flight in a parked view.
-    const drawInitial = () => {
-      last = undefined;
-      if (!play && !games.active) render(performance.now(), null);
-      else current.draw(camera, universe, time, settings);
-    };
-    try { drawInitial(); }
-    catch (error) {
-      if (!(error instanceof GraphicsMemoryError) || !budget.recover(current.resident)) throw error;
-      current.updateDetail(settings, 0, false);
-      current.resetClouds();
-      current.releaseTargets(current.targets);
-      current.targets = null;
-      drawInitial();
-    }
     const memory = desktop?.memory ?? navigator.deviceMemory;
-    const capacity = desktop?.models ?? (memory >= 8 ? 5 : memory >= 4 ? 2 : 1);
-    await current.preload(budget.maxLevel === 0 ? 1 : capacity);
+    let capacity = desktop?.models ?? (memory >= 8 ? 5 : memory >= 4 ? 2 : 1);
+    for (;;) {
+      try {
+        last = undefined;
+        // A still may still be encoding when its graphics context is
+        // restored. render() skips that path, but preload needs a surface.
+        if (play || games.active || renderingStill) current.draw(camera, universe, time, settings);
+        else render(performance.now(), null);
+        if (opening || parked) {
+          particleInterface.warmGames(settings.overlayOpacity);
+          current.uploadInterface(particleInterface.canvas);
+        }
+        await current.preload(budget.maxLevel < 2 ? 1 : capacity);
+        break;
+      } catch (error) {
+        if (!recoverGraphics(error, current)) throw error;
+        capacity = 1;
+      }
+    }
     if (current !== renderer || current.gl.isContextLost()) return;
     if (desktop && !parked) return await presentDesktop(current);
     preparing = false;
     last = openingFrame = undefined;
     if (desktop) {
       hostMessage({ type: "prepared" });
+      if (desktop.pendingEntry) {
+        const data = desktop.pendingEntry;
+        desktop.pendingEntry = null;
+        await enterDesktop(data);
+      }
     } else {
       // The loading core has already covered the first 1.134 s. The rest
       // of the sequence runs from that point, independent of load time.
@@ -1310,7 +1408,8 @@ async function start() {
       main.inert = opening;
       invalidate();
     }
-  } catch (error) { startupFailed(error, current); }
+  } catch (error) { stopGraphics(error, current); }
+  finally { ready(); }
 }
 if (document.readyState !== "complete") {
   await new Promise((resolve) => window.addEventListener("load", resolve, { once: true }));

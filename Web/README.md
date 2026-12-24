@@ -11,7 +11,7 @@ Browsers with Web Locks run one observatory per site and browser profile. A seco
 
 ## First flight
 
-Each refresh shuffles the seven included songs. The moving point of light stays on screen while the graphics programs, menu particles and first asteroid load. Preparation can extend the 14-second opening. The player requests music once the expansion begins. If your browser blocks autoplay, choose **Play** below the electron.
+Each refresh shuffles the songs enabled for autoplay in the GitHub catalog. The moving point of light stays on screen while the graphics programs, menu particles and first asteroid load. Preparation can extend the 14-second opening. The player requests music once the expansion begins. If your browser blocks autoplay, choose **Play** below the electron.
 
 Auto flight starts at **10 u/s**, with **Adaptive** colors and **Medium** environment quality. If your browser requests reduced motion, press **P** to start moving. Change **Camera → Movement → Overlay opacity** from its 50% default to adjust the haze behind the controls.
 
@@ -26,18 +26,19 @@ Hold a menu’s grip until arrows appear, then drag to reposition it. Universe a
 ## Saving and sharing
 
 - Press **F12** or choose **Generate 4K image** to download a 3840 × 2160 PNG of the environment.
-- Choose **Guide** in the title bar for 82 steps covering the menus, music packs and 43 settings. Seven steps highlight the Games icon and explain how to play. They leave the game closed. On any step, **Record 4K** saves a [silent 5.6-second demonstration](../Guide.md#recording-one-step).
+- Choose **Guide** in the title bar for 84 steps covering the menus, music packs and 43 settings. Seven steps highlight the Games icon and explain how to play. They leave the game closed. On any step, **Record 4K** saves a [silent 5.6-second demonstration](../Guide.md#recording-one-step).
 - Select **Store** in the title bar to open the [Microsoft Store listing](https://apps.microsoft.com/detail/9MZ6WTZ6CT1P) for Windows.
-- Choose **Music** to [manage local tracks and playlists](../Guide.md#music-and-the-electron). The browser plays the seven included songs and local MP3 or WAV recordings.
+- Choose **Music** to [manage local tracks and playlists](../Guide.md#music-and-the-electron). The browser streams verified song sections and plays local MP3 or WAV recordings.
 - Open **Music → Packs** and select a rotating record or title to browse its tracks. Select a song’s row to add it, or use the separate download arrow above **Pack** for the [whole pack](../Guide.md#adding-a-music-pack). **Search songs** finds pack names and track titles. *24.12.26* requires 18+ confirmation because its lyrics reference marijuana.
 - The browser verifies downloads from GitHub through Cloudflare. A plus sign means **Add** from the local cache, a checkmark means **Queued**, and the animated wave marks the playing track. To keep the queue and downloaded tracks in site storage, name the playlist in **Music → Manage** and choose **Save**.
-- In **Video**, [preview or export a 4K music video](../Guide.md#recording-a-music-video). Browser encoding requires OffscreenCanvas and WebCodecs with H.264 and AAC encoding. A full export also requires access to a local file picker or private browser storage.
+- In **Video → Previews**, [generate five 4K screenshots and two silent 20-second videos](../Guide.md#generating-previews) as a single ZIP.
+- In **Video → Movie**, choose **Show menus** or **Run Guide** if you want the controls in your recording. Then [preview or export a 4K music video](../Guide.md#recording-a-music-video). Browser encoding requires OffscreenCanvas and WebCodecs with H.264 and AAC encoding. A full export also requires access to a local file picker or private browser storage.
 - Open **Universe** to [transfer space, camera and electron settings](../Guide.md#transferring-settings) between compatible Windows and browser versions.
 - Open [Chillzone](../Guide.md#chillzone) for public chat, direct voice, cameras and screen shares. Guest audio starts muted. Press **M** to mute all selected voices or restore the previous mix.
 
 ## Games
 
-Choose the gamepad in the title bar. Finish any export or permission request and stop outgoing Chillzone streams first. Opening Games leaves the room. **Games → Inspect → Launch game** fades the menus, preview and electron out and brings the game controls into the same environment. Music and flight continue. **End game** or **Esc** fades the inspector back in. With reduced motion or **Portal motion** at zero, the switch is immediate.
+Choose the gamepad in the title bar. Finish any export or permission request and stop outgoing Chillzone streams first. Opening Games leaves the room. **Games → Library → Launch game** fades the menus, preview and electron out and brings the game controls into the same environment. Music and flight continue. **End game** or **Esc** fades the game library back in. With reduced motion or **Portal motion** at zero, the switch is immediate.
 
 | During a game | Action |
 | --- | --- |
@@ -51,13 +52,13 @@ Choose the gamepad in the title bar. Finish any export or permission request and
 
 The pulsing edge marker shows the launch side and color of the next star. It returns when you can fire again. A hit briefly turns the sight amber. **Surface hit** or **Breakthrough** tells you whether the star pierced the rock. The whole asteroid disperses in one wave. A follow-up shot can hit material that is still attached. See [Playing Shoot the asteroid](../Guide.md#playing-shoot-the-asteroid).
 
-Open **Games → Inspect** to see particles assemble into an asteroid as the menu opens. Choose **Previous** or **Next** to pull the rock through that portal. The replacement emerges from the opposite portal. Drag to turn it and scroll to zoom.
+Open **Games** to see particles assemble into an asteroid in **Library**. Choose **Inspect rock**, then **Previous** or **Next** to pull the rock through that portal. The replacement emerges from the opposite portal. Drag to turn it and scroll to zoom.
 
 Click the rock to fire at a specific spot or select **Test impact** for a diagonal shot. Fine particles scatter in front of and behind the menu. The timeline marks contact, displays simulation time and changes from **Forward** to **Rewinding** as the burst disperses. Rewind starts automatically within seven seconds of unpaused playback. **Pause** and orbit to examine the impact, **Resume** to continue or **Restore rock** to reset immediately.
 
 In **Games → Settings**, adjust magnification and rotation. **Star power** sets a repeatable strength in the inspector and a baseline for stars of varying energy in play. **Impact speed** sets the playback rate. Both modes briefly slow to one eighth of that rate at contact, then ease back. The camera responds to the strike unless reduced motion is enabled.
 
-**Asteroid quality** defaults to **Low** for both views. Choose **Medium**, **High** or **Ultra** for finer detail. The environment keeps its own quality setting. The impact simulation and menu timing stay the same across levels. Switching between **Inspect** and **Settings** preserves the current impact. Press **Esc** in the inspector to return to Universe. The browser keeps prepared asteroid data while memory permits. See the [Games controls](../Guide.md#inspecting-asteroids).
+**Asteroid quality** defaults to **Low** for both views. Choose **Medium**, **High** or **Ultra** for finer detail. The environment keeps its own quality setting. The impact simulation and menu timing stay the same across levels. Switching between **Library**, **Inspect** and **Settings** preserves the current impact. Press **Esc** in the inspector to return to Universe. The browser keeps prepared asteroid data while memory permits. See the [Games controls](../Guide.md#inspecting-asteroids).
 
 ## Rendering
 
@@ -77,11 +78,13 @@ From the `Web` folder, use Node.js and npm to start a local preview.
 npx wrangler dev --port 8825
 ```
 
-Open [the local preview](http://127.0.0.1:8825/). Wrangler runs [Prepare.mjs](Prepare.mjs) to copy the browser modules from `Modules` and package the shaders, guide, music and controls in `Public/Shared`. Edit the source files to keep your changes through the next build.
+Open [the local preview](http://127.0.0.1:8825/). Wrangler runs [Prepare.mjs](Prepare.mjs) to copy the browser modules from `Modules` and package the shaders, guide, music metadata and controls in `Public/Shared`. Edit the source files to keep your changes through the next build.
 
 To test the same local room on Windows, add `-LocalChillzone` to a [Windows build command](../Engine.md#build-for-windows). The preview executable goes to `Build\Preview\Arm64` or `Build\Preview\X64` and connects to the local Worker on port 8825. Regular Windows builds use the production route.
 
 [Worker.js](Worker.js) serves the observatory and routes `/chillzone` WebSockets to a Durable Object for chat, presence and WebRTC signaling. The Worker forwards session descriptions and ICE candidates only between the participants establishing a connection. Media flows between devices using Cloudflare STUN for address discovery. Direct connections expose peer IP addresses. The app uses no SFU or TURN relay.
+
+[The preview gallery](https://o0space0o.app/Previews/) serves the release's five 4K screenshots and two silent Guide videos. Before deploying from a fresh checkout, place the current [release's media assets](https://github.com/o0space0o/PUvniverse/releases/latest) in `Public/Previews/Media`. Include the web and video thumbnails from the same release. The Windows Games bundle skips the gallery.
 
 After preview approval, an authorized maintainer can deploy the Worker and assets to [o0space0o.app](https://o0space0o.app/) using the route in [wrangler.jsonc](wrangler.jsonc).
 
@@ -89,6 +92,6 @@ After preview approval, an authorized maintainer can deploy the Worker and asset
 npx wrangler deploy
 ```
 
-The [response headers](Public/_headers) request `no-store` for the page, scripts and styles so a refresh loads the current interface and shaders. [Music preparation](Music%20segments.mjs) copies the original compressed frames into independently playable six-second sections. Live playback schedules one section ahead. The video worker requests sections as it renders, and a three-second preview uses just the first one.
+The [response headers](Public/_headers) request `no-store` for the page, scripts and styles so a refresh loads the current interface and shaders. The [music player](Public/Music%20stream.js) reads compressed audio in 256 KiB blocks and verifies each block against the [catalog](../Shared/Albums.json) before decoding it. See [Updating the music library](../Tools/Music.md) for the GitHub publishing steps.
 
 Cloudflare serves the sections as static files. Each URL identifies the compressed bytes, so the browser can reuse sections for up to 30 days and fetch changed recordings under new URLs. Browser storage limits and privacy settings can shorten that time.

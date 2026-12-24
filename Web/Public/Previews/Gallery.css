@@ -1,0 +1,29 @@
+@font-face {
+  font-family: Oxanium;
+  src: url("/Oxanium.ttf") format("truetype");
+  font-display: swap;
+  font-weight: 200 800;
+}
+
+:root {
+  color-scheme: dark;
+  color: #eef4ff;
+  background: #070a14;
+  font: 16px/1.6 Oxanium, "Segoe UI", sans-serif;
+}
+
+body { margin: 0; }
+header, main { width: min(1120px, calc(100% - 2.5rem)); margin: auto; }
+header { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: space-between; padding-block: 1.25rem; }
+.brand { display: inline-flex; gap: .75rem; align-items: center; color: inherit; font-weight: 700; text-decoration: none; }
+main { padding-block: clamp(1.5rem, 5vw, 4rem); }
+a { color: #a4daff; text-underline-offset: .22em; }
+a:focus-visible { outline: 2px solid #a4daff; outline-offset: 5px; }
+h1 { margin: 0; font-size: clamp(2rem, 5vw, 3.75rem); line-height: 1.1; }
+h2 { margin: 2.5rem 0 1rem; font-size: 1.45rem; }
+p { color: #aeb9ce; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 1.25rem; }
+figure { margin: 0; min-width: 0; border: 1px solid #283450; border-radius: 12px; background: #0e162a; }
+figure a { display: block; }
+figure img, video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 11px; background: #05080f; }
+figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; padding: .8rem 1rem; }

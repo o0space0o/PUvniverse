@@ -450,11 +450,16 @@ export class Asteroid {
       for (let index=0;index<this.capacity;index++) {
         const model=this.model(gl,empty,feedback,index);
         if (index===0) {
-          // Time -1 and no portal route this draw exclusively to the
-          // private colour/depth pair. No shots or scene clears occur.
+          // Warm both the private colour/depth draw and the transfer into
+          // the shared HDR field. The latter uses a different set of render
+          // targets and blending, which drivers can compile on first draw.
           const {width,height}=targets;
-          const pose=[width/2,height/2,.2*Math.min(width,height),0,.32,-.16,1,-1];
+          const pose=new Float32Array(26);
+          pose.set([width/2,height/2,.2*Math.min(width,height),0,.32,-.16,1,-1]);
+          pose.set([.32,-.16,0,width*.8,30,0,2],19);
           try {
+            this.render(renderer,pose,target,null,false);
+            pose[24]=-.35;
             this.render(renderer,pose,target,null,false);
           } finally {
             gl.bindFramebuffer(gl.FRAMEBUFFER,null);
@@ -485,7 +490,9 @@ export class Asteroid {
       }
       this.release(gl);
     } catch (error) {
+      if (renderer.retired) throw error;
       this.release(gl);
+      this.freeField(gl);
       this.freeMotion(gl);
       this.evict(gl,0);
       this.disposeSurface(gl);
@@ -498,25 +505,38 @@ export class Asteroid {
     // bound as a vertex source and a transform-feedback destination.
     const series = this.path.base;
     if (!series && !this.mobile) {
-      const allocate = !this.motion;
-      this.motion ??= gl.createBuffer();
-      this.mobile = gl.createVertexArray();
-      if (!this.motion || !this.mobile) throw Error("Particle motion storage unavailable.");
-      gl.bindVertexArray(this.mobile);
-      streams.forEach((buffer,i) => {
-        gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
-        gl.vertexAttribPointer(i,4,gl.FLOAT,false,0,0);
-        gl.enableVertexAttribArray(i);
-      });
-      gl.bindBuffer(gl.ARRAY_BUFFER,this.motion);
-      if (allocate) gl.bufferData(gl.ARRAY_BUFFER,count*28,gl.DYNAMIC_COPY);
-      if (gl.getBufferParameter(gl.ARRAY_BUFFER,gl.BUFFER_SIZE)!==count*28)
-        throw Error("Particle motion storage unavailable.");
-      gl.vertexAttribPointer(3,4,gl.FLOAT,false,28,0);
-      gl.vertexAttribPointer(4,3,gl.FLOAT,false,28,16);
-      gl.enableVertexAttribArray(3);
-      gl.enableVertexAttribArray(4);
-      gl.bindBuffer(gl.ARRAY_BUFFER,null);
+      // Rebind the new model without synchronously querying the same
+      // verified motion storage each time a visitor switches rocks.
+      const mobile = gl.createVertexArray();
+      const motion = this.motion ?? gl.createBuffer();
+      try {
+        if (!mobile || !motion) throw Error("Particle motion storage unavailable.");
+        gl.bindVertexArray(mobile);
+        streams.forEach((buffer,i) => {
+          gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+          gl.vertexAttribPointer(i,4,gl.FLOAT,false,0,0);
+          gl.enableVertexAttribArray(i);
+        });
+        gl.bindBuffer(gl.ARRAY_BUFFER,motion);
+        if (!this.motion) {
+          gl.bufferData(gl.ARRAY_BUFFER,count*28,gl.DYNAMIC_COPY);
+          if (gl.getBufferParameter(gl.ARRAY_BUFFER,gl.BUFFER_SIZE)!==count*28)
+            throw Error("Particle motion storage unavailable.");
+        }
+        gl.vertexAttribPointer(3,4,gl.FLOAT,false,28,0);
+        gl.vertexAttribPointer(4,3,gl.FLOAT,false,28,16);
+        gl.enableVertexAttribArray(3);
+        gl.enableVertexAttribArray(4);
+        this.mobile = mobile;
+        this.motion = motion;
+      } catch (error) {
+        if (mobile) gl.deleteVertexArray(mobile);
+        if (motion && !this.motion) gl.deleteBuffer(motion);
+        throw error;
+      } finally {
+        gl.bindVertexArray(null);
+        gl.bindBuffer(gl.ARRAY_BUFFER,null);
+      }
     }
     const { object,uniform } = series ? this.sequence : this.response;
     const shot = this.path;
@@ -575,7 +595,10 @@ export class Asteroid {
       this.freeField(gl);
       this.fieldBuffer=gl.createFramebuffer();
       this.front=gl.createTexture();
-      if (!this.fieldBuffer || !this.front) throw Error("Particle depth unavailable.");
+      if (!this.fieldBuffer || !this.front) {
+        this.freeField(gl);
+        throw Error("Particle depth unavailable.");
+      }
       gl.bindFramebuffer(gl.FRAMEBUFFER,this.fieldBuffer);
       gl.activeTexture(gl.TEXTURE8);
       gl.bindTexture(gl.TEXTURE_2D,this.front);
@@ -588,8 +611,10 @@ export class Asteroid {
       gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,stars.texture,0);
       gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,this.front,0);
       gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);
-      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE) {
+        this.freeField(gl);
         throw Error("Particle depth target unavailable.");
+      }
       this.fieldColor=stars.texture;
     } else gl.bindFramebuffer(gl.FRAMEBUFFER,this.fieldBuffer);
     gl.viewport(0,0,stars.width,stars.height);
@@ -628,13 +653,13 @@ export class Asteroid {
   }
 
   release(gl) {
-    // Called on every idle presentation. Leave warmed geometry and the
-    // shared private surface available until an explicit pressure trim.
-    if (this.index<0 && !this.drift && !this.fieldBuffer && !this.front) return;
+    // Keep the one-byte coverage map paired with the current HDR target.
+    // Rebuilding its framebuffer on every visit forces a driver round trip.
+    // Resize, pressure trim and failed setup all retire the pair.
+    if (this.index<0 && !this.drift) return;
     this.endPass(gl);
     this.drift?.release(gl);
     this.drift = null;
-    this.freeField(gl);
     this.cleared = this.missed = false;
   }
 

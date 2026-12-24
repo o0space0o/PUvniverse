@@ -1,5 +1,6 @@
 import { action, group, ink } from "./Portals.js";
-import albums from "./Shared/Albums.js";
+import seedAlbums from "./Shared/Albums.js";
+import { catalog, albumUrl } from "./Catalog.js";
 import { retired } from "./Shared/Music%20tracks.js";
 import { choose, download, field } from "./Files.js";
 
@@ -12,7 +13,7 @@ const clock=d=>d ? Math.floor(d/60)+":"+String(Math.floor(d%60)).padStart(2,"0")
 const clean=name=>name.replace(/[\x00-\x1f\\/:*?"<>|]/g," ").trim().slice(0,128);
 const nameOf=file=>clean(file.name.replace(/\.[^.]+$/,"")) || "Untitled";
 
-// The built-in catalogue describes uncompressed MP3 byte ranges. Never use
+// The validated catalog describes uncompressed MP3 byte ranges. Never use
 // filenames, paths, compression settings or offsets supplied by the download.
 async function verify(bytes,digest) {
   const hash=await crypto.subtle.digest("SHA-256",bytes);
@@ -22,8 +23,7 @@ async function verify(bytes,digest) {
 
 async function readAlbum(progress) {
   const {album,song}=progress;
-  const query=song?"?track="+album.songs.indexOf(song):"";
-  const response=await fetch("/albums/"+album.file+query,{
+  const response=await fetch(albumUrl(album,song),{
     credentials:"omit",referrerPolicy:"no-referrer",redirect:"error",signal:AbortSignal.timeout(240000)
   });
   if(response.status!==200 || !response.body) throw Error("Pack unavailable");
@@ -54,27 +54,34 @@ async function readAlbum(progress) {
   return tracks;
 }
 
-// Bundled streams use the original file name instead of a local SHA-256 key.
-const queued=(list,song)=>list.some(t=>t.file===song.title+".mp3" || (t.local && t.key===song.digest));
+// A streamed track can also be downloaded. Match the bytes, not its title.
+const identity=t=>t.digest ?? t.key;
+const queued=(list,song)=>list.some(t=>t.local && identity(t)===song.digest);
+const tracksPerPage=6, albumsPerPage=4;
 
 export function playlist(tracks) {
-  return header+"\n"+tracks.map(t=>[t.key,Math.round((t.duration||0)*1000),clean(t.title)].join("\t")).join("\n")+"\n";
+  return header+"\n"+tracks.map(t=>[t.local?identity(t):t.key,Math.round((t.duration||0)*1000),clean(t.title)].join("\t")).join("\n")+"\n";
 }
 
 export function parse(text, music) {
   const [signature,...items]=text.replace(/\r?\n$/,"").split(/\r?\n/);
   if (signature!==header || !items.length || items.length>1000) throw Error("Invalid playlist");
-  const sources=new Map([...music.bundled,...music.songs].map(t=>[t.key,t]));
+  const sources=new Map();
+  for (const track of [...music.station,...music.songs]) {
+    sources.set(track.key,track);
+    if(track.digest) sources.set(track.digest,track);
+  }
   return items.map(line=>{
     const match=/^(song\d+|[a-f0-9]{64})\t(\d{1,9})\t([^\t\r\n\\/:]{1,259})$/.exec(line);
     if(!match) throw Error("Invalid playlist entry");
     const [,savedKey,ms,title]=match;
-    const key=retired[savedKey]??savedKey;
+    const key=sources.has(savedKey)?savedKey:retired[savedKey]??savedKey;
     // Each queue position has its own identity, even when two songs share a file.
     const source=sources.get(key);
-    if (!source && key.startsWith("song")) throw Error("Unknown bundled song");
+    if (!source && key.startsWith("song")) throw Error("Unknown catalog song");
     if (!source) return {key,title:clean(title),duration:Number(ms)/1000};
-    return {key,title:source.title,duration:source.duration,file:source.file,local:source.local};
+    const {file,local,digest,url,size,chunks}=source;
+    return {key,title:source.title,duration:source.duration,file,local,digest,url,size,chunks};
   });
 }
 
@@ -104,6 +111,8 @@ export class Library {
     this.name=defaultName;
     this.start=this.savedStart=0;
     this.saved=[];
+    catalog.seed(seedAlbums);
+    this.albumPage=this.trackPage=0;
     this.packs=new Map();
     this.updateNames();
   }
@@ -124,12 +133,12 @@ export class Library {
   albumAction(album,song=null) {
     const songs=song?[song]:album.songs;
     if(songs.every(s=>queued(this.music.songs,s))) return "In queue";
-    return songs.every(s=>this.packs.has(s.digest)) ? "Add to queue" : "Download";
+    return songs.every(s=>this.packs.has(s.digest) || queued(this.music.songs,s)) ? "Add to queue" : "Download";
   }
 
   async addAlbum(album,song=null) {
     if(this.adding || this.receiving) return this.show("Finish adding tracks first");
-    if(!albums.includes(album) || (song && !album.songs.includes(song))) return;
+    if(!catalog.albums.includes(album) || (song && !album.songs.includes(song))) return;
     const list=this.music.songs;
     const songs=song?[song]:album.songs;
     if(this.albumAction(album,song)==="Download") {
@@ -137,17 +146,25 @@ export class Library {
       this.redraw?.();
       try {
         const tracks=await readAlbum(this.receiving);
-        for(const track of tracks) this.packs.set(track.key,track);
+        // Keep at most one maximum-size archive in the reuse cache. User
+        // queues retain their own File handles until removed or replaced.
+        for(const track of tracks) {
+          this.packs.delete(track.key);
+          this.packs.set(track.key,track);
+        }
+        let bytes=0;
+        for(const [key,track] of [...this.packs].reverse())
+          if((bytes+=track.local.size)>256*1024*1024) this.packs.delete(key);
       }
       catch { return this.show("Cannot verify download · try again"); }
       finally { this.receiving=null;this.redraw?.(); }
     }
     if(list!==this.music.songs) return this.show("Download ready · add to your new queue");
     const tracks=songs.filter(s=>!queued(list,s)).map(s=>this.packs.get(s.digest));
-    const additions=tracks.filter(t=>!list.some(s=>s.key===t.key));
+    const additions=tracks.filter(t=>!list.some(s=>identity(s)===t.key));
     if(list.length+additions.length>1000) return this.show("Make room in your queue first");
     for(const track of tracks) {
-      for(const entry of list) if(entry.key===track.key && !entry.local) Object.assign(entry,track);
+      for(const entry of list) if(identity(entry)===track.key && !entry.local) entry.local=track.local;
     }
     // Keep playback state and decoded audio out of the session's pack cache.
     list.push(...additions.map(t=>({...t})));
@@ -156,12 +173,35 @@ export class Library {
     this.show((song??album).title+" ready · save a playlist to keep");
   }
 
+  catalogChanged() {
+    this.music.updateStation(catalog.albums);
+    if(!this.album) return;
+    const album=catalog.albums.find(a=>a.file===this.album.file);
+    this.browse(album,album?.songs.find(s=>s.digest===this.highlight?.digest));
+  }
+
   browse(album=null,song=null) {
     this.album=album;
     this.highlight=song;
+    if(album) {
+      this.albumPage=Math.floor(catalog.albums.indexOf(album)/albumsPerPage);
+      this.trackPage=song?Math.floor(album.songs.indexOf(song)/tracksPerPage):0;
+    }
   }
 
-  albums(body,touring) {
+  albums(body,touring,listPages) {
+    const {albums}=catalog;
+    const paginate=(key,title,count,perPage)=>{
+      const pages=Math.ceil(count/perPage);
+      const page=this[key]=Math.max(0,Math.min(this[key],pages-1));
+      const turn=listPages(title,pages,page,i=>{ this[key]=i; });
+      if(turn) body.onwheel=e=>{
+        if(!e.deltaY||e.ctrlKey) return;
+        e.preventDefault();
+        turn(page+Math.sign(e.deltaY));
+      };
+      return page*perPage;
+    };
     const current=this.receiving;
     const label=(title,height=22)=>{
       const node=ink(title);
@@ -170,7 +210,7 @@ export class Library {
     };
     const download=(host,album,song=null)=>{
       const state=this.albumAction(album,song);
-      const waiting=current?.album===album && song===current.song;
+      const waiting=current?.album.digest===album.digest && song?.digest===current.song?.digest;
       const ready=state==="In queue", cached=state==="Add to queue";
       const title=song ? song.title : ready?"Queued":cached?"Add":"Pack";
       const name=(song??album).title;
@@ -185,6 +225,7 @@ export class Library {
         return this.addAlbum(album,song);
       });
       button.dataset.library=song?"track":"pack";
+      if(song) button.firstChild.className="track-title";
       button.dataset.album=albums.indexOf(album);
       if(song) button.dataset.number=String(album.songs.indexOf(song)+1).padStart(2,"0");
       button.disabled=touring || ready || !!current;
@@ -215,36 +256,39 @@ export class Library {
         };
       }
     };
-    body.style.rowGap="0";
-    body.style.alignItems="start";
+    body.classList.add("music-packs");
     if(this.album && !touring) {
       const album=this.album;
-      body.style.gridTemplateRows="32px 24px repeat("+album.songs.length+",34px)";
+      const first=paginate("trackPage","Songs page",album.songs.length,tracksPerPage);
+      const visible=album.songs.slice(first,first+tracksPerPage);
       const row=group(body,2);
       row.style.gridTemplateColumns="78px minmax(0,1fr)";
       const back=action(row,"Packs",()=>body.openPack(null,back));
       back.dataset.library="back";
       back.setAttribute("aria-label","Back to music packs");
       const name=label(album.title,30);
-      name.className="album-title";
+      name.title=album.title;
+      name.className="album-title track-title";
       row.append(name);
       const help=label(album.adult?"18+ · Lyrics reference marijuana":"Choose a song to download");
       if(album.adult) help.className="lyrics-warning";
       body.append(help);
-      for(const song of album.songs) download(body,album,song);
+      for(const song of visible) download(body,album,song);
       return;
     }
-    body.style.gridTemplateRows="24px repeat("+albums.length+",55px) 22px";
-    body.append(label("Music packs · GitHub",24));
-    for(const [index,album] of albums.entries()) {
+    const first=paginate("albumPage","Packs page",albums.length,albumsPerPage);
+    const visible=albums.slice(first,first+albumsPerPage);
+    const offline=!touring && catalog.status==="offline";
+    body.append(label(offline?"Music packs · Offline list":"Music packs · GitHub",24));
+    for(const album of visible) {
       const count=album.songs.length;
       const size=(album.size/1048576).toFixed(1)+" MB";
       const row=group(body,2);
       row.style.gridTemplateColumns="minmax(0,1fr) 50px";
-      row.style.columnGap="5px";
       const browse=action(row,album.title,()=>body.openPack(album,browse));
       browse.dataset.library="album";
-      browse.dataset.album=index;
+      browse.firstChild.className="track-title";
+      browse.dataset.album=albums.indexOf(album);
       const info=count+(count===1?" song":" songs")+" · "+size+(album.adult?" · 18+":"");
       browse.append(ink(info));
       browse.title="Browse songs · "+album.title+" · "+info;
@@ -253,7 +297,8 @@ export class Library {
       browse.disabled=touring;
       download(row,album);
     }
-    body.append(label("Save a playlist to keep the songs"));
+    body.append(label(!albums.length ? offline?"Reconnect and reopen Packs":"No music packs published" :
+      offline?"Reopen Packs to reconnect":"Save a playlist to keep the songs"));
   }
 
   async addTracks(files,missing) {
@@ -299,7 +344,10 @@ export class Library {
     const visit=index=>body.parentElement?.querySelector('.page-portals > [data-index="'+index+'"]')?.click();
     const load=(name,text,files)=>{
       const tracks=parse(text,m);
-      for(const track of tracks) if(!track.file && files?.[track.key] instanceof File) track.local=files[track.key];
+      for(const track of tracks) {
+        const file=files?.[identity(track)] ?? files?.[track.key];
+        if(file instanceof File) track.local=file;
+      }
       // Keep older saved keys intact. Importing a file never selects a saved record for overwrite.
       this.name=files ? name : shorten(clean(name),nameLimit);
       this.original=files ? name : null;
@@ -310,19 +358,22 @@ export class Library {
       if(files) visit(0);
       else refresh();
     };
-    if(leaf===3) return this.albums(body,touring);
+    if(leaf===3) return this.albums(body,touring,listPages);
     if(leaf===2) {
       const count=Math.ceil(this.saved.length/5);
       this.savedStart=Math.min(this.savedStart,Math.max(0,count-1)*5);
       const turn=listPages("Playlist page",count,this.savedStart/5,index=>{this.savedStart=index*5;});
       body.append(ink(this.unavailable?"Storage unavailable":this.saved.length?"Saved on this device":"No playlists saved yet"));
       for(const name of this.saved.slice(this.savedStart,this.savedStart+5)) {
-        action(body,name,async()=>{
+        const saved=action(body,name,async()=>{
           try {
             const {text,files}=await store("readonly",s=>s.get(name));
             load(name,text,files??{});
           } catch {show("Cannot open saved playlist");}
-        }).dataset.library="folder";
+        });
+        saved.dataset.library="folder";
+        saved.firstChild.className="track-title";
+        saved.title=name;
       }
       if(turn) body.onwheel=e=>{
         if(!e.deltaY||e.ctrlKey) return;
@@ -332,26 +383,29 @@ export class Library {
       return;
     }
     if(leaf===1) {
-      // Same row offsets as Interface::DrawLibrary in Windows.
-      body.style.rowGap="0";
-      body.style.alignItems="start";
-      body.style.gridTemplateRows="28px 43px 41px 41px 42px 43px auto";
+      body.classList.add("manage-playlist");
+      const command=(parent,label,icon,run)=>{
+        const button=action(parent,label,run);
+        button.dataset.library=icon;
+        if(!list.length && ["save","export","shuffle"].includes(icon)) button.disabled=true;
+      };
       body.append(ink("Playlist name"));
       field(body,"Playlist name",this.name,nameLimit,text=>{this.name=text;});
       const tools=group(body,2);
-      action(tools,"Add track",add);
-      action(tools,"Shuffle",()=>{
+      command(tools,"Add track","add",add);
+      command(tools,"Shuffle","shuffle",()=>{
         m.shuffle();
         this.start=m.index;
         show("Queue shuffled");
       });
-      const transfer=group(body,3);
-      action(transfer,"Save",async()=>{
+      const save=group(body,2);
+      command(save,"Save","save",async()=>{
         const name=this.name;
         if(!validName(name)) return show("Enter a playlist name");
         const replace=name===this.original;
         if(!replace && this.saved.includes(name)) return show("That name is already in use");
-        const files=Object.fromEntries(list.filter(t=>t.local).map(t=>[t.key,t.local]));
+        // Keep local attachments reachable if a numbered song is retired.
+        const files=Object.fromEntries(list.filter(t=>t.local).map(t=>[identity(t),t.local]));
         try {
           const text=playlist(list);
           await store("readwrite",s=>replace ? s.put({text,files},name) : s.add({text,files},name));
@@ -360,28 +414,30 @@ export class Library {
           show("Playlist saved");
         } catch(error) {show(error?.name==="ConstraintError"?"That name is already in use":"Cannot save · check browser storage");}
       });
-      action(transfer,"Import",()=>choose(".puvlist",false,async file=>{
-        if(file.size>1048576) throw Error("Playlist too large");
-        load(nameOf(file),await file.text());
-      },show));
-      action(transfer,"Export",()=>download((validName(this.name)?this.name:defaultName)+".puvlist",playlist(list)));
-      action(body,"Restore songs",()=>{
-        m.replace(m.bundled);
-        this.start=0;
-        this.name=defaultName;
-        this.original=null;
-        refresh();
-        show(m.bundled.length+" bundled songs restored");
-      });
-      const manage=group(body,2);
-      action(manage,"Duplicate",()=>{
+      command(save,"Duplicate","copy",()=>{
         this.name=shorten(this.name,nameLimit-5)+" copy";
         this.original=null;
         refresh();
         show("Copy created · save to keep");
       });
+      const transfer=group(body,2);
+      command(transfer,"Import","import",()=>choose(".puvlist",false,async file=>{
+        if(file.size>1048576) throw Error("Playlist too large");
+        load(nameOf(file),await file.text());
+      },show));
+      command(transfer,"Export","export",()=>download((validName(this.name)?this.name:defaultName)+".puvlist",playlist(list)));
+      const manage=group(body,2);
+      command(manage,"Restore songs","restore",()=>{
+        if(!m.station.length) return show("No station tracks available");
+        m.replace(m.station);
+        this.start=0;
+        this.name=defaultName;
+        this.original=null;
+        refresh();
+        show(m.station.length+" station tracks restored");
+      });
       if(this.original) {
-        action(manage,"Rename",async()=>{
+        command(manage,"Rename","rename",async()=>{
           const next=this.name, old=this.original;
           if(!validName(next)) return show("Enter a playlist name");
           if(this.saved.includes(next)) return show("That name is already in use");
@@ -400,10 +456,10 @@ export class Library {
             show("Playlist renamed");
           } catch {show("Cannot rename this playlist");}
         });
-      } else action(manage,"Saved lists",()=>visit(2));
-      const icons=["add","shuffle","save","import","export","restore","copy",this.original?"rename":"folder"];
-      body.querySelectorAll("button.panel-button").forEach((button,i)=>button.dataset.library=icons[i]);
-      body.append(ink("Local files stay on this device"));
+      } else command(manage,"Saved lists","folder",()=>visit(2));
+      const info=ink("Local files stay on this device");
+      info.className="version-note";
+      body.append(info);
       return;
     }
     this.queue(body,refresh,add,listPages);
@@ -411,28 +467,36 @@ export class Library {
 
   queue(body,refresh,add,listPages) {
     const m=this.music, list=m.songs, index=m.index;
+    if(!list.length) {
+      body.append(ink("No songs in your queue"));
+      action(body,"Add tracks",add).dataset.library="add";
+      body.tick=()=>{ if(m.songs.length) refresh(); };
+      return;
+    }
     const count=Math.ceil(list.length/5);
     this.start=Math.min(Math.floor(this.start/5),count-1)*5;
     const turn=listPages("Track page",count,this.start/5,i=>{this.start=i*5;});
     const active=list[index];
     const missing=t=>!t.local&&!t.file;
-    const shortTitle=(title,limit)=>title.length<=limit ? title :
-      shorten(title,limit-6)+"…"+title.slice(-5).replace(/^[\uDC00-\uDFFF]/,"");
-    const current=action(body,shortTitle(active.title,24)+"    "+(index+1)+" / "+list.length,()=>{this.start=index;refresh();});
+    body.classList.add("track-queue");
+    const current=action(body,active.title,()=>{this.start=index;refresh();});
     current.dataset.library="now";
+    current.firstChild.className="track-title";
+    current.append(ink((index+1)+" / "+list.length));
     body.tick=()=>{
+      if(index!==m.index || list!==m.songs) {this.start=m.index;refresh();return;}
       const playing=m.playing?"yes":"no";
       if(body.dataset.playing!==playing) body.dataset.playing=playing;
     };
     body.tick();
-    current.title="Show current track";
+    current.title="Show current track · "+active.title;
+    current.setAttribute("aria-label",current.title+" · "+(index+1)+" / "+list.length);
     for(let i=this.start; i<Math.min(list.length,this.start+5); i++) {
       const t=list[i];
       const row=group(body,2);
       row.style.gridTemplateColumns="minmax(0,1fr) 34px";
-      row.style.columnGap="5px";
       row.classList.add("queue-line");
-      const label=(missing(t)?"Locate · ":"")+shortTitle(t.title,missing(t)?15:22)+(t.duration?"  ·  "+clock(t.duration):"");
+      const label=(missing(t)?"Locate · ":"")+t.title;
       const btn=action(row,label,()=>{
         if(missing(t)) return choose(".mp3,.wav",false,file=>this.add([file],t),this.show);
         if(index!==i) m.select(i-index,true);
@@ -440,6 +504,8 @@ export class Library {
         refresh();
       });
       btn.title=t.title;
+      btn.firstChild.className="track-title";
+      if(t.duration) btn.append(ink(clock(t.duration)));
       btn.dataset.library=missing(t)?"folder":i===index?"playing":"note";
       btn.setAttribute("aria-pressed",i===index);
       if(missing(t) || index===i || index+1===i) continue;
@@ -456,6 +522,7 @@ export class Library {
       next.setAttribute("aria-label","Play next · "+t.title);
     }
     const edit=group(body,4);
+    edit.classList.add("queue-actions");
     const reorder=delta=>{
       const to=index+delta;
       if(to<0 || to>=list.length) return;
@@ -495,6 +562,5 @@ export class Library {
       e.preventDefault();
       turn?.(this.start/5+Math.sign(e.deltaY));
     };
-    body.tick=()=>{if(index!==m.index || list!==m.songs) {this.start=m.index;refresh();}};
   }
 }
