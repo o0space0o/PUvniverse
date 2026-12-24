@@ -88,13 +88,13 @@ Open **Music → Packs**. Select a rotating record or its title to browse the so
 
 The packs are free on GitHub. PUvniverse verifies downloads before adding them to the queue. A plus sign means **Add** from this device, a checkmark means **Queued**, and the animated wave marks the playing track. To keep the queue, enter a playlist name in **Music → Manage** and choose **Save**.
 
-**Deep field solitude is for adults only (18+) because its lyrics reference marijuana.** The app asks you to confirm **I am 18+** or **18+** before adding music from this pack.
+**The 24.12.26 pack is for adults only (18+) because its lyrics reference marijuana.** The app asks you to confirm **I am 18+** or **18+** before adding music from this pack.
 
 | Pack download | MP3s | Tracks in order |
 | --- | --- | --- |
-| [Lost in space · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/22.12.26.zip) | 8 | Lost in Space · Dit is Gecirkeld · Tweemaan · Vanbinnomheen · Verergens · Return to My Name · Uiter kracht · Verdwaald in de Ruimte |
-| [Voices in orbit · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/23.12.26.zip) | 7 | The Voice You've Searched For · La Voix de l'Inconnu · Réveil du vieux gramophone · Rhythm of the Stars · The Echo You Imagined · Imagine One · Pew-Pew |
-| [Deep field solitude · 18+ · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/24.12.26.zip) | 5 | Calm in My Own Company · Calm in My Own Company ( v2. ) · Deep Field Solitude · Forgetting Distant Stars · I Trust It Now |
+| [22.12.26 · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/22.12.26.zip) | 8 | Lost in Space · Dit is Gecirkeld · Tweemaan · Vanbinnomheen · Verergens · Return to My Name · Uiter kracht · Verdwaald in de Ruimte |
+| [23.12.26 · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/23.12.26.zip) | 7 | The Voice You've Searched For · La Voix de l'Inconnu · Réveil du vieux gramophone · Rhythm of the Stars · The Echo You Imagined · Imagine One · Pew-Pew |
+| [24.12.26 · 18+ · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/24.12.26.zip) | 5 | Calm in My Own Company · Calm in My Own Company ( v2. ) · Deep Field Solitude · Forgetting Distant Stars · I Trust It Now |
 | [Friends · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/Friends.zip) | 1 | Tony |
 
 The four packs contain 21 tracks. Seven already come with the app, leaving 14 additional songs. To [add tracks manually](Guide.md#adding-a-music-pack), extract a ZIP above, choose **Music → Manage → Add track**, select the MP3 files and save your playlist.

@@ -186,7 +186,7 @@ Open **Music → Packs** to browse the four free GitHub packs. **Search songs** 
 | Checkmark · **Queued** | The selection is already in your queue. |
 | Animated wave | This track is playing. |
 
-**Deep field solitude is for adults only (18+) because its lyrics reference marijuana.** If you’re at least 18, confirm **I am 18+** for a song or **18+** for the whole pack.
+**The 24.12.26 pack is for adults only (18+) because its lyrics reference marijuana.** If you’re at least 18, confirm **I am 18+** for a song or **18+** for the whole pack.
 
 Open **Music → Queue** to review your selection. To keep the queue in its current order, go to **Music → Manage**, enter a playlist name and choose **Save**. Reopen it later in **Music → Saved**.
 
@@ -196,7 +196,7 @@ On **Windows**, PUvniverse verifies the download and saves the MP3s under `Music
 
 You can also download the ZIP files directly from GitHub. The four packs contain 21 tracks, including the seven that come with the app. **Bold** titles are already in the starting queue.
 
-| Track | [Lost in space · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/22.12.26.zip) | [Voices in orbit · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/23.12.26.zip) | [Deep field solitude · 18+ · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/24.12.26.zip) |
+| Track | [22.12.26 · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/22.12.26.zip) | [23.12.26 · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/23.12.26.zip) | [24.12.26 · 18+ · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/24.12.26.zip) |
 | --- | --- | --- | --- |
 | 1 | Lost in Space | The Voice You've Searched For | Calm in My Own Company |
 | 2 | Dit is Gecirkeld | La Voix de l'Inconnu | Calm in My Own Company ( v2. ) |
@@ -211,7 +211,7 @@ The fourth pack, [Friends · ZIP](https://github.com/o0space0o/PUvniverse/releas
 
 1. Download the ZIP you want and extract it into a folder you want to keep. In Windows, right-click the ZIP and choose **Extract All**.
 2. Open **Music → Manage → Add track** in PUvniverse. **Import** opens a saved playlist file instead.
-3. Select the extracted MP3 files. You can select several at once. If the seven included songs are still in your queue, skip tracks 6–8 of *Lost in space* and tracks 4–7 of *Voices in orbit* to avoid duplicates.
+3. Select the extracted MP3 files. You can select several at once. If the seven included songs are still in your queue, skip tracks 6–8 of *22.12.26* and tracks 4–7 of *23.12.26* to avoid duplicates.
 4. Open **Queue** to check the track order. To reposition the current track, choose **Up** or **Down** on Windows, or **Move ↑** or **Move ↓** in the browser. Return to **Manage**, enter a playlist name and choose **Save**. Reopen it later in **Music → Saved**.
 
 ## Recording a music video
