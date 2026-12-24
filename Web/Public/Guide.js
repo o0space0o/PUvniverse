@@ -4,6 +4,7 @@ import { bounds, frameStage } from "./Layout.js";
 import tour from "./Shared/Tour.js";
 import controls from "./Shared/Controls.js";
 import hints from "./Shared/Guide.js";
+import { qualityNames } from "./Quality.js";
 import {action,group,ink,pageFor} from "./Portals.js";
 import {Chillzone} from "./Shared/Chillzone.js";
 
@@ -16,6 +17,10 @@ function program() {
   const section=page=>controls.filter(c=>c[0]===page).forEach(([,id,title],i)=>step(page,title,hints[id],pageFor(page,i),id));
   for(const [page,leaf,id,title,help] of tour) {
     if(leaf===undefined) section(page);
+    else if(title==="Particle quality") {
+      const [first,second,third,last]=qualityNames;
+      step(page,title,`Start on ${first}. Choose ${second}, ${third} or ${last} for more detail in the same environment.`,leaf);
+    }
     else step(page==="Home"?"":page,title,help,leaf,id==="none"?undefined:id);
   }
   return steps;

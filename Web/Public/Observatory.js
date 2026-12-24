@@ -6,7 +6,7 @@ import {Library} from "./Library.js";
 import {colors} from "./Colors.js";
 import { Portals, defaults, ink, action, group } from "./Portals.js";
 import { GraphicsMemoryError, Renderer } from "./Renderer.js";
-import { GraphicsBudget, mediumQuality, qualityNames, qualityOrder } from "./Quality.js";
+import { GraphicsBudget, defaultQuality, qualityNames, qualityOrder } from "./Quality.js";
 import { Camera, Universe } from "./Universe.js";
 import { ParticleInterface } from "./Interface.js";
 import { ControlOrbits } from "./Control%20orbits.js";
@@ -31,9 +31,10 @@ const chrome = byId("interface");
 const toast = byId("toast");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const openingDuration = 14000;
+const chargePoint = .081 * openingDuration;
 const defaultFov = 80;
 const budget = new GraphicsBudget(desktop?.memory ?? navigator.deviceMemory);
-const settings = { ...defaults(), cloudTime:0,colors:[0x2149ff,0xaedfff,0xff963a,0xff4180], quality: mediumQuality, palette: 3, speed: 10, fov: defaultFov,
+const settings = { ...defaults(), cloudTime:0,colors:[0x2149ff,0xaedfff,0xff963a,0xff4180], quality: defaultQuality, palette: 3, speed: 10, fov: defaultFov,
   density: 1, stars: 1,  autoFlight: true, paused: motion.matches, hidden: false };
 if (desktop) {
   // The host owns the only camera, scene, player, title bar and flight panel.
@@ -244,6 +245,7 @@ let toastTimer;
 let opening = !desktop;
 let quietOpening = motion.matches;
 let openingTime = 0;
+let chargeTime = 0;
 let openingFrame;
 let musicQueued = Boolean(desktop);
 
@@ -335,7 +337,7 @@ function syncVisibility() {
   const hide = document.querySelector('[data-action="hide"]');
   const label = settings.hidden ? "Show interface" : "Hide interface";
   hide.setAttribute("aria-label", label);
-  hide.title = `${label} (Tab)`;
+  hide.dataset.tip = `${label} (Tab)`;
 }
 
 function show(message) {
@@ -723,6 +725,33 @@ function draw(now) {
   }
 }
 
+// Match the native flight clock. Waiting holds only the expansion, so the
+// twelve confined grains and the pulse keep their phase through release.
+function advanceOpening(now, limit) {
+  const elapsed = openingFrame === undefined ? 0 : Math.max(0, Math.min(100, now - openingFrame));
+  openingFrame = now;
+  chargeTime += elapsed / 1000;
+  openingTime = Math.min(limit, openingTime + elapsed);
+}
+
+async function whileCharging(current, source, work) {
+  let pulse;
+  function charge(now) {
+    if (current !== renderer || current.gl.isContextLost()) return;
+    if (!document.hidden) {
+      advanceOpening(now, chargePoint);
+      current.drawOpening(openingTime / openingDuration, quietOpening, chargeTime, source);
+    }
+    pulse = requestAnimationFrame(charge);
+  }
+  pulse = requestAnimationFrame(charge);
+  try {
+    await work;
+  } finally {
+    cancelAnimationFrame(pulse);
+  }
+}
+
 function render(now, clip) {
   // Windows draws the departing controls itself. Its folded notification
   // starts the incoming half. Leave this transparent surface idle meanwhile.
@@ -732,8 +761,8 @@ function render(now, clip) {
     pendingGuide = false;
     guide.toggle();
   }
-  if (opening && openingFrame !== undefined) {
-    openingTime += Math.max(0, now - openingFrame);
+  if (opening && !preparing) {
+    advanceOpening(now, openingDuration);
     if (openingTime >= openingDuration) {
       renderer.finishOpening();
       opening = false;
@@ -888,11 +917,7 @@ function render(now, clip) {
       hostMessage({type:"return"});
       return;
     }
-    if (opening) {
-      renderer.drawOpening(progress, quietOpening, openingTime / 1000);
-      if (!preparing) byId("singularity")?.remove();
-      openingFrame = openingFrame === undefined ? performance.now() : now;
-    }
+    if (opening) renderer.drawOpening(progress, quietOpening, chargeTime);
     // The player is ready, but request audio only after local startup.
     if (!preparing && !parked && !musicQueued && progress >= .097 && !closed && !document.hidden) {
       musicQueued = true;
@@ -1171,7 +1196,7 @@ document.addEventListener("fullscreenchange", () => {
   const button = document.querySelector('[data-action="fullscreen"]');
   const label = document.fullscreenElement ? "Restore observatory" : "Maximize observatory";
   button.setAttribute("aria-label", label);
-  button.title = `${label} (F11)`;
+  button.dataset.tip = document.fullscreenElement ? "Exit full screen" : "Maximize";
   syncVisibility();
   invalidate();
 });
@@ -1233,7 +1258,6 @@ function stopGraphics(error, current, message = "Could not prepare the graphics 
   renderer = null;
   current?.dispose();
   main.inert = true;
-  byId("singularity")?.remove();
   byId("error").textContent = message + " Close other graphics apps and reload PUvniverse.";
   byId("error").hidden = false;
   if (desktop) hostMessage({ type: "failed" });
@@ -1265,7 +1289,7 @@ function reportDesktopPanel() {
 }
 
 function syncDesktop(data) {
-  settings.quality = qualityOrder[data.particleLevel] ?? mediumQuality;
+  settings.quality = qualityOrder[data.particleLevel] ?? defaultQuality;
   settings.fov = data.fov;
   settings.lookGain = data.lookGain;
   settings.exposure = data.exposure;
@@ -1358,12 +1382,20 @@ async function start() {
   let current = renderer;
   preparing = true;
   try {
-    current = renderer = new Renderer(canvas);
+    // Only the browser owns this opening. A restored context after
+    // ejection resumes at the existing progress without another charge.
+    const charging = opening && openingTime <= chargePoint;
+    const early = charging && !quietOpening;
+    current = renderer = new Renderer(canvas, early);
     current.budget = budget;
-    current.prepareInterface();
-    if (opening) current.prepareOpening();
     main.inert = true;
     byId("error").hidden = true;
+    if (opening) current.prepareOpening();
+    if (early) {
+      await whileCharging(current, null, current.prepareScene());
+      if (current !== renderer || current.gl.isContextLost()) return;
+    }
+    current.prepareInterface();
     setSwitch("autoFlight", settings.autoFlight);
     setSwitch("paused", settings.paused);
     controlOrbits.clear();
@@ -1382,7 +1414,13 @@ async function start() {
           particleInterface.warmGames(settings.overlayOpacity);
           current.uploadInterface(particleInterface.canvas);
         }
-        await current.preload(budget.maxLevel < 2 ? 1 : capacity);
+        const models = budget.maxLevel < 2 ? 1 : capacity;
+        if (charging) {
+          const source = current.holdOpening();
+          // Finish the first composition before querying rock allocations.
+          const work = current.waitForGPU().then(() => current.preload(models));
+          await whileCharging(current, source, work);
+        } else await current.preload(models);
         break;
       } catch (error) {
         if (!recoverGraphics(error, current)) throw error;
@@ -1392,7 +1430,7 @@ async function start() {
     if (current !== renderer || current.gl.isContextLost()) return;
     if (desktop && !parked) return await presentDesktop(current);
     preparing = false;
-    last = openingFrame = undefined;
+    last = undefined;
     if (desktop) {
       hostMessage({ type: "prepared" });
       if (desktop.pendingEntry) {
@@ -1401,10 +1439,7 @@ async function start() {
         await enterDesktop(data);
       }
     } else {
-      // The loading core has already covered the first 1.134 s. The rest
-      // of the sequence runs from that point, independent of load time.
-      if (opening && byId("singularity") && !quietOpening)
-        openingTime = Math.min(.081 * openingDuration, performance.now());
+      // Repaint both the live scene and its mask after the offscreen warm-up.
       main.inert = opening;
       invalidate();
     }

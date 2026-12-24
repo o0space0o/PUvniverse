@@ -11,9 +11,9 @@ Browsers with Web Locks run one observatory per site and browser profile. A seco
 
 ## First flight
 
-Each refresh shuffles the songs enabled for autoplay in the GitHub catalog. The moving point of light stays on screen while the graphics programs, menu particles and first asteroid load. Preparation can extend the 14-second opening. The player requests music once the expansion begins. If your browser blocks autoplay, choose **Play** below the electron.
+Each refresh shuffles the songs enabled for autoplay in the GitHub catalog. The opening uses the same pulsing core and twelve orbiting particles as Windows. The core stays in motion while the browser prepares the menus and asteroids. Preparation can extend the 14-second opening. The player requests music once the expansion begins. If your browser blocks autoplay, choose **Play** below the electron.
 
-Auto flight starts at **10 u/s**, with **Adaptive** colors and **Medium** environment quality. If your browser requests reduced motion, press **P** to start moving. Change **Camera → Movement → Overlay opacity** from its 50% default to adjust the haze behind the controls.
+Auto flight starts at **10 u/s**, with **Adaptive** colors and **Low** environment quality. If your browser requests reduced motion, press **P** to start moving. Change **Camera → Movement → Overlay opacity** from its 50% default to adjust the haze behind the controls.
 
 Drag through either pole for continuous 360° rotation. With pointer lock enabled you can keep turning past the screen edge. Release the button or press **Esc** to release the pointer. If pointer lock is unavailable, you can continue with another drag.
 
@@ -62,7 +62,7 @@ In **Games → Settings**, adjust magnification and rotation. **Star power** set
 
 ## Rendering
 
-The WebGL 2 renderer follows the [Windows engine](../Engine.md) for stars, gas, dust, meteors, binary stars and black holes. **Medium** is the default particle quality. Choose **High**, **Ultra** or **Astronomical** for more detail. Settings from the former Browser and Adaptive modes import as Medium.
+The WebGL 2 renderer follows the [Windows engine](../Engine.md) for stars, gas, dust, meteors, binary stars and black holes. **Low** is the default particle quality. Choose **Medium**, **High** or **Astronomical** for more detail. Settings from the former Browser and Adaptive modes import as Low.
 
 Live rendering uses a device pixel budget. It normally allows up to 1920 × 1080 pixels or the equivalent at your display’s aspect ratio. If the browser reports 2 GB of memory or less, the limit is 1600 × 900. With more than 4 GB reported, it rises to 2560 × 1440. Recovering from a graphics failure can lower the limit. **4K captures** use 3840 × 2160 and the selected particle budget.
 

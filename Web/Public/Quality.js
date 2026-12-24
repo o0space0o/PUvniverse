@@ -1,11 +1,12 @@
-// Keep the portable settings values. Renderer levels and controls run
-// from lightest to heaviest, starting with the former automatic slot.
-export const mediumQuality = 3;
-export const qualityOrder = [mediumQuality, 0, 1, 2];
+// A settings file identifies the particle budget, independent of its label.
+// The former automatic slot is the lightest preset on both platforms.
+export const defaultQuality = 3;
+export const qualityOrder = [defaultQuality, 0, 1, 2];
+const desktop = Boolean(globalThis.puvDesktop);
 export const tiers = [
-  { name: "Medium", gasPerCell: 512, gasSize: 1.55, stars: [48000, 20000, 6000], scale: 0.45 },
-  { name: "High", gasPerCell: 1000, gasSize: 16 / 12, stars: [66000, 29000, 7500], scale: 0.60 },
-  { name: "Ultra", gasPerCell: 1728, gasSize: 1, stars: [148000, 64000, 16000], scale: 0.75 },
+  { name: desktop ? "Medium" : "Low", gasPerCell: 512, gasSize: 1.55, stars: [48000, 20000, 6000], scale: 0.45 },
+  { name: desktop ? "High" : "Medium", gasPerCell: 1000, gasSize: 16 / 12, stars: [66000, 29000, 7500], scale: 0.60 },
+  { name: desktop ? "Ultra" : "High", gasPerCell: 1728, gasSize: 1, stars: [148000, 64000, 16000], scale: 0.75 },
   { name: "Astronomical", gasPerCell: 2744, gasSize: 0.8, stars: [330000, 140000, 34000], scale: 1 },
 ];
 export const qualityNames = tiers.map(profile => profile.name);
@@ -21,7 +22,7 @@ export const asteroidTiers = [
 export const defaultAsteroidLevel = 0;
 
 export function qualityLevel(quality) {
-  return quality === mediumQuality ? 0 : quality + 1;
+  return quality === defaultQuality ? 0 : quality + 1;
 }
 
 // A preset stays fixed across frame rates. These limits still protect the
@@ -39,7 +40,7 @@ export class GraphicsBudget {
   }
 
   get maxAsteroidLevel() {
-    // Medium is level 0 for the environment and level 1 for asteroids.
+    // Asteroid targets have their own resolution ladder.
     return Math.min(asteroidTiers.length - 1, this.maxLevel + 1);
   }
 

@@ -235,11 +235,15 @@ void main() { color = GrainInk(grainSample); }
 #elif defined(EXPANSION_FIELD)
 out vec2 uv;
 flat out vec3 charge;
+uniform float initialLight;
 void main()
 {
     uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
     gl_Position = vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
     charge = opening.z > 0.0 && opening.z < 0.70 ? SourceLight() : vec3(0.0);
+    // While WebGL is linking the environment there is no exposure sample.
+    // Blend from the orbiting grains' own light into the measured scene.
+    charge = mix(charge, vec3(0.09, 0.16, 0.28), initialLight);
 }
 #else
 in vec2 uv;

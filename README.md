@@ -59,7 +59,7 @@ Keep dragging upward to fly upside down and complete a full loop. Release the mo
 
 Use the **Hold to drag** grip to move a menu on its side of the screen. Choose **Search** to find a setting or **Return** to go back.
 
-**Medium** is the default particle quality on Windows and the web. Choose **High**, **Ultra** or **Astronomical** for more detail. A checkmark and an animated rim mark your selection. Memory limits can cap the level used during flight.
+The website starts on **Low**. Choose **Medium**, **High** or **Astronomical** for more detail. Windows starts on **Medium** and offers **High**, **Ultra** and **Astronomical**. A checkmark and an animated rim mark your selection. Memory limits can cap the level used during flight.
 
 ### Explore the environment
 

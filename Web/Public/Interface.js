@@ -200,9 +200,22 @@ function titleIcon(ctx, action, x, y, color, hidden) {
     return;
   }
   if (action === "still") {
-    rounded(ctx, x - 8.5, y - 6.5, 17, 13, 2.8, null, color);
+    ctx.beginPath();
+    ctx.roundRect(x - 8.5, y - 6.5, 17, 13, 2.8);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.beginPath();
+    ctx.moveTo(0,-4.6);
+    for (let i=0; i<4; ++i) {
+      ctx.bezierCurveTo(.35,-.525,.525,-.35,4.6,0);
+      ctx.rotate(Math.PI/2);
+    }
     ctx.fillStyle = color;
-    ctx.fillRect(x - .8, y - 3.4, 1.6, 6.8);
+    ctx.fill();
+    ctx.restore();
     return;
   }
   if (action === "hide") {
@@ -218,11 +231,44 @@ function titleIcon(ctx, action, x, y, color, hidden) {
     return;
   }
   if (action === "minimize") line(ctx, color, 1.25, [x - 5, y + .5], [x + 5, y + .5]);
-  if (action === "fullscreen") rounded(ctx, x - 4.5, y - 4.5, 9, 9, 0, null, color);
+  if (action === "fullscreen") {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.25;
+    if (document.fullscreenElement) {
+      ctx.strokeRect(x-2.6,y-5.4,7.2,8);
+      ctx.strokeRect(x-4.8,y-2.4,7,7.2);
+    } else ctx.strokeRect(x-4.5,y-4.5,9,9);
+  }
   if (action === "close") {
     line(ctx, color, 1.25, [x - 4.5, y - 4.5], [x + 4.5, y + 4.5]);
     line(ctx, color, 1.25, [x - 4.5, y + 4.5], [x + 4.5, y - 4.5]);
   }
+}
+
+function titleContour(ctx, rect, width, hot, pressed, selected) {
+  if (!hot && !pressed && !selected) return;
+  ctx.beginPath();
+  ctx.roundRect(rect.x+(rect.width-width)/2+.75,rect.y+.75,width-1.5,rect.height-1.5,8);
+  ctx.lineWidth = pressed ? 1.5 : 1.1;
+  ctx.strokeStyle = cyan + (pressed ? "ed" : hot ? "ad" : "5c");
+  ctx.stroke();
+}
+
+function titleTip(ctx, button, width, opacity) {
+  const b = box(button);
+  const label = button.dataset.tip;
+  ctx.save();
+  ctx.font = '400 11px Oxanium, "Segoe UI", sans-serif';
+  const w = Math.max(52,ctx.measureText(label).width+22);
+  const x = Math.max(8,Math.min(width-w-8,b.x+(b.width-w)/2));
+  const y = b.bottom+6;
+  rounded(ctx,x-2,y+2,w+4,31,9,"#000",null,.28*opacity);
+  rounded(ctx,x,y,w,28,8,"#0b1226","#9ad9ff3d",opacity);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#f2f6fff0";
+  outlinedText(ctx,label,x+w/2,y+14);
+  ctx.restore();
 }
 
 function shortcuts(ctx, menu, time, opacity) {
@@ -844,17 +890,25 @@ function slider(ctx, control, opacity) {
   const zero = left + span * .5;
   const start = bipolar ? Math.min(zero, thumb) : left;
   const end = bipolar ? Math.max(zero, thumb) : thumb;
-  rounded(ctx, pill.x, pill.y, pill.width, pill.height, 6.5, hover ? "#ffffff12" : "#ffffff0d", "#ffffff12", opacity);
+  rounded(ctx, pill.x, pill.y, pill.width, pill.height, 6.5, hover ? "#ffffff12" : "#ffffff0d", hover ? "#ffffff21" : "#ffffff12", opacity);
   rounded(ctx, left, cy - 2, span, 4, 2, hover ? "#ffffff1d" : "#ffffff18");
+  rounded(ctx, left, cy + 1, span, 1, .5, "#00000033");
   if (end > start + .5) {
-    const ramp = gradient(ctx, left, cy, left + span, cy, [[0, first], [1, last]]);
+    const ramp = gradient(ctx, left, cy, left + span, cy, [[0, first+"f5"], [1, last+"f5"]]);
     rounded(ctx, start, cy - 2, end - start, 4, 2, ramp);
   }
-  if (bipolar) line(ctx, "#ffffff4d", 1, [zero, cy - 5], [zero, cy + 5]);
+  if (bipolar) line(ctx, "#ffffff3d", 1, [zero, cy - 5], [zero, cy + 5]);
   dot(ctx, thumb, cy, 10.5, first + (hover ? "42" : "1a"));
-  dot(ctx, thumb, cy, 9.2, first + (hover ? "c2" : "5c"));
-  dot(ctx, thumb, cy, 8.1, "#152033");
+  ctx.beginPath();
+  ctx.arc(thumb,cy,9.2,0,Math.PI*2);
+  ctx.strokeStyle = first + (hover ? "c2" : "5c");
+  ctx.lineWidth = 1.15;
+  ctx.stroke();
   dot(ctx, thumb, cy, hover ? 6.7 : 6.2, "#f8fbfffa");
+  ctx.beginPath();
+  ctx.ellipse(thumb-1.5,cy-1.8,1.8,1.2,0,0,Math.PI*2);
+  ctx.fillStyle = "#ffffffe6";
+  ctx.fill();
   if (input.matches(":focus-visible")) {
     ctx.beginPath();
     ctx.arc(thumb,cy,12,0,Math.PI*2);
@@ -957,6 +1011,7 @@ export class ParticleInterface {
     if (this.games.active) this.games.leave();
     if (this.menu === "games" || menu === "games") this.panels.shareRight(menu === "games");
     this.menu = menu;
+    this.games.button.dataset.tip = menu === "games" ? "Close Games" : "Games";
     this.zone.hidden = menu !== "chillzone";
     this.universe.hidden = menu !== "universe";
     this.games.root.hidden = menu !== "games";
@@ -1049,24 +1104,42 @@ export class ParticleInterface {
       this.viewer.draw(ctx,reduced ? 0 : time,opacity);
       return this.canvas;
     }
+    let hovered;
     if (!globalThis.puvDesktop && visible(this.title)) {
       drawMark(ctx, box(this.title.querySelector("#mark")), time);
-      for (const node of this.title.querySelectorAll("h1 [data-particles], .links [data-particles]")) text(ctx, node, null, 2.4);
+      text(ctx, this.title.querySelector("h1 [data-particles]"), ink, 2.4);
+      for (const link of this.title.querySelectorAll(".links > *")) {
+        const hot = link.matches(":hover");
+        if (hot) hovered = link;
+        const rect = box(link);
+        titleContour(ctx,rect,rect.width,hot,link.matches(":active"),false);
+        text(ctx,link,null,2);
+        focus(ctx,link,8);
+      }
       for (const button of this.title.querySelectorAll(".action")) {
-        const { x, y, width, height } = box(button);
+        const rect = box(button);
+        const { x, y, width, height } = rect;
+        const action = button.dataset.action;
         const hot = button.matches(":hover");
-        const pressed = button.matches(":active");
-        const pointing = this.tour?.restore && this.tour.steps[this.tour.index]?.id === "games" && button.dataset.action === "games";
-        if (hot || pressed || pointing) rounded(ctx, x + 1, y + 1, width - 2, height - 2, 8, pointing ? "#65ceff32" : null, pressed ? "#7fe4ffed" : "#7fe4ffad");
+        if (hot) hovered = button;
+        if (action === "still") line(ctx,"#ffffff1f",1,[x-9.5,y+7],[x-9.5,y+25]);
         const hidden = this.chrome.hidden;
-        const selected = this.tour?.restore && ["chillzone","universe"].includes(button.dataset.action) ?
-          button.dataset.action === (this.zone.hidden ? "universe" : "chillzone") :
-          button.getAttribute("aria-pressed") === "true";
-        const tint = button.dataset.action === "universe" ? "#d0a6ff" : cyan;
-        titleIcon(ctx, button.dataset.action, x + width / 2, y + height / 2, selected || pointing ? tint : hot ? ink : "#f2f6ffc2", hidden);
+        const games = action === "games" && (this.menu === "games" ||
+          this.tour?.restore && this.tour.steps[this.tour.index]?.id === "games");
+        const eye = action === "hide" && hidden;
+        const panel = this.tour?.restore ? (this.zone.hidden ? "universe" : "chillzone") : this.menu;
+        const selected = games || eye || (!hidden && action === panel);
+        titleContour(ctx,rect,button.classList.contains("window-button") ? 38 : 36,
+          hot,button.matches(":active"),games || eye);
+        const tint = action === "universe" ? "#9c8bff" : cyan;
+        const color = selected || (hot && (action === "games" || action === "still")) ? tint : hot ? ink : "#f2f6ffc2";
+        titleIcon(ctx,action,x+width/2,y+height/2,color,hidden);
         focus(ctx, button);
       }
-      for (const link of this.title.querySelectorAll(".links a,.links button")) focus(ctx, link, 7, -4);
+    }
+    if (this.hotTitle !== hovered) {
+      this.hotTitle = hovered;
+      this.tipAt = performance.now() + 400;
     }
     if (visible(this.chrome)) {
       const clip = box(this.chrome);
@@ -1170,6 +1243,8 @@ export class ParticleInterface {
       }
     }
     orbits?.draw(ctx);
+    if (hovered && !this.tour?.recording && performance.now() >= this.tipAt)
+      titleTip(ctx,hovered,this.main.clientWidth,opacity);
     this.drawScrollbars();
     if (!this.quick.root.hidden) shortcuts(ctx,this.quick.root,reduced ? 0 : time,opacity);
     return this.canvas;

@@ -13,11 +13,12 @@ namespace star
     class MusicPacks
     {
     public:
-        enum class Action { acquire, add };
+        enum class Action { acquire, add, support };
         struct Result {
             std::wstring message;
             std::vector<Music::Entry> tracks;
             bool success = false;
+            bool supported = false;
         };
 
         MusicPacks();
@@ -29,6 +30,8 @@ namespace star
         bool PollCatalog();
         bool Syncing() const { return bool(sync_); }
         bool Start(HWND window, int index, Action action, int song = -1);
+        bool CanSupport(int index) const;
+        bool OpenFolder(HWND window, int index) const;
         int Active() const;
         int ActiveSong() const;
         int Progress() const;

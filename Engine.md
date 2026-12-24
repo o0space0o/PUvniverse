@@ -41,24 +41,24 @@ Create a single square premium desktop app icon for PUvniverse, a deep space par
 
 [Controls.inc](Shared/Controls.inc) defines the ranges and defaults for 43 settings. [Guide.inc](Shared/Guide.inc) supplies their explanations. [Tour.inc](Shared/Tour.inc) combines these sections with 41 other lessons for 84 steps on Windows and in the browser. Both platforms include the music packs lesson. The seven Games steps highlight the gamepad while leaving the game closed. Recording one lesson captures its 5.6-second presentation with the interface and no sound.
 
-[Settings.js](Web/Public/Settings.js) and [Preferences.cpp](Source/Preferences.cpp) read and write the portable settings. A Medium selection uses file format 5. High, Ultra and Astronomical use format 3. Format 4’s automatic mode maps to Medium. The format covers the environment, flight, camera and electron. Session-only Games controls, playlists, Chillzone identity and video options stay outside it.
+[Settings.js](Web/Public/Settings.js) and [Preferences.cpp](Source/Preferences.cpp) read and write the portable settings. The default level uses file format 5. The three higher levels use format 3. Format 4’s automatic mode maps to the default. The format covers the environment, flight, camera and electron. Session-only Games controls, playlists, Chillzone identity and video options stay outside it.
 
 ## Rendering budgets
 
 The renderer draws stars at the output resolution. The preset controls star candidates, gas samples in each of the 125 cells of the 5×5×5 streaming window and the resolution of the live gas layer. A 4K still renders both layers at full resolution with the selected particle budget.
 
-Both platforms start at Medium and use the same fixed budgets. Windows monitors system and graphics memory headroom to cap live detail. The web uses a device memory estimate and lowers its ceilings after graphics allocation failures. Settings exported from the former automatic modes import as Medium.
+Both platforms start at the lightest budget, called Low on the web and Medium on Windows. Windows monitors system and graphics memory headroom to cap live detail. The web uses a device memory estimate and lowers its ceilings after graphics allocation failures.
 
-| [Quality](Source/Settings.h) | Gas samples per cell | Star candidates | Live gas scale per axis |
-| --- | ---: | ---: | ---: |
-| Medium | 8³ | 74,000 | 45% |
-| High | 10³ | 102,500 | 60% |
-| Ultra | 12³ | 228,000 | 75% |
-| Astronomical | 14³ | 504,000 | 100% |
+| [Browser](Web/Public/Quality.js) | [Windows](Source/Settings.h) | Gas samples per cell | Star candidates | Live gas scale per axis |
+| --- | --- | ---: | ---: | ---: |
+| Low | Medium | 8³ | 74,000 | 45% |
+| Medium | High | 10³ | 102,500 | 60% |
+| High | Ultra | 12³ | 228,000 | 75% |
+| Astronomical | Astronomical | 14³ | 504,000 | 100% |
 
 ### Changing detail during flight
 
-The four budgets draw from one catalogue. Every world cell keeps the original 10³ High grid. Medium uses a dispersed subset. Ultra and Astronomical add independently jittered samples within those same grid cells. Stars keep their layer-local IDs, including the reserved slots for binary pairs.
+The four budgets draw from one catalogue. Every world cell keeps the original 10³ grid. The lightest level uses a dispersed subset. The two highest levels add independently jittered samples within those same grid cells. Stars keep their layer-local IDs, including the reserved slots for binary pairs.
 
 During a quality change, the renderer holds the larger catalogue in one buffer. Over 0.8 seconds it blends the light from extra stars and adjusts cloud radii and weights to account for the visible sample count. Changing the mode again starts from the current blend. The transition runs even when flight is paused. Reduced motion and urgent memory limits can apply the new budget immediately.
 
@@ -118,7 +118,9 @@ The host sends the current view and effective detail level with at most one came
 
 ### Startup and memory
 
-The first 8.1% of the opening brings the singularity up to charge. Particle ejection begins at 9.7%. A separate animation clock keeps the confined particles moving while the engine prepares local resources. Windows reuses the captured scene during the wait. The browser animates a small particle canvas on the compositor while it loads modules, the font and the renderer. The wait adds to the opening duration and does not advance the explosion. Saved video exports keep their original timing.
+Windows and the browser draw the opening with [the same particle shader](Shared/Expansion.hlsl). The singularity charges for the first 8.1% of the 14-second sequence. If preparation takes longer, the expansion waits there while a separate clock keeps the core pulsing and twelve grains in orbit. Both clocks advance by at most 100 ms per frame. Ejection starts at 9.7%. Saved video exports keep their original timing.
+
+On browsers with parallel shader compilation, the opening runs while the environment programs link. The orbiting grains supply the initial light, which blends into the measured exposure over 220 ms once the first scene is available. During asteroid preparation both platforms reuse the composed frame. WebGL exchanges two existing full-size render targets so the asteroid warm-up cannot overwrite the light source. Reduced motion uses a stationary reveal.
 
 Startup exercises the particle menu and asteroid transfer before a visit to Games. The renderer prepares the title and panel masks, checks shader completion and waits on GPU fences between bodies. The coverage map uses one byte per display pixel and shares the existing field color target. Normal visits reuse it. Resizing or trimming under memory pressure releases it. Each cached model holds three GPU streams and one CPU position catalogue at 527,360 × 64 bytes, about 32.2 MiB. All models share one pair of color and depth surfaces. The first model draws into these surfaces during preparation. A full five-body cache also prepares a reusable inspection motion buffer and two live impact banks. Only that full preparation runs both solvers off screen. Smaller caches allocate impact storage on demand. Switching models replaces the vertex bindings and clears the previous shot.
 
@@ -128,7 +130,7 @@ On Windows Dev Kit 2023, the native flight renderer targets 30 frames per second
 
 Windows checks the music catalog in the background. With enough memory it also prepares the local Chillzone and Guide panels without joining a room. Playback begins during expansion and never gates the opening. Camera, microphone, shared screens and recording buffers are activated by their respective features.
 
-Asteroid quality is independent of the environment’s Medium default. Inspection, play and preloading start at Low. Low, Medium, High and Ultra request square color and depth targets with sides of 384, 640, 1024 and 1280 pixels respectively. All four levels use the same elapsed time for menu travel. Memory limits can cap the requested size. A tier change resizes only these targets, preserving the mass samples and impact history.
+Asteroid quality is independent of environment quality. Inspection, play and preloading start at Low. Low, Medium, High and Ultra request square color and depth targets with sides of 384, 640, 1024 and 1280 pixels respectively. All four levels use the same elapsed time for menu travel. Memory limits can cap the requested size. A tier change resizes only these targets, preserving the mass samples and impact history.
 
 ### Menu and game transitions
 
@@ -176,7 +178,7 @@ Music stays outside the app binaries and web assets. Windows can start playback 
 
 **Music → Packs** offers four free downloads from the dedicated [GitHub music release](https://github.com/o0space0o/PUvniverse/releases/tag/music-2026.12). The left menu’s search field matches pack names and song titles. Select a record to browse individual tracks, or use **Pack** to download the whole album. Both clients require separate 18+ confirmation before downloading music from *24.12.26* because it contains references to marijuana. The [music pack guide](Guide.md#adding-a-music-pack) lists all 21 tracks, including the seven recordings shared with the standard queue.
 
-The catalog supplies archive sizes, track byte ranges and SHA-256 digests. On Windows, [Music packs.cpp](Source/Music%20packs.cpp) verifies the downloaded ZIP and the extracted MP3 files before installing a full pack under `Music\PUvniverse albums`. For an individual download, the client checks the selected MP3 against its catalog entry before adding it to the queue. The app uses GitHub for music delivery and requires no Microsoft Store purchase for the packs.
+The catalog supplies archive sizes, track byte ranges and SHA-256 digests. On Windows, [Music packs.cpp](Source/Music%20packs.cpp) verifies the downloaded ZIP and the extracted MP3 files before installing a full pack under `Music\PUvniverse albums`. For an individual download, the client checks the selected MP3 against its catalog entry before adding it to the queue. The Store edition adds an optional one-time purchase for the four support packs. Windows verifies ownership with the current Store account or requests the purchase through Microsoft Store. The verified GitHub downloader then saves the same tracks in the pack's dated folder. Failed downloads can be retried using the same Store account. Free GitHub downloads remain available.
 
 [Music.cpp](Source/Music.cpp) remembers the paths of local MP3 and WAV files on Windows. [Library.js](Web/Public/Library.js) can keep copies in browser storage when the user saves a list. A playlist export carries track identifiers, titles, durations and order. The audio and local file paths remain on the device.
 

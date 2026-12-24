@@ -126,7 +126,7 @@ function target(gl, width, height, hdr = true) {
 }
 
 export class Renderer {
-  constructor(canvas) {
+  constructor(canvas, deferScene = false) {
     this.canvas = canvas;
     this.overlay = Boolean(globalThis.puvDesktop);
     this.gl = canvas.getContext("webgl2", { alpha: this.overlay, premultipliedAlpha: true, antialias: false, depth: false });
@@ -134,9 +134,19 @@ export class Renderer {
     if (!gl?.getExtension("EXT_color_buffer_float")) throw Error("PUvniverse needs WebGL 2 with floating-point render targets.");
     this.maxSide = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
       ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
+    this.empty = gl.createVertexArray();
+    this.interfaceMask = gl.createTexture();
+    if (!this.interfaceMask) throw new GraphicsMemoryError("Interface texture unavailable.");
+    bindLayerTexture(gl, this.interfaceMask);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    if (!deferScene) this.finishScene(this.linkScene());
+  }
+
+  linkScene() {
+    const gl = this.gl;
     // The Windows flight remains live underneath this transparent WebView.
     // Only the website owns the environment programs and flight targets.
-    const programs = this.overlay ? {
+    return this.overlay ? {
       final: program(gl, "Games overlay", shader.fullscreenVertex, shader.finalFragment),
     } : {
       distance: program(gl, "Distant light", shader.fullscreenVertex, shader.distanceFragment),
@@ -153,12 +163,32 @@ export class Renderer {
       up: program(gl, "Bloom upsample", shader.fullscreenVertex, shader.upFragment),
       final: program(gl, "Scene grading", shader.fullscreenVertex, shader.finalFragment),
     };
+  }
+
+  // Querying LINK_STATUS before compilation finishes can block animation
+  // for several seconds on a cold driver. Keep the opening on this context.
+  async prepareScene() {
+    const gl = this.gl;
+    const parallel = gl.getExtension("KHR_parallel_shader_compile");
+    const programs = this.linkScene();
+    programs.travel = program(gl, "Menu travel", travelVertex, travelFragment);
+    if (parallel) {
+      gl.flush();
+      const deadline = performance.now() + 60000;
+      for (const {object} of Object.values(programs)) {
+        while (!this.retired && !gl.getProgramParameter(object, parallel.COMPLETION_STATUS_KHR)) {
+          if (gl.isContextLost() || performance.now() >= deadline) throw Error("Scene programs did not finish linking.");
+          await new Promise(resolve => setTimeout(resolve, 24));
+        }
+        if (this.retired) return;
+      }
+    }
+    this.finishScene(programs);
+  }
+
+  finishScene(programs) {
+    const gl = this.gl;
     this.programs = Object.fromEntries(Object.entries(programs).map(([key, p]) => [key, finishProgram(gl, p)]));
-    this.empty = gl.createVertexArray();
-    this.interfaceMask = gl.createTexture();
-    if (!this.interfaceMask) throw new GraphicsMemoryError("Interface texture unavailable.");
-    bindLayerTexture(gl, this.interfaceMask);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     this.feedback = gl.createTransformFeedback();
     this.detail = new Float32Array(4);
     this.detailStart = new Float32Array(4);
@@ -333,13 +363,18 @@ export class Renderer {
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 
-  resize(scale, clip, pixelLimit = 3840 * 2160) {
+  surfaceSize(clip, pixelLimit = 3840 * 2160) {
     if (clip && Math.max(clip.width, clip.height) > this.maxSide) throw Error("4K drawing surface unavailable");
     const { clientWidth, clientHeight } = this.canvas;
     const ratio = Math.min(devicePixelRatio || 1, this.maxSide / Math.max(1, clientWidth, clientHeight),
       Math.sqrt(pixelLimit / Math.max(1, clientWidth * clientHeight)));
     const width = clip?.width ?? Math.max(8, Math.round(clientWidth * ratio));
     const height = clip?.height ?? Math.max(8, Math.round(clientHeight * ratio));
+    return {width,height};
+  }
+
+  resize(scale, clip, pixelLimit) {
+    const {width,height} = this.surfaceSize(clip, pixelLimit);
     const previous = this.targets;
     if (previous?.width === width && previous.height === height) {
       if (this.overlay || previous.scale === scale) return;
@@ -719,11 +754,12 @@ export class Renderer {
 
   prepareInterface() {
     this.prepareInspection();
-    this.travel = finishProgram(this.gl, program(this.gl, "Menu travel", travelVertex, travelFragment));
+    this.travel = this.programs.travel ?? finishProgram(this.gl, program(this.gl, "Menu travel", travelVertex, travelFragment));
   }
 
   prepareOpening() {
     const gl = this.gl;
+    this.lastUnlit = undefined;
     const field = program(gl, "Big Bang", "#version 300 es\n#define EXPANSION_FIELD\n" + expansion,
       "#version 300 es\n" + expansion);
     const grains = program(gl, "Expansion particles", "#version 300 es\n#define EXPANSION_TRAILS\n" + expansion,
@@ -732,18 +768,47 @@ export class Renderer {
     this.grains = finishProgram(gl, grains);
   }
 
-  drawOpening(progress, quiet = false, chargeTime = 0) {
+  holdOpening() {
+    // Both layers have identical full-size HDR storage. Keep the composed
+    // frame for SourceLight and let Games warm its debris in the other one.
+    // The next live draw repaints both layers in their new roles.
+    const targets = this.targets;
+    [targets.scene, targets.stars] = [targets.stars, targets.scene];
+    return targets.scene;
+  }
+
+  drawOpening(progress, quiet = false, chargeTime = 0, source = this.targets?.stars) {
     const gl = this.gl;
-    const { width, height, stars } = this.targets;
+    if (!source) {
+      // The first live frame is still compiling. Keep the same pixel scale
+      // and use the existing 1x1 mask as a complete sampler until it arrives.
+      const size = this.surfaceSize(null, this.budget.pixelLimit);
+      resizeCanvas(this.canvas, size.width, size.height);
+      source = { texture: this.interfaceMask };
+      this.lastUnlit = chargeTime;
+    }
+    const { width, height } = this.canvas;
     const spacing = Math.max(2, Math.ceil(Math.sqrt(width * height / 380000)));
-    this.pass(this.burst, null, [stars]);
+    this.pass(this.burst, null, [source]);
     gl.uniform4f(this.burst.uniform.opening, width, height, progress, spacing);
     gl.uniform1i(this.burst.uniform.quietOpening, quiet);
     gl.uniform1f(this.burst.uniform.chargeTime, chargeTime);
+    gl.uniform1f(this.burst.uniform.initialLight, this.lastUnlit === undefined || quiet ? 0 :
+      Math.max(0, 1 - (chargeTime - this.lastUnlit) / .22));
     gl.disable(gl.BLEND);
+    // Before release the pulse and its halo fall below one display level
+    // well inside this region. Leave the rest of the GPU for preparation.
+    const confined = !quiet && progress <= .097;
+    if (confined) {
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(Math.floor(width/2)-96, Math.floor(height/2)-96, 192, 192);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (confined) gl.disable(gl.SCISSOR_TEST);
     if (!quiet && progress > 0.097 && progress < 0.78125) {
-      this.pass(this.grains, null, [stars]);
+      this.pass(this.grains, null, [source]);
       gl.uniform4f(this.grains.uniform.opening, width, height, progress, spacing);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE);
@@ -793,9 +858,9 @@ export class Renderer {
       await new Promise(resolve => setTimeout(resolve, 24));
     }
     if (this.retired) throw Error("Graphics interrupted.");
-    // Warm the actual point/blend pipeline while the startup mask is live.
-    // Zero gain leaves the displayed frame untouched, including on restore.
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    // Even a zero-gain draw to a discarded browser back buffer can present
+    // a black frame between two pulses. Warm off screen in the debris layer.
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.overlay ? null : this.targets.stars.buffer);
     gl.bindVertexArray(this.empty);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D,this.interfaceMask);

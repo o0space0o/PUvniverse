@@ -397,11 +397,13 @@ namespace star
         Music music_;
         MusicPacks musicPacks_;
         enum VideoControl { showMenus=482, runGuide, previewImages, previewVideos, generatePreviews };
-        enum PackControl { packBrowse=500,packDownload=532,packBack=564,songDownload=565 };
+        enum PackControl { packBrowse=500,packDownload=532,packBack=564,songDownload=565,packSupport=596,packFolder };
         bool waitingForCatalog_=false,playAfterSync_=false;
         int packPage_=0,trackPage_=0;
+        int PackTrackPageSize(int album) const { return musicPacks_.CanSupport(album) ? 5 : 6; }
         int PackPages() const {
-            return album_<0 ? (musicPacks_.Count()+3)/4 : (musicPacks_.Tracks(album_)+5)/6;
+            const int size = PackTrackPageSize(album_);
+            return album_ < 0 ? (musicPacks_.Count()+3)/4 : (musicPacks_.Tracks(album_)+size-1)/size;
         }
         int album_ = -1, songFocus_ = -1, confirmPack_ = -1;
         ULONGLONG confirmUntil_ = 0;

@@ -1,10 +1,14 @@
 #include "Music packs.h"
 #include "Resources.h"
 
+#include <appmodel.h>
+#include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl_core.h>
 #include <winhttp.h>
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Services.Store.h>
 
 #include <algorithm>
 #include <atomic>
@@ -40,6 +44,76 @@ namespace star
             bool operator==(const Album&) const = default;
         };
         using Albums = std::vector<Album>;
+        using namespace winrt::Windows::Services::Store;
+
+        struct SupportPack { std::wstring_view folder; const wchar_t* offer; };
+        constexpr SupportPack supportPacks[] = {
+            { L"22.12.26", L"puvalbum20261222" },
+            { L"23.12.26", L"puvalbum20261223" },
+            { L"24.12.26", L"puvalbum20261224" },
+            { L"Friends", L"puvalbumfriends" }
+        };
+
+        const SupportPack* SupportFor(const Album& album)
+        {
+            for (const auto& pack : supportPacks)
+                if (album.name == pack.folder) return &pack;
+            return nullptr;
+        }
+
+        bool StoreEdition()
+        {
+            static const bool store = [] {
+                wchar_t family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1]{};
+                UINT32 size = ARRAYSIZE(family);
+                return GetCurrentPackageFamilyName(&size, family) == ERROR_SUCCESS &&
+                    std::wstring_view(family) == L"PUvniverse.PUvniverse_aywr46gpkn2tm";
+            }();
+            return store;
+        }
+
+        bool HasSupportLicense(const StoreAppLicense& license, const SupportPack& pack)
+        {
+            for (const auto& entry : license.AddOnLicenses()) {
+                const auto item = entry.Value();
+                if (item.InAppOfferToken() == pack.offer && item.IsActive()) return true;
+            }
+            return false;
+        }
+
+        winrt::Windows::Foundation::IAsyncOperation<int> BuyOrRestore(HWND window, const SupportPack& pack)
+        {
+            const winrt::apartment_context ui;
+            auto store = StoreContext::GetDefault();
+            winrt::check_hresult(store.as<IInitializeWithWindow>()->Initialize(window));
+
+            if (HasSupportLicense(co_await store.GetAppLicenseAsync(), pack)) co_return 1;
+
+            auto offers = winrt::single_threaded_vector<winrt::hstring>(
+                std::vector<winrt::hstring>{winrt::hstring(pack.offer)});
+            auto catalog = co_await store.GetAssociatedStoreProductsByInAppOfferTokenAsync(offers);
+            StoreProduct product{nullptr};
+            for (const auto& entry : catalog.Products()) {
+                if (entry.Value().InAppOfferToken() == pack.offer) {
+                    product = entry.Value();
+                    break;
+                }
+            }
+            if (!product) co_return -1;
+
+            co_await ui;
+            if (!IsWindow(window)) co_return 0;
+            const auto purchase = co_await product.RequestPurchaseAsync();
+            switch (purchase.Status()) {
+            case StorePurchaseStatus::Succeeded:
+            case StorePurchaseStatus::AlreadyPurchased:
+                co_return 1;
+            case StorePurchaseStatus::NotPurchased:
+                co_return 0;
+            default:
+                co_return -2;
+            }
+        }
         constexpr DWORD maxCatalog = 512 * 1024, maxAlbum = 256 * 1024 * 1024, maxTrack = 64 * 1024 * 1024;
         constexpr DWORD chunkBytes = 256 * 1024;
 
@@ -410,7 +484,7 @@ namespace star
         }
 
         std::vector<Music::Entry> PrepareAlbum(const Album& album, int selected, bool acquire,
-            std::atomic<int>& progress, const std::atomic<bool>& canceled)
+            std::atomic<int>& progress, const std::atomic<bool>& canceled, bool support = false)
         {
             const auto root = Root();
             if (root.empty()) throw Problem{L"Could not open the music folder"};
@@ -420,7 +494,7 @@ namespace star
             for (size_t i = 0; i < album.entries.size(); ++i) {
                 if (selected >= 0 && int(i) != selected) continue;
                 const auto& song = album.entries[i];
-                const auto path = InstalledSong(directory, song, i);
+                const auto path = support ? SongPath(directory, song, i) : InstalledSong(directory, song, i);
                 if (!fs::exists(path)) missing |= 1u << i;
                 else if (!SizeMatches(path, song) || Music::Fingerprint(path.wstring()) != song.digest)
                     throw Problem{L"Move the conflicting file out of this album folder first"};
@@ -521,18 +595,29 @@ namespace star
         int index = 0, song = -1;
         Result result;
 
-        static winrt::fire_and_forget Run(std::shared_ptr<Work> work, Action action)
+        static winrt::fire_and_forget Run(std::shared_ptr<Work> work, HWND window, Action action)
         {
             auto& out = work->result;
             try {
+                if (action == Action::support) {
+                    const auto* pack = SupportFor(work->album);
+                    if (!pack) throw Problem{L"This support pack is unavailable"};
+                    const auto status = co_await BuyOrRestore(window, *pack);
+                    if (status == 0) throw Problem{L"Purchase canceled"};
+                    if (status == -1) throw Problem{L"This support pack is unavailable in Microsoft Store"};
+                    if (status < 0) throw Problem{L"Microsoft Store could not complete the purchase. Try again."};
+                    out.supported = true;
+                }
                 co_await winrt::resume_background();
-                out.tracks = PrepareAlbum(work->album, work->song, action == Action::acquire,
-                    work->progress, work->canceled);
+                out.tracks = PrepareAlbum(work->album, work->song, action != Action::add,
+                    work->progress, work->canceled, out.supported);
                 out.message = work->song < 0 ? L"Album ready" : L"Track ready";
                 out.success = true;
                 work->progress.store(100, std::memory_order_relaxed);
             } catch (const Problem& error) {
                 out.message = error.message;
+            } catch (const winrt::hresult_error&) {
+                out.message = L"Microsoft Store is unavailable. Try again when signed in.";
             } catch (...) {
                 out.message = L"Could not open or save the album files";
             }
@@ -659,9 +744,31 @@ namespace star
         return update->changed;
     }
 
-    bool MusicPacks::Start(HWND, int index, Action action, int song)
+    bool MusicPacks::CanSupport(int index) const
     {
-        if (Busy() || !Selection(index, song)) return false;
+        return Tracks(index) && StoreEdition() && SupportFor(catalog_->albums[index]);
+    }
+
+    bool MusicPacks::OpenFolder(HWND window, int index) const
+    {
+        if (!Tracks(index)) return false;
+        std::error_code error;
+        const auto root = Root();
+        if (root.empty()) return false;
+        auto folder = root / catalog_->albums[index].name;
+        if (!fs::is_directory(folder, error)) {
+            for (const auto& track : catalog_->paths[index]) {
+                if (!track.empty()) { folder = fs::path(track).parent_path(); break; }
+            }
+        }
+        return fs::is_directory(folder, error) &&
+            reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+    }
+
+    bool MusicPacks::Start(HWND window, int index, Action action, int song)
+    {
+        if (Busy() || !Selection(index, song) ||
+            (action == Action::support && (song != -1 || !CanSupport(index)))) return false;
         // Never let an earlier disk scan overwrite newly installed tracks.
         if (sync_) {
             sync_->canceled = true;
@@ -672,7 +779,7 @@ namespace star
         job_->album = catalog_->albums[index];
         job_->index = index;
         job_->song = song;
-        Work::Run(job_, action);
+        Work::Run(job_, window, action);
         return true;
     }
 
@@ -684,7 +791,6 @@ namespace star
         for (size_t i = 0; i < paths.size(); ++i) {
             if (job_->song >= 0 && job_->song != int(i)) continue;
             if (result.success) paths[i] = result.tracks[job_->song >= 0 ? 0 : i].path;
-            else paths[i].clear();
         }
         job_.reset();
         if (refreshAfterJob_) {

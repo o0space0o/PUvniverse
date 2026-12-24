@@ -497,8 +497,11 @@ namespace star
         if (musicPacks_.Finish(pack)) {
             if (pack.success && !pack.tracks.empty()) {
                 const bool added=music_.AddVerifiedTracks(std::move(pack.tracks));
-                ShowToast(added ? L"Download ready · added to queue" : L"Make room in your queue first",added);
-            } else ShowToast(pack.message,pack.success);
+                if (pack.supported)
+                    ShowToast(added ? L"Pack saved in Music · Open folder" : L"Pack saved · Queue is full",true);
+                else ShowToast(added ? L"Download ready · added to queue" : L"Make room in your queue first",added);
+            } else if (pack.supported) ShowToast(L"Purchase saved · Select Support & download to retry",false);
+            else ShowToast(pack.message,pack.success);
         }
         buttonStep_ = std::clamp(deltaTime, 0.f, .05f);
         if (Inspecting()) UpdateInspection(settings, deltaTime);
@@ -1964,7 +1967,7 @@ namespace star
                 if (!side && !Guiding()) {
                     album_=nav.nextAlbum;
                     songFocus_=nav.nextSong;
-                    if(album_>=0) {packPage_=album_/4;trackPage_=std::max(0,songFocus_)/6;}
+                    if(album_>=0) {packPage_=album_/4;trackPage_=std::max(0,songFocus_)/PackTrackPageSize(album_);}
                 }
             }
         }
@@ -1986,8 +1989,10 @@ namespace star
                 const bool tracks=album_>=0 && !Guiding();
                 if (!Guiding() && PackPages()>1) height+=kPageLinks;
                 if (tracks) {
-                    const int rows=std::clamp(musicPacks_.Tracks(album_)-trackPage_*6,0,6);
-                    height+=54.f+rows*kSongStride;
+                    const int size = PackTrackPageSize(album_);
+                    const int rows = std::clamp(musicPacks_.Tracks(album_) - trackPage_*size, 0, size);
+                    height += 54.f + rows*kSongStride;
+                    if (musicPacks_.CanSupport(album_)) height += kSongStride;
                 } else {
                     const int rows=std::clamp(musicPacks_.Count()-(Guiding()?0:packPage_*4),0,4);
                     height+=rows?46.f+rows*kAlbumStride:72.f;
@@ -2558,12 +2563,17 @@ namespace star
             nav.elapsed=0;
             return;
         }
-        const int album=id>=songDownload ? album_ : id-packDownload;
-        const int song=id>=songDownload ? id-songDownload : -1;
+        if (id == packFolder) {
+            if (!musicPacks_.OpenFolder(window_, album_)) ShowToast(L"Download this pack first",false);
+            return;
+        }
+        const bool support = id == packSupport;
+        const int album = id >= songDownload ? album_ : id - packDownload;
+        const int song = id >= songDownload && !support ? id - songDownload : -1;
         if (album<0 || album>=musicPacks_.Count() || song>=musicPacks_.Tracks(album)) return;
         if (musicPacks_.Busy()) { ShowToast(L"Finish the current download first",false); return; }
         const bool local=musicPacks_.Ready(album,song);
-        if (local && musicPacks_.InQueue(album,music_,song)) { ShowToast(L"Already in the queue",true); return; }
+        if (!support && local && musicPacks_.InQueue(album,music_,song)) { ShowToast(L"Already in the queue",true); return; }
         if (musicPacks_.Adult(album) && (id!=confirmPack_ || GetTickCount64()>=confirmUntil_)) {
             confirmPack_=id;
             confirmUntil_=GetTickCount64()+12000;
@@ -2571,7 +2581,9 @@ namespace star
             return;
         }
         confirmPack_=-1;
-        if (!musicPacks_.Start(window_,album,local ? MusicPacks::Action::add : MusicPacks::Action::acquire,song))
+        const auto action = support ? MusicPacks::Action::support :
+            local ? MusicPacks::Action::add : MusicPacks::Action::acquire;
+        if (!musicPacks_.Start(window_, album, action, song))
             ShowToast(L"Could not start the download",false);
     }
 
@@ -2638,8 +2650,21 @@ namespace star
             fit(musicPacks_.Title(album_),labelFormat_.Get(),{x+83,y,right,y+30},accent);
             DrawText(rt,musicPacks_.Adult(album_) ? L"18+ · Lyrics reference marijuana" : L"Choose a song to download",
                 smallFormat_.Get(),{x+1,y+34,right,y+56},musicPacks_.Adult(album_)?gold:kInkSoft);
-            for(int n=trackPage_*6;n<std::min(musicPacks_.Tracks(album_),(trackPage_+1)*6);++n)
-                action(album_,n,y+60+(n%6)*kSongStride);
+            float tracksTop = y + 60.f;
+            if (musicPacks_.CanSupport(album_)) {
+                const float split = x + width * .59f;
+                const bool confirm = confirmPack_ == packSupport && GetTickCount64() < confirmUntil_;
+                const bool working = musicPacks_.Active() == album_ && musicPacks_.ActiveSong() < 0;
+                const auto label = working ? std::to_wstring(musicPacks_.Progress()) + L"%" :
+                    std::wstring(confirm ? L"Confirm 18+" : L"Support & download");
+                DrawButton(g,rt,packSupport,{x,tracksTop,split-3.f,tracksTop+30.f},label.c_str(),confirm,0,opacity);
+                DrawButton(g,rt,packFolder,{split+3.f,tracksTop,right,tracksTop+30.f},L"Open folder",false,0,opacity);
+                tracksTop += kSongStride;
+            }
+            const int size = PackTrackPageSize(album_);
+            const int first = trackPage_*size;
+            for (int n = first; n < std::min(musicPacks_.Tracks(album_), first+size); ++n)
+                action(album_,n,tracksTop+(n-first)*kSongStride);
             return;
         }
         DrawText(rt,musicPacks_.Syncing()?L"Checking GitHub…":L"Music packs · GitHub",toastFormat_.Get(),{x+1,y,right,y+20},kInk);
@@ -2855,7 +2880,7 @@ namespace star
             }
             return;
         }
-        if(id>=packBrowse && id<songDownload+31) return PackAction(id);
+        if (id >= packBrowse && id <= packFolder) return PackAction(id);
         if ((id>=450 && id<=461) || (id>=showMenus && id<=generatePreviews)) {
             if(id==459) {
                 if (clip_.Active()) {clip_.Cancel();ShowToast(L"Export canceled",true);}

@@ -14,29 +14,10 @@ window.addEventListener("pageshow", event => {
   if (event.persisted) location.reload();
 });
 
-// The compositor can move this tiny particle layer even while the main
-// thread parses modules or the driver is linking the first scene programs.
-function charge() {
-  const core = document.createElement("canvas");
-  core.id = "singularity";
-  core.width = core.height = 96;
-  core.setAttribute("aria-hidden", "true");
-  const ctx = core.getContext("2d");
-  ctx.translate(48, 48);
-  for (let i = 0; i < 540; ++i) {
-    const angle = 2.4 * i;
-    const r = i < 12 ? 9 + 5 * Math.sin(i) : 26 * (i / 540) ** 3;
-    ctx.fillStyle = i < 12 ? "#c8e7ff" : r < 3 ? "#ebfaff" : "#7fafff66";
-    ctx.fillRect(Math.cos(angle)*r-.65, Math.sin(angle)*r*.8-.65, 1.3, 1.3);
-  }
-  document.getElementById("observatory").append(core);
-}
-
 async function open() {
   if (signal.aborted) return;
   document.documentElement.toggleAttribute("data-busy", true);
   notice.hidden = true;
-  if (!globalThis.puvDesktop) charge();
   await import("./Observatory.js");
   await finished;
 }
@@ -63,7 +44,6 @@ async function launch() {
 launch().catch(error => {
   if (signal.aborted) return;
   document.documentElement.removeAttribute("data-busy");
-  document.getElementById("singularity")?.remove();
   console.error(error);
   if (globalThis.puvDesktop) window.chrome.webview.postMessage(JSON.stringify({ type: "failed" }));
   notice.textContent = "Could not open PUvniverse. Refresh the page to try again.";
