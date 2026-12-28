@@ -10,12 +10,14 @@ import controls from "./Shared/Controls.js";
 import { starColors } from "./Shared/Star%20colors.js";
 
 const periods = [8200, 4600, 2800];
+const galaxySlots = 384 * 4; // A primary galaxy and up to three companions per group.
 const meteorSlots = 2 * 13; // Two launch kinds per bin, through the longest slowed wake.
 const twinkleDefault = controls.find(([, id]) => id === "twinkle")[5];
 const meteorDefault = controls.find(([, id]) => id === "meteors")[5];
 const flybyDefault = controls.find(([, id]) => id === "flybyMatch")[5];
 const zero = new Float32Array(4);
-const holeTile = 64;
+const diskColumns = 8, diskTile = 64, focusTile = 128;
+const diskHeight = systemSlots / diskColumns * diskTile;
 const cloudCells = 125; // 5x5x5 streaming window, see Source/Settings.h
 const flowSlots = 8;
 export class GraphicsMemoryError extends Error {}
@@ -104,13 +106,13 @@ function bindLayerTexture(gl,texture) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 }
 
-function target(gl, width, height, hdr = true) {
+function target(gl, width, height, hdr = true, levels = 1) {
   const texture = gl.createTexture();
   const buffer = gl.createFramebuffer();
   try {
     if (!texture || !buffer) throw new GraphicsMemoryError("Graphics memory unavailable.");
     bindLayerTexture(gl, texture);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, hdr ? gl.RGBA16F : gl.RGBA8, width, height);
+    gl.texStorage2D(gl.TEXTURE_2D, levels, hdr ? gl.RGBA16F : gl.RGBA8, width, height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
@@ -218,6 +220,7 @@ export class Renderer {
     this.starOffsets = new Float32Array(12);
     this.meteorFields = new Float32Array(24 * 4);
     this.encounterHoles = new Float32Array(systemSlots * 4);
+    this.holeFocus = new Float32Array(4);
     this.encounterKeys = new Float32Array(systemSlots);
     this.bands = new Float32Array(4);
     this.binaryCenters = new Float32Array(systemSlots * 4);
@@ -230,13 +233,17 @@ export class Renderer {
     this.flowAxis = new Float32Array(flowSlots * 4);
     this.holes = { shadows: new Float32Array(systemSlots * 4), poles: new Float32Array(systemSlots * 4),
       axes: new Float32Array(systemSlots * 4), disks: new Float32Array(systemSlots * 4) };
-    this.atlas = target(gl, 512, 512, false);
+    this.atlas = target(gl, 512, 512, false, 10);
     this.detailLight = new Float32Array(4);
     this.cloud = this.cloudBuffer();
     this.resetClouds();
     this.pass(this.programs.atlas, this.atlas);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, this.atlas.texture);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
   // The host sends a small top-down sRGB light map. Approximate the
@@ -330,9 +337,10 @@ export class Renderer {
         return { width, height, scale, stars, up: { 3: this.incident }, layers };
       }
       const gas = allocate(volumeSize(width, scale), volumeSize(height, scale));
+      const columns = allocate(gas.width, gas.height);
       const scene = allocate(width, height);
-      const holeA = allocate(systemSlots * holeTile, holeTile);
-      const holeB = allocate(systemSlots * holeTile, holeTile);
+      const holeA = allocate(diskColumns * diskTile, diskHeight + focusTile);
+      const holeB = allocate(diskColumns * diskTile, diskHeight + focusTile);
       const down = [];
       const up = [];
       for (let i = 0; i < 5; i++) {
@@ -341,7 +349,7 @@ export class Renderer {
         down.push(allocate(w, h));
         if (i < 4) up.push(allocate(w, h));
       }
-      return { width, height, scale, stars, gas, scene, holeA, holeB, down, up, layers };
+      return { width, height, scale, stars, gas, columns, scene, holeA, holeB, down, up, layers };
     } catch (error) {
       this.releaseTargets({ layers });
       throw error;
@@ -393,9 +401,14 @@ export class Renderer {
       if (this.overlay || previous.scale === scale) return;
       // Only gas depends on particle quality. Keep every other target alive.
       const gas = target(this.gl, volumeSize(width, scale), volumeSize(height, scale));
-      previous.layers[previous.layers.indexOf(previous.gas)] = gas;
-      releaseLayer(this.gl, previous.gas);
-      previous.gas = gas;
+      let columns;
+      try { columns = target(this.gl, gas.width, gas.height); }
+      catch (error) { releaseLayer(this.gl, gas); throw error; }
+      for (const [key, next] of [["gas", gas], ["columns", columns]]) {
+        previous.layers[previous.layers.indexOf(previous[key])] = next;
+        releaseLayer(this.gl, previous[key]);
+        previous[key] = next;
+      }
       previous.scale = scale;
       return;
     }
@@ -403,6 +416,12 @@ export class Renderer {
     this.targets = null;
     resizeCanvas(this.canvas, width, height);
     this.targets = this.sceneTargets(width, height, scale);
+  }
+
+  secondOutput(layer) {
+    const gl = this.gl;
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, layer?.texture ?? null, 0);
+    gl.drawBuffers(layer ? [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1] : [gl.COLOR_ATTACHMENT0]);
   }
 
   pass(pass, destination, inputs = []) {
@@ -419,6 +438,23 @@ export class Renderer {
     gl.uniform1i(pass.uniform.SourceB ?? null, 1);
     gl.uniform1i(pass.uniform.HoleBlur ?? null, 2);
     gl.uniform1i(pass.uniform.SpriteAtlas ?? null, 0);
+  }
+
+  drawDiskTiles(count, focused) {
+    const gl = this.gl;
+    const rows = Math.floor(count / diskColumns) * diskTile;
+    if (rows) {
+      gl.viewport(0, 0, diskColumns * diskTile, rows);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    if (count % diskColumns) {
+      gl.viewport(0, rows, count % diskColumns * diskTile, diskTile);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    if (focused) {
+      gl.viewport(0, diskHeight, focused * focusTile, focusTile);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
   }
 
   updateScope(settings, elapsed, animated) {
@@ -463,12 +499,18 @@ export class Renderer {
     const u = pass.uniform;
     const projection = projectionScale(settings.fov);
     const send = (name, ...values) => gl.uniform4f(u[name] ?? null, ...values);
+    if (u.Density) gl.uniform1i(u.Density, 3);
     if (u.spectrumWeights) gl.uniform4fv(u.spectrumWeights, this.bands);
     send("starStyle",settings.colored,settings.chroma??.76,settings.blue??.38,settings.twinkle??twinkleDefault);
     send("lensStyle",settings.flare??1,settings.spikes??1,settings.meteors??meteorDefault,settings.wake??1);
     send("gasStyle",settings.scatter??.25,settings.filaments??1,settings.dust??0,settings.cloudTime??time);
     send("cloudCenter", ...center, time);
     send("cloudOffset", ...offset, 0);
+    if (u.distanceOffset) {
+      const [x,y,z] = camera.position;
+      send("distanceOffset", distancePosition(x), distancePosition(y), distancePosition(z),
+        settings.palette === 7 && !settings.vary ? 0 : (settings.variation ?? 1));
+    }
     send("camForward", ...camera.forward, 1);
     send("camRight", ...camera.right, width / height);
     send("camUp", ...camera.up, projection);
@@ -599,7 +641,22 @@ export class Renderer {
     return offset;
   }
 
-  draw(camera, universe, time, settings, still = false, clip = null) {
+  movieFrame(camera, universe, time, settings, clip = null, input = [0, 0, 0, false]) {
+    // Two midpoint samples of the same 180-degree shutter as the desktop.
+    // Leave the flight clock and guide at the exact frame boundary.
+    const count = settings.paused ? 1 : 2;
+    for (let i = 0; i < count; ++i) {
+      const dt = settings.paused ? 0 : (2 * i + 1) / 240;
+      const instant = time + dt * settings.motionSpeed;
+      const material = { ...settings, cloudTime: settings.cloudTime + dt * settings.motionSpeed * settings.currents };
+      const sample = Object.assign(Object.create(Object.getPrototypeOf(camera)), structuredClone(camera));
+      if (dt) sample.update(dt, material, ...input, universe, instant);
+      sample.shutterRotation = sample.shutterTravel = [0, 0, 0];
+      this.draw(sample, universe, instant, material, !clip, clip, count === 1 ? 0 : i + 1);
+    }
+  }
+
+  draw(camera, universe, time, settings, still = false, clip = null, exposure = 0) {
     const gl = this.gl;
     if (this.overlay) {
       if (this.detailTarget < 0) this.updateDetail(settings,0,false);
@@ -628,30 +685,56 @@ export class Renderer {
       throw Error("4K drawing surface unavailable");
     const targets = this.targets;
     const { width, height } = targets;
+    if (exposure === 1 && !targets.exposure) {
+      targets.exposure = target(gl, width, height);
+      targets.layers.push(targets.exposure);
+    }
     const projection = projectionScale(settings.fov);
     const count = this.surveyGas(camera, universe, time, profile, projection, width, height);
+    // The seed, sky and star passes share a single immutable 3D field.
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_3D, this.lattice);
     const offset = this.prepareClouds(camera, universe, time, settings, profile, width, height);
     const { distance, stars, gas, holeEmission, holeBlur, composite, down, up } = this.programs;
     const band = settings.milkyWay ?? 1, clouds = settings.farDust ?? 1;
-    if (band > 0 || clouds > 0) {
-      gl.disable(gl.BLEND);
-      this.pass(distance, targets.stars);
-      this.frame(distance, camera, universe, time, settings, profile, width, height, offset);
-      const [x, y, z] = camera.position;
-      gl.uniform4f(distance.uniform.distanceStyle, band, settings.coreLight ?? 1, clouds, settings.absorption ?? 1);
-      gl.uniform4f(distance.uniform.distanceOffset, distancePosition(x), distancePosition(y), distancePosition(z), 0);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_3D, this.lattice);
-      gl.uniform1i(distance.uniform.Density, 0);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.bindTexture(gl.TEXTURE_3D, null);
-    }
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
-    this.pass(stars, targets.stars);
+    this.pass(gas, targets.gas, [this.atlas]);
+    this.secondOutput(targets.columns);
+    gl.clearBufferfv(gl.COLOR, 1, zero);
+    gl.clearBufferfv(gl.COLOR, 0, zero);
+    this.frame(gas, camera, universe, time, settings, profile, width, height, offset);
+    gl.uniform4iv(gas.uniform.flowInfo, this.flowInfo);
+    for (const name of ["flowSource", "flowCenter", "flowPole", "flowGrid", "flowAxis"])
+      gl.uniform4fv(gas.uniform[name], this[name]);
+    gl.bindVertexArray(this.cloud.draw);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.flowInfo[3] + this.flowInfo[0] * this.flowInfo[2]);
+    const { holeA, holeB } = targets;
+    let threshold = 10, focused = 0;
+    if (count) {
+      // Deposit the same gas particles in a single row of the unused beam
+      // buffer. The emission pass consumes it before the blur overwrites it.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, holeB.buffer);
+      gl.viewport(0, 0, systemSlots, 1);
+      gl.clearBufferfv(gl.COLOR, 0, zero);
+      gl.uniform4f(gas.uniform.quality, settings.density, settings.stars, 1, 1);
+      gl.bindVertexArray(this.cloud.delivery);
+      gl.drawArrays(gl.POINTS, this.flowInfo[3], this.flowInfo[0] * this.flowInfo[2]);
+    }
+    gl.disable(gl.BLEND);
+    this.pass(distance, targets.stars, [targets.gas]);
+    // Use the scene buffer for bank depth until the lens pass overwrites it.
+    this.secondOutput(targets.scene);
+    this.frame(distance, camera, universe, time, settings, profile, width, height, offset);
+    gl.uniform2f(distance.uniform.gasSize, targets.gas.width, targets.gas.height);
+    gl.uniform4f(distance.uniform.distanceStyle, band, settings.coreLight ?? 1, clouds, settings.absorption ?? 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.secondOutput(null);
+    gl.enable(gl.BLEND);
+    this.pass(stars, targets.stars, [targets.columns, targets.scene]);
+    gl.uniform4f(stars.uniform.distanceStyle, band, settings.coreLight ?? 1, clouds, settings.absorption ?? 1);
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, this.starColors);
-    if (band <= 0 && clouds <= 0) gl.clearBufferfv(gl.COLOR, 0, zero);
-    gl.uniform3f(stars.uniform.encounterInfo, count, 0, meteorSlots);
+    gl.uniform4f(stars.uniform.encounterInfo, count, 0, meteorSlots, 1);
     if (count) {
       const { shadows, axes } = this.holes;
       for (let i = 0; i < count; ++i) {
@@ -679,49 +762,48 @@ export class Renderer {
     gl.uniform1fv(stars.uniform.meteorRates, universe.rates);
     this.frame(stars, camera, universe, time, settings, profile, width, height, offset);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4,
-      profile.stars.reduce((sum, count) => sum + count, 0) + meteorSlots);
-    this.pass(gas, targets.gas, [this.atlas]);
-    gl.clearBufferfv(gl.COLOR, 0, zero);
-    this.frame(gas, camera, universe, time, settings, profile, width, height, offset);
-    gl.uniform4iv(gas.uniform.flowInfo, this.flowInfo);
-    for (const name of ["flowSource", "flowCenter", "flowPole", "flowGrid", "flowAxis"])
-      gl.uniform4fv(gas.uniform[name], this[name]);
-    gl.bindVertexArray(this.cloud.draw);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.flowInfo[3] + this.flowInfo[0] * this.flowInfo[2]);
-    const { holeA, holeB } = targets;
-    if (count) {
-      // Deposit the same gas particles in a single row of the unused beam
-      // buffer. The emission pass consumes it before the blur overwrites it.
-      gl.bindFramebuffer(gl.FRAMEBUFFER, holeB.buffer);
-      gl.viewport(0, 0, systemSlots, 1);
-      gl.clearBufferfv(gl.COLOR, 0, zero);
-      gl.uniform4f(gas.uniform.quality, settings.density, settings.stars, 1, 1);
-      gl.bindVertexArray(this.cloud.delivery);
-      gl.drawArrays(gl.POINTS, this.flowInfo[3], this.flowInfo[0] * this.flowInfo[2]);
-    }
+      profile.stars.reduce((sum, count) => sum + count, 0) + meteorSlots + galaxySlots);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_3D, null);
     gl.disable(gl.BLEND);
     if (count) {
-      // Only occupied tiles are traced and filtered. The beam moves with the
-      // source, independently of pixel alignment on the final framebuffer.
+      // Prioritize projected size. Raise the transition with the fifth
+      // resolved disk to soften changes when the largest four swap ranks.
+      this.holeFocus.fill(-1);
+      for (let i = 0; i < count; ++i) {
+        if (this.encounterHoles[4*i+2] <= threshold) continue;
+        let candidate = i;
+        for (let slot = 0; slot < this.holeFocus.length; ++slot) {
+          const held = this.holeFocus[slot];
+          if (held < 0 || this.encounterHoles[4*candidate+2] > this.encounterHoles[4*held+2]) {
+            this.holeFocus[slot] = candidate;
+            candidate = held;
+          }
+          if (candidate < 0) break;
+        }
+        if (candidate < 0) ++focused;
+        else threshold = this.encounterHoles[4*candidate+2];
+      }
       this.pass(holeEmission, holeA, [holeB]);
-      gl.viewport(0, 0, count * holeTile, holeTile);
-      gl.uniform4f(holeEmission.uniform.extras, time, .10, 1.60, count);
+      gl.uniform4fv(holeEmission.uniform.holeFocus, this.holeFocus);
       gl.uniform4fv(holeEmission.uniform.poles, this.holes.poles);
       gl.uniform4fv(holeEmission.uniform.axes, this.holes.axes);
       gl.uniform4fv(holeEmission.uniform.disks, this.holes.disks);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-      const step = 1 / holeTile;
+      this.drawDiskTiles(count, focused);
       for (let i = 0; i < 2; i++) {
         this.pass(holeBlur, i ? holeA : holeB, [i ? holeB : holeA]);
-        gl.viewport(0, 0, count * holeTile, holeTile);
-        gl.uniform4f(holeBlur.uniform.holeBlur, i ? 0 : step / systemSlots, i ? step : 0, 1.25, count / systemSlots);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.uniform4f(holeBlur.uniform.holeBlur, 1 - i, i, threshold, height);
+        gl.uniform4fv(holeBlur.uniform.holeFocus, this.holeFocus);
+        gl.uniform4fv(holeBlur.uniform.shadows, this.holes.shadows);
+        this.drawDiskTiles(count, focused);
       }
     }
-    this.pass(composite, targets.scene, [targets.stars, targets.gas, holeA]);
-    gl.uniform4f(composite.uniform.extras, time, .10, 1.60 * (settings.absorption ?? 1), count);
+    const destination = exposure === 1 ? targets.exposure : targets.scene;
+    this.pass(composite, destination, [targets.stars, exposure === 2 ? targets.exposure : null, holeA]);
+    gl.uniform4f(composite.uniform.extras, time, exposure === 2 ? .5 : 0, 0, count);
     gl.uniform4f(composite.uniform.target, width, height, 1 / width, 1 / height);
+    gl.uniform4f(composite.uniform.holeBlur, 0, 0, threshold, height);
+    gl.uniform4fv(composite.uniform.holeFocus, this.holeFocus);
     gl.uniform4fv(composite.uniform.shadows, this.holes.shadows);
     gl.uniform4fv(composite.uniform.poles, this.holes.poles);
     gl.uniform4fv(composite.uniform.axes, this.holes.axes);
@@ -729,12 +811,13 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (count) {
       // Draw only the transits in front of the lens and its local encounters.
-      this.pass(stars, targets.scene);
+      this.pass(stars, destination);
       gl.enable(gl.BLEND);
-      gl.uniform3f(stars.uniform.encounterInfo, count, 1, meteorSlots);
+      gl.uniform4f(stars.uniform.encounterInfo, count, 1, meteorSlots, exposure === 2 ? .5 : 1);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, meteorSlots + count);
       gl.disable(gl.BLEND);
     }
+    if (exposure === 1) return;
     for (let i = 0; i < 5; i++) {
       const source = i === 0 ? targets.scene : targets.down[i - 1];
       this.pass(down, targets.down[i], [source]);
@@ -908,7 +991,7 @@ export class Renderer {
       try {
         const inspection = this.prepareInspection();
         trailing = inspection.background(this,play);
-        if (pose[2]>0) rock = inspection.render(this,pose,target,play,trailing,settings.exposure,scale);
+        if (pose[2]>0) rock = inspection.render(this,pose,target,play,trailing,scale);
       } catch (error) {
         this.inspection?.release(gl);
         this.inspection?.freeField(gl);
@@ -947,6 +1030,9 @@ export class Renderer {
       gl.activeTexture(gl.TEXTURE7);
       gl.bindTexture(gl.TEXTURE_2D,this.inspection.depth);
       gl.uniform1i(final.uniform.inspectionDepth,7);
+      gl.activeTexture(gl.TEXTURE9);
+      gl.bindTexture(gl.TEXTURE_2D,this.inspection.facets);
+      gl.uniform1i(final.uniform.rockFacets,9);
       gl.uniform4f(final.uniform.rockBounds, pose[12]*scale, pose[13]*scale, pose[14]*scale, pose[15]*scale);
       gl.uniform1f(final.uniform.rockCorner, pose[11]*scale);
       gl.uniform1f(final.uniform.rockExtent, this.inspection.extent);
@@ -961,6 +1047,7 @@ export class Renderer {
     } else {
       gl.uniform1i(final.uniform.RockPreview, 0);
       gl.uniform1i(final.uniform.inspectionDepth,0);
+      gl.uniform1i(final.uniform.rockFacets,0);
       gl.uniform4fv(final.uniform.rockView, zero);
     }
     impactLens(gl,final.uniform,rock && !transit && !this.steady ? this.inspection.path : null,
@@ -981,8 +1068,8 @@ export class Renderer {
       gl.uniform4f(final.uniform.grade,settings.grain??1,settings.halation??1,0,0);
       gl.uniform4f(final.uniform.extras, time, 0.10, 1.60, 1);
       gl.activeTexture(gl.TEXTURE3);
-      gl.bindTexture(gl.TEXTURE_2D, up[1].texture);
-      gl.uniform1i(final.uniform.BloomWide, 3);
+      gl.bindTexture(gl.TEXTURE_2D, this.targets.down[1].texture);
+      gl.uniform1i(final.uniform.Halation, 3);
       if (video) {
         gl.uniform4fv(final.uniform.videoBounds, video.bounds);
         gl.uniform2fv(final.uniform.videoRadii, video.radii);

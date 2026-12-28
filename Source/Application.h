@@ -2,6 +2,7 @@
 
 #include "Camera.h"
 #include "Desktop game.h"
+#include "Frame pacing.h"
 #include "Graphics.h"
 #include "Interface.h"
 #include "Renderer.h"
@@ -29,6 +30,7 @@ namespace star
         bool CheckMemory(uint64_t extra = 0, bool resizing = false);
         void UpdateQualityCeiling();
         void RenderOnce();
+        bool PresentFrame();
         int GameCacheSize() const;
         void OpenGames();
         void EnterGames();
@@ -44,12 +46,14 @@ namespace star
         void PointToSystem(SystemKind kind);
 
         void OnMouseMove(LPARAM lParam);
+        void OnRawMouse(HRAWINPUT input);
         void OnNonClientMouseMove(LPARAM lParam);
         void OnLeftButtonDown(LPARAM lParam);
         void OnLeftButtonUp(LPARAM lParam);
         void OnMouseWheel(WPARAM wParam, LPARAM lParam);
         void OnKeyDown(WPARAM key);
         void BeginLookDrag(POINT origin);
+        void ReleaseRelativeLook();
         void EndLookDrag();
         void UpdateCursor();
         void UpdateLoading(bool waiting, ULONGLONG tick);
@@ -75,13 +79,17 @@ namespace star
         float openingProgress_ = 0.0f;
         bool running_ = true;
         bool inSizeMove_ = false;
+        bool resizePending_ = false;
+        bool stillPending_ = false;
         bool fullscreen_ = false;
         bool lookDragging_ = false;
         bool uiCaptured_ = false;
         bool trackingMouse_ = false;
 
+        bool rawMouseRegistered_ = false;
         bool relativeLook_ = false;
-        POINT lookOrigin_{}, lookCenter_{}, lookLast_{};
+        bool lookMoved_ = false;
+        POINT lookLast_{};
         float dpiScale_ = 1.0f;
 
         WINDOWPLACEMENT savedPlacement_{};
@@ -93,6 +101,7 @@ namespace star
         bool panelHidden_ = false;
         bool panelFolded_ = false;
         bool enteringGames_ = false;
+        FramePacing pacing_;
         Graphics graphics_;
         Renderer renderer_;
         Interface ui_;

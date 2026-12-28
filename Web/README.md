@@ -13,13 +13,13 @@ Browsers with Web Locks run one observatory per site and browser profile. A seco
 
 Each refresh shuffles the songs enabled for autoplay in the GitHub catalog. The opening uses the same pulsing core and twelve orbiting particles as Windows. The core stays in motion while the browser prepares the menus and asteroids. Preparation can extend the 14-second opening. The player requests music once the expansion begins. If your browser blocks autoplay, choose **Play** below the electron.
 
-Auto flight starts at **10 u/s**, with **Adaptive** colors and **Low** environment quality. If your browser requests reduced motion, press **P** to start moving. Change **Camera → Movement → Overlay opacity** from its 50% default to adjust the haze behind the controls.
+Auto flight moves at **1.3×** the selected speed (13 u/s at the default 10 u/s setting). The camera turns to reveal formations behind you, then favors directions you haven’t seen recently. Drag to take over. With reduced motion, press **P** to fly straight. The starting palette is **Adaptive** and environment quality is **Low**. Change **Camera → Movement → Overlay opacity** from its 50% default to adjust the haze behind the controls.
 
 Drag through either pole for continuous 360° rotation. With pointer lock enabled you can keep turning past the screen edge. Release the button or press **Esc** to release the pointer. If pointer lock is unavailable, you can continue with another drag.
 
 Use **W A S D** or the arrow keys to travel, **E** and **Q** to move up and down relative to the camera, and **Shift** to boost. **F** toggles auto flight and **P** pauses or resumes motion. **Tab** hides or reveals the panels while the environment has focus. Right-click the environment for quick actions.
 
-The field of view starts at its minimum of **0%** (80°) and reaches **100%** (120°). **Binary star** and **Black hole** turn smoothly toward a system once while preserving your flight and pause settings. Drag to take over mid-turn. If no target is in range, the app places one outside your view and remembers it until you refresh.
+The field of view starts at **100%** (100°) and ranges from **80%** to **120%**. **Binary star** and **Black hole** turn smoothly toward a system once while preserving your flight and pause settings. Drag to take over mid-turn. If no target is in range, the app places one outside your view and remembers it until you refresh.
 
 Hold a menu’s grip until arrows appear, then drag to reposition it. Universe and Games share the right-hand position. Chillzone remembers its own position during the session. Minimize hides the panels, maximize toggles browser full screen, and close suspends flight until you resume. The workspace scrolls below 960 × 640. On wider displays, the environment fills the screen and you can move a menu to the outer edge.
 
@@ -54,7 +54,7 @@ The pulsing edge marker shows the launch side and color of the next star. It ret
 
 Open **Games** to see particles assemble into an asteroid in **Library**. Choose **Inspect rock**, then **Previous** or **Next** to pull the rock through that portal. The replacement emerges from the opposite portal. Drag to turn it and scroll to zoom.
 
-Click the rock to fire at a specific spot or select **Test impact** for a diagonal shot. Fine particles scatter in front of and behind the menu. The timeline marks contact, displays simulation time and changes from **Forward** to **Rewinding** as the burst disperses. Rewind starts automatically within seven seconds of unpaused playback. **Pause** and orbit to examine the impact, **Resume** to continue or **Restore rock** to reset immediately.
+Click the rock to fire at a specific spot or select **Test impact** for a diagonal shot. Fine particles scatter in front of and behind the menu. Watch larger pieces tumble through the dust. The timeline marks contact, displays simulation time and changes from **Forward** to **Rewinding** as the burst disperses. Rewind starts automatically within seven seconds of unpaused playback. **Pause** and orbit to examine the impact, **Resume** to continue or **Restore rock** to reset immediately.
 
 In **Games → Settings**, adjust magnification and rotation. **Star power** sets a repeatable strength in the inspector and a baseline for stars of varying energy in play. **Impact speed** sets the playback rate. Both modes briefly slow to one eighth of that rate at contact, then ease back. The camera responds to the strike unless reduced motion is enabled.
 
@@ -66,9 +66,9 @@ The WebGL 2 renderer follows the [Windows engine](../Engine.md) for stars, gas, 
 
 Live rendering uses a device pixel budget. It normally allows up to 1920 × 1080 pixels or the equivalent at your display’s aspect ratio. If the browser reports 2 GB of memory or less, the limit is 1600 × 900. With more than 4 GB reported, it rises to 2560 × 1440. Recovering from a graphics failure can lower the limit. **4K captures** use 3840 × 2160 and the selected particle budget.
 
-The separate **Adaptive** palette follows the colors of each sector. The particle menus adjust to bright backgrounds. Frame rate and individual pixels can vary by graphics driver and display.
+The **Adaptive** palette gives each formation a tint that stays with the gas as you fly through it. The particle menus adjust to bright backgrounds. Frame rate and individual pixels can vary by graphics driver and display.
 
-The particle interface uses a local copy of [Oxanium](https://github.com/google/fonts/tree/main/ofl/oxanium) by Severin Meyer, distributed with its [SIL Open Font License](Public/Oxanium%20license.txt).
+The particle interface uses a local copy of [Oxanium](https://github.com/google/fonts/tree/main/ofl/oxanium) by Severin Meyer, distributed with its [SIL Open Font License](../Resources/Oxanium%20license.txt).
 
 ## Preview and deployment
 
@@ -78,13 +78,15 @@ From the `Web` folder, use Node.js and npm to start a local preview.
 npx wrangler dev --port 8825
 ```
 
-Open [the local preview](http://127.0.0.1:8825/). Wrangler runs [Prepare.mjs](Prepare.mjs) to copy the browser modules from `Modules` and package the shaders, guide, music metadata and controls in `Public/Shared`. Edit the source files to keep your changes through the next build.
+Open [the local preview](http://127.0.0.1:8825/). Wrangler runs [Prepare.mjs](Prepare.mjs) to generate the site in `Web/Build`. Run `node Prepare.mjs` from the `Web` folder to prepare the files offline.
+
+Edit the application in [Shared/Observatory](../Shared/Observatory/). [Tools/Observatory.mjs](../Tools/Observatory.mjs) assembles the same modules, fonts, shaders, controls, guide and music metadata for the browser and the local Windows Games layer. The website adds the privacy page, preview gallery and Cloudflare rules from [Public](Public/). Windows builds use the shared assets.
 
 To test the same local room on Windows, add `-LocalChillzone` to a [Windows build command](../Engine.md#build-for-windows). The preview executable goes to `Build\Preview\Arm64` or `Build\Preview\X64` and connects to the local Worker on port 8825. Regular Windows builds use the production route.
 
 [Worker.js](Worker.js) serves the observatory and routes `/chillzone` WebSockets to a Durable Object for chat, presence and WebRTC signaling. The Worker forwards session descriptions and ICE candidates only between the participants establishing a connection. Media flows between devices using Cloudflare STUN for address discovery. Direct connections expose peer IP addresses. The app uses no SFU or TURN relay.
 
-[Generate previews](../Guide.md#generating-previews) saves screenshots and videos on the user's device. Keep generated files out of the website's public assets. [The asset ignore file](Public/.assetsignore) excludes `Public/Previews/` from Cloudflare uploads.
+[Generate previews](../Guide.md#generating-previews) saves screenshots and videos on the user's device. The [public gallery](https://o0space0o.app/Previews/) uses the two approved screenshots in [Public/Previews](Public/Previews/) and links to the flight recording on GitHub. [The asset ignore file](Public/.assetsignore) limits Cloudflare uploads from that directory to the gallery and its listed images.
 
 After preview approval, an authorized maintainer can deploy the Worker and assets to [o0space0o.app](https://o0space0o.app/) using the route in [wrangler.jsonc](wrangler.jsonc).
 
@@ -92,6 +94,6 @@ After preview approval, an authorized maintainer can deploy the Worker and asset
 npx wrangler deploy
 ```
 
-The [response headers](Public/_headers) request `no-store` for the page, scripts and styles so a refresh loads the current interface and shaders. The [music player](Public/Music%20stream.js) reads compressed audio in 256 KiB blocks and verifies each block against the [catalog](../Shared/Albums.json) before decoding it. See [Updating the music library](../Tools/Music.md) for the GitHub publishing steps.
+The [response headers](Public/_headers) request `no-store` for the page, scripts and styles so a refresh loads the current interface and shaders. The [music player](../Shared/Observatory/Music%20stream.js) reads compressed audio in 256 KiB blocks and verifies each block against the [catalog](../Shared/Albums.json) before decoding it. See [Updating the music library](../Tools/Music.md) for the GitHub publishing steps.
 
 The Cloudflare Worker reads track ranges from the music packs on GitHub. It allows browsers to cache versioned responses for up to one day. The catalog and unversioned responses use `no-store`. Browser storage limits and privacy settings can shorten the cache lifetime.

@@ -33,11 +33,20 @@ namespace star
         void Pick(int index);
         void Edit(int command);
         void PlayNext(int index);
-        bool AddLocal(const std::wstring& path,const std::wstring& expected={});
+        enum class ImportKind { tracks, relink, playlist, saved };
+        struct ImportResult {
+            ImportKind kind{};
+            std::wstring name;
+            size_t requested{}, loaded{};
+            bool canceled{};
+        };
+        bool StartImport(std::vector<std::wstring> paths, ImportKind kind, int pick = -1);
+        bool Importing() const { return importing_.valid(); }
+        void CancelImport() { importCanceled_ = true; }
+        bool FinishImport(ImportResult& result);
         static bool SameRecording(const Entry& item, const wchar_t* digest, const wchar_t* title, float duration);
         bool AddVerifiedTracks(std::vector<Entry> tracks);
-        static std::wstring Fingerprint(const std::wstring& path);
-        bool LoadList(const std::wstring& path);
+        static std::wstring Fingerprint(const std::wstring& path, const std::atomic<bool>* canceled = nullptr);
         bool SaveList(const std::wstring& path) const;
         void Restore();
         ~Music();
@@ -85,7 +94,18 @@ namespace star
         };
         static Audio Load(Entry entry,const std::shared_ptr<Stream>& stream);
         static Audio ReadAudio(const Entry& entry,const std::shared_ptr<Stream>& stream);
-        static Audio DecodeBytes(const std::wstring& path,std::span<const BYTE> bytes);
+        static Audio DecodeBytes(const std::wstring& path,std::span<const BYTE> bytes,
+            const std::atomic<bool>* canceled = nullptr, float* duration = nullptr);
+        struct PreparedImport {
+            std::vector<Entry> tracks;
+            std::vector<size_t> local;
+            int pick = -1;
+            size_t loaded = 0;
+        };
+        static bool ReadList(const std::wstring& path, const std::vector<Entry>& catalog,
+            const std::atomic<bool>& canceled, std::vector<Entry>& list);
+        static PreparedImport ReadTracks(const std::vector<std::wstring>& paths, std::vector<Entry> queue,
+            int pick, const std::atomic<bool>& canceled);
         void Smooth(float delta);
         void Prepare();
         void StartVoice();
@@ -96,6 +116,9 @@ namespace star
         void ResetSpectrum();
 
         std::vector<Entry> queue_,defaults_;
+        ImportResult import_;
+        std::atomic<bool> importCanceled_ = false;
+        std::future<PreparedImport> importing_;
         std::shared_ptr<Stream> stream_;
         Audio lead_;
         bool partial_=false;

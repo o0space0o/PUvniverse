@@ -81,7 +81,7 @@ a { text-decoration: none; }
 #mark { width: var(--title-row-height); height: var(--title-row-height); flex: none; }
 h1, p { margin: 0; }
 h1 { font: 600 14.5px Oxanium, "Segoe UI", sans-serif; white-space: nowrap; }
-.links { display: flex; margin-left: auto; gap: 5px; padding-right: 5px; white-space: nowrap; color: var(--soft); font: 400 11px Oxanium, "Segoe UI", sans-serif; }
+.links { display: flex; margin-left: auto; gap: 5px; padding-right: 5px; white-space: nowrap; color: var(--soft); font: 600 11px Oxanium, "Segoe UI", sans-serif; }
 .links > * { display: grid; place-items: center; text-align: center; width: 54px; height: var(--title-row-height); }
 .links > :last-child { width: 75px; margin-left: 6px; }
 .links > :is(:hover, :focus-visible) { color: var(--ink); }

@@ -293,6 +293,14 @@ export class Chillzone {
     this.host = host;
     this.room = new Room(url, (notice, message) => {
       if (message) {
+        // The Worker broadcasts accepted messages with a unique connection
+        // marker. An edit, even one restoring the same words, is a new draft.
+        if (message.mark === this.room.mark && message.text === this.submitted &&
+            this.entry.value.trim() === this.submitted) {
+          this.submitted = null;
+          this.entry.value = "";
+          this.scroll = 0;
+        }
         this.log.textContent = message.alias ? message.alias + " · " + message.text : message.text;
         if (this.scroll) this.scroll++;
       } else {
@@ -391,9 +399,10 @@ export class Chillzone {
     this.entry.placeholder = "Message everyone…";
     this.entry.setAttribute("aria-label", "Message everyone");
     this.entry.style.font = '14px Oxanium,"Segoe UI",sans-serif';
+    this.entry.addEventListener("input", () => { this.submitted = null; });
     this.entry.addEventListener("keydown", event => {
       if (event.key === "Escape") this.entry.blur();
-      if (event.key === "Enter" && !event.isComposing) this.send();
+      if (event.key === "Enter" && !event.isComposing && !event.repeat) this.send();
       if (!["F11", "F12"].includes(event.key)) event.stopPropagation();
     });
     this.controls.append(this.entry);
@@ -563,9 +572,9 @@ export class Chillzone {
   send() {
     const text = this.entry.value.trim();
     if (!text) return;
-    if (!this.room.send({ type: "chat", text })) return this.room.notify("Waiting for room");
-    this.entry.value = "";
-    this.scroll = 0;
+    if (!this.room.id || !this.room.send({ type: "chat", text })) return this.room.notify("Waiting for room");
+    this.submitted = text;
+    this.entry.setSelectionRange(0, this.entry.value.length);
   }
 
   open() { this.room.open(); }
@@ -586,6 +595,7 @@ export class Chillzone {
     this.positions.clear();
     this.mediaConsent=false;
     this.room.capacity(1);
+    this.submitted = null;
     this.entry.value = this.log.textContent = "";
     this.room.close();
     this.scroll = this.streamPage = this.until = 0;

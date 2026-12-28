@@ -12,7 +12,7 @@ uniform highp sampler2D incidentField;
 uniform vec4 lightFootprint;
 uniform vec4 headLight;
 uniform vec4 glintLight;
-uniform vec4 lightGrade;
+uniform vec3 lightGrade;
 
 vec3 reflectedStar(vec4 lamp, float material, vec3 point, vec3 n, vec3 v, float detached, float embedded) {
     vec3 delta = lamp.xyz-point;
@@ -38,20 +38,21 @@ vec3 illuminate(RockVertex grain,vec3 mineral) {
     vec3 n=grain.lightNormal, v=grain.viewDir;
     vec3 p=grain.sphere.xyz;
     vec3 color=grain.tint.rgb;
-    // The prefiltered light field already contains the current stars,
-    // clouds and optics. Sample it in the direction of each facet, so
-    // highlights track the environment as the asteroid turns or drifts.
-    vec2 sampleAt=lightFootprint.xy+lightFootprint.zw*(.47*p.xy+1.32*n.xy);
-    vec3 ambient=max(textureLod(incidentField,clamp(sampleAt,.0,1.),0.).rgb,vec3(0.));
-    float rim=1.-clamp(dot(n,v),0.,1.);
-    vec3 reflected=ambient/(ambient+.012);
-    vec3 gain=(.17+.84*rim*rim)*reflected;
+    // Airborne material moves every frame. Bonded facets reuse their
+    // cached geometry and sample the live environment in RockSurfaceLight.
+    vec3 gain=vec3(0.);
     float freeGrain=rockCanvas.y>1.5 ? 1. : 0.;
-    if(headLight.w>0.) gain+=reflectedStar(headLight,lightGrade.x,p,n,v,freeGrain,lightGrade.w);
+    if (freeGrain>0.) {
+        vec2 sampleAt=lightFootprint.xy+lightFootprint.zw*(.47*p.xy+1.32*n.xy);
+        vec3 ambient=max(textureLod(incidentField,clamp(sampleAt,.0,1.),0.).rgb,vec3(0.));
+        float rim=1.-clamp(dot(n,v),0.,1.);
+        gain=(.17+.84*rim*rim)*ambient/(ambient+.012);
+    }
+    if(headLight.w>0.) gain+=reflectedStar(headLight,lightGrade.x,p,n,v,freeGrain,lightGrade.z);
     if(glintLight.w>0.) gain+=reflectedStar(glintLight,lightGrade.y,p,n,v,freeGrain,0.);
     vec3 light=(.065+mineral)*gain;
     // Soft shoulder retains the fine mineral seams during the flash.
-    return (color+light/(1.+.87*light))*lightGrade.z;
+    return color+light/(1.+.87*light);
 }
 `;
 
@@ -107,7 +108,7 @@ function nearby(play,pose,scale) {
   return lamp;
 }
 
-export function lights(gl,u,pose,path,time,play,targets,exposure,pixelRatio) {
+export function lights(gl,u,pose,path,time,play,targets,pixelRatio) {
   const scale=reach[pose[3]]/pose[2];
   const lamp=direct(path,time,pose,scale);
   const pass=play && nearby(play,pose,scale);
@@ -120,6 +121,6 @@ export function lights(gl,u,pose,path,time,play,targets,exposure,pixelRatio) {
   gl.uniform4f(u.headLight,...(lamp ?? [0,0,0,0]));
   if (pass) gl.uniform4f(u.glintLight,pass[0],pass[1],pass[2],pass[3]);
   else gl.uniform4f(u.glintLight,0,0,0,0);
-  gl.uniform4f(u.lightGrade,pose[17]??.63,pass?.[4]??0,Math.pow(2,.39*(exposure-.65)),
+  gl.uniform3f(u.lightGrade,pose[17]??.63,pass?.[4]??0,
     path && time>=path.contact && time<path.endTime ? 1 : 0);
 }

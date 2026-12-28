@@ -9,6 +9,22 @@ namespace star
         constexpr double kLookSensitivity = 0.0021;
         constexpr float kThrustResponse = 4.5f;
         constexpr float kAutoFlightFactor = 1.3f;
+
+        // Same particle key and bulge axis as DistanceLight. This landmark
+        // is fixed in the sky and needs no render-target readback.
+        Vec3 GalacticCenter(uint32_t seed)
+        {
+            uint32_t key = uint32_t(0x5926b4d7ull * 0x9e3779b9u) ^ (seed * 0x27d4eb2du);
+            key ^= key >> 16;
+            const auto axis = [key](uint32_t salt) {
+                uint32_t h = key + salt;
+                h = (h ^ (h >> 16)) * 0x7feb352du;
+                h = (h ^ (h >> 15)) * 0x846ca68bu;
+                return double((h ^ (h >> 16)) >> 8) / 16777216.0 - 0.5;
+            };
+            const double yaw = .88 * axis(0x9e3779b9u), pitch = .32 * axis(0x85ebca6bu);
+            return {float(std::sin(yaw)*std::cos(pitch)), float(std::sin(pitch)), float(std::cos(yaw)*std::cos(pitch))};
+        }
     }
 
     Camera::Camera()
@@ -21,17 +37,21 @@ namespace star
         turn_ = {};
         position = kStartPosition;
         flightTime_ = 0.0;
+        leg_ = 0;
+        history_ = {};
         orientation_ = {};
         Rotate(0, 0.04);
         Rotate(-0.02, 0);
         previous_ = orientation_;
         velocity = {};
+        thrust = {};
         shutterRotation = {};
         shutterTravel = {};
     }
 
     void Camera::PointAt(const NearbySystem& target, SystemKind kind)
     {
+        flightTime_ = 0.0;
         const auto direction = Normalize(target.offset);
         const float angle = std::atan2(Length(Cross(forward, direction)), Dot(forward, direction));
         // A quarter turn takes 5.7 seconds. Give small corrections time to
@@ -73,7 +93,10 @@ namespace star
 
     void Camera::Look(float deltaX, float deltaY)
     {
-        if (deltaX || deltaY) turn_ = {};
+        if (deltaX || deltaY) {
+            turn_ = {};
+            flightTime_ = 0.0;
+        }
         Rotate(deltaY * kLookSensitivity, deltaX * kLookSensitivity);
     }
 
@@ -109,19 +132,62 @@ namespace star
         forward = { float(2*(i*k+w*j)), float(2*(j*k-w*i)), float(1-2*(i*i+j*j)) };
     }
 
+    void Camera::PlanTurn(uint32_t seed, bool galaxy)
+    {
+        const auto pick = [key = seed + leg_](int salt) { return RandomInt(key, salt) / 2147483648.0; };
+        // Keep the first view behind us, then frame less recently seen sky.
+        if (Dot(history_[0],forward) < .98f) {
+            for (size_t i = history_.size()-1; i; --i) history_[i] = history_[i-1];
+            history_[0] = forward;
+        }
+        const Vec3 center = galaxy ? GalacticCenter(seed) : Vec3{};
+        double best = -2.0;
+        for (int i = 0; i < (leg_ ? 10 : 1); ++i) {
+            const int salt = 87 + 3*i;
+            const double tilt = (pick(salt)-.5) * (leg_ ? 2.1 : 1.16);
+            const double angle = !leg_ ? 2.84 + .60*pick(88) :
+                (leg_ == 1 ? 1.45 + .65*pick(salt+1) : 1.28 + 1.60*pick(salt+1));
+            const double x = std::sin(tilt), y = std::cos(tilt) * (pick(salt+2)<.5 ? -1 : 1);
+            const Vec3 end = forward*float(std::cos(angle)) + (right*float(y) - up*float(x))*float(std::sin(angle));
+            float closest = -1.f;
+            for (const Vec3 old : history_) closest = std::max(closest, Dot(end, old));
+            // A soft bonus for the bulge about 22 degrees off axis. Repeated
+            // headings still lose to genuinely different parts of the sky.
+            const double score = -closest + .28*std::max(0., 1.-7.*std::abs(Dot(center,end)-.927));
+            if (score <= best) continue;
+            best = score;
+            arc_ = {leg_ ? 8.5 + 5.*pick(118) : 9.,
+                leg_ ? std::max(19., angle*8.6) + 4.*pick(119) : 28., angle*x, angle*y};
+        }
+    }
+
+    void Camera::Cruise(double dt, uint32_t seed, bool galaxy)
+    {
+        // A straight run after manual input or a target lock gives the view
+        // time to settle. Integrate the arc exactly, including its last frame.
+        const auto arc = [this](double t) {
+            const double u = std::clamp((t - arc_.hold) / arc_.duration, 0.0, 1.0);
+            return u*u*(3.0 - 2.0*u);
+        };
+        while (dt > 0) {
+            if (flightTime_ == 0) PlanTurn(seed, galaxy);
+            const double length = arc_.hold + arc_.duration;
+            const double step = std::min(dt, length - flightTime_);
+            const double swept = arc(flightTime_ + step) - arc(flightTime_);
+            if (swept > 0) Rotate(swept * arc_.pitch, swept * arc_.yaw);
+            flightTime_ += step;
+            dt -= step;
+            if (flightTime_ >= length) { flightTime_ = 0; ++leg_; }
+        }
+    }
+
     void Camera::Update(float deltaTime, const Settings& settings, const FlightInput& input,
                         const Universe& universe, float time)
     {
         const bool turning = turn_.duration > 0;
-        if (settings.autoFlight && !settings.paused)
-        {
-            const double t = flightTime_ + 0.5 * deltaTime;
-            flightTime_ += deltaTime;
-            if (!turning) {
-                Rotate(-0.021 * std::sin(t * 0.083 + 0.6) * deltaTime,
-                    (0.037 * std::sin(t * 0.11) + 0.018 * std::sin(t * 0.37 + 1.4)) * deltaTime);
-            }
-        }
+        if (input.aiming) flightTime_ = 0.0;
+        else if (settings.autoFlight && !settings.paused && !settings.reducedMotion && !turning)
+            Cruise(deltaTime, universe.ParticleSeed(), settings.milkyWay > 0 && settings.coreLight > 0);
         const float exposure = std::min(deltaTime, kShutterSeconds);
         const Vec3 travel = settings.paused ? Vec3{} : Move(deltaTime, exposure, settings, input);
         if (turning) Steer(deltaTime, universe, time);
@@ -168,7 +234,9 @@ namespace star
         // the full frame and the fraction exposed by the open shutter.
         Vec3 travel{};
         // Reverse cancels auto thrust, requesting a stop. Only manual flight can coast.
-        if (settings.autoFlight || manualLength > 1e-4f)
+        const bool thrusting = settings.autoFlight || manualLength > 1e-4f;
+        thrust = thrusting ? desired : velocity;
+        if (thrusting)
         {
             const float response = -std::expm1(-deltaTime * kThrustResponse);
             const Vec3 change = (desired - velocity) * response;

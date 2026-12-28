@@ -1,4 +1,5 @@
 #include "Renderer.h"
+#include "Frame pacing.h"
 #include "Memory budget.h"
 
 #include <knownfolders.h>
@@ -19,12 +20,15 @@ namespace star
         constexpr int kBloomDownCount = 5;
         constexpr int kBloomUpCount = 4;
         constexpr int kAtlasSize = 512;
-        constexpr float kVolumeExposure = 0.10f;
-        constexpr float kDustAbsorption = 1.60f;
+        constexpr int kDiskColumns = 8;
+        constexpr int kDiskTile = 64;
+        constexpr int kDiskHeight = kSystemSlots / kDiskColumns * kDiskTile;
+        constexpr int kFocusTile = 128;
         constexpr float kSharpen = 0.34f;
         constexpr float kVignette = 0.28f;
         // Two launch kinds per 100 ms bin. Thirteen bins cover the slowed
         // flight and its longest wake, even at the edge of a birth interval.
+        constexpr uint32_t kGalaxySlots = 384 * 4;
         constexpr uint32_t kMeteorSlots = 2 * 13;
 
         int PatchSites(int perCell)
@@ -91,12 +95,13 @@ namespace star
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = kAtlasSize;
         desc.Height = kAtlasSize;
-        desc.MipLevels = 1;
+        desc.MipLevels = 0;
         desc.ArraySize = 1;
         desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
         desc.SampleDesc.Count = 1;
         desc.Usage = D3D11_USAGE_DEFAULT;
-        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET;
+        desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
 
         HRESULT hr = graphics.Device()->CreateTexture2D(&desc, nullptr, &atlasTexture_);
         if (FAILED(hr)) { error = FormatError(L"Sprite atlas allocation", hr); return false; }
@@ -114,6 +119,7 @@ namespace star
         ID3D11UnorderedAccessView* nullUav[1] = { nullptr };
         context->CSSetUnorderedAccessViews(0, 1, nullUav, nullptr);
         context->CSSetShader(nullptr, nullptr, 0);
+        context->GenerateMips(atlasSrv_.Get());
         return true;
     }
 
@@ -179,6 +185,7 @@ namespace star
 
     void Renderer::ResetClouds()
     {
+        pausedLight_ = false;
         cloudQuality_ = Quality::count;
         cloudValid_ = false;
         patches_ = 0;
@@ -317,8 +324,10 @@ namespace star
         const auto width = std::max(64u, static_cast<uint32_t>(targets.width * scale + 0.5f));
         const auto height = std::max(64u, static_cast<uint32_t>(targets.height * scale + 0.5f));
         if (targets.volume.width == width && targets.volume.height == height && targets.volume.srv) return true;
-        if (CreateTarget(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, true, targets.volume)) return true;
+        if (CreateTarget(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, true, targets.volume) &&
+            CreateTarget(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, true, targets.columns)) return true;
         targets.volume = {};
+        targets.columns = {};
         error = L"Volume layer allocation failed.";
         return false;
     }
@@ -340,8 +349,8 @@ namespace star
             error = L"Scene layer allocation failed.";
             return false;
         }
-        constexpr uint32_t holeHeight = 64;
-        constexpr uint32_t holeWidth = kSystemSlots * holeHeight;
+        constexpr uint32_t holeHeight = kDiskHeight + kFocusTile;
+        constexpr uint32_t holeWidth = kDiskColumns * kDiskTile;
         if (!CreateTarget(holeWidth, holeHeight, DXGI_FORMAT_R16G16B16A16_FLOAT, true, targets.holeA) ||
             !CreateTarget(holeWidth, holeHeight, DXGI_FORMAT_R16G16B16A16_FLOAT, true, targets.holeB))
         {
@@ -377,11 +386,11 @@ namespace star
             std::max(64u, uint32_t(graphics.Height() * profile.volumeScale + 0.5f));
         // The swap chain and UI already exist. Only a new volume and cloud
         // buffer are needed for a quality change at the same resolution.
-        if (!windowTargetsValid_) return pixels * 24 + volumePixels * 8 + 32 * MiB;
+        if (!windowTargetsValid_) return pixels * 24 + volumePixels * 16 + 32 * MiB;
         if (cloudCapacity_ != settings.quality)
         {
             const uint64_t sites = uint64_t(kGasCellCount) * profile.gasPerCell + flowSlots * PatchSites(profile.gasPerCell);
-            return volumePixels * 8 + sites * 48 + 8 * MiB;
+            return volumePixels * 16 + sites * 48 + 8 * MiB;
         }
         return 0;
     }
@@ -389,6 +398,7 @@ namespace star
     void Renderer::ReleaseWindowTargets(Graphics& graphics)
     {
         graphics.SetMenuLighting(nullptr, nullptr, 0);
+        pausedLight_ = false;
         ReleaseSceneTargets(windowTargets_);
         windowTargetsValid_ = false;
     }
@@ -596,6 +606,7 @@ namespace star
         std::copy_n(tools+4,4,constants.optics);
         std::copy_n(tools+8,4,constants.gas);
         std::copy_n(tools+12,4,constants.distanceStyle);
+        constants.distanceOffset[3] = settings.palette == Palette::custom && !settings.vary ? 0.f : settings.variation;
         constants.quality[0] = settings.density;
         constants.quality[1] = settings.starRichness;
         constants.quality[2] = pixelScale;
@@ -639,7 +650,7 @@ namespace star
 
     void Renderer::RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
         SceneTargets& targets, uint32_t outputWidth, uint32_t outputHeight, ID3D11RenderTargetView* finalRtv,
-        const float* detail)
+        const float* detail, Exposure exposure)
     {
         ID3D11DeviceContext* context = graphics.Context();
         const QualityProfile& profile = GetQualityProfile(settings.quality);
@@ -671,6 +682,8 @@ namespace star
         }
         frame.tuning[0] = 0.62f * 3.70f * 256.f * 16.f / (population * radius * radius);
         frame.tuning[1] = radius;
+        frame.gasSize[0] = float(targets.volume.width);
+        frame.gasSize[1] = float(targets.volume.height);
         for (int i = 0; i < count; ++i)
         {
             const auto& shadow = post.holes.shadows[i];
@@ -681,51 +694,61 @@ namespace star
         }
         frame.encounterInfo[0] = float(count);
         frame.encounterInfo[2] = float(kMeteorSlots);
+        frame.encounterInfo[3] = exposure == Exposure::second ? 0.5f : 1.f;
+        // All three passes sample the same material at the same world position.
+        ID3D11ShaderResourceView* density = densitySrv_.Get();
+        ID3D11ShaderResourceView* noDensity = nullptr;
+        context->CSSetSamplers(0, 1, &sampler);
+        context->CSSetShaderResources(2, 1, &density);
         PrepareClouds(settings, camera, frame);
+        context->CSSetShaderResources(2, 1, &noDensity);
+        if(movieElectron_) {
+            post.grade[2]=1;
+            std::copy_n(movieElectron_->data(),16,post.electron);
+        }
+        post.target[0] = static_cast<float>(outputWidth);
+        post.target[1] = static_cast<float>(outputHeight);
+        post.target[2] = 1.0f / static_cast<float>(outputWidth);
+        post.target[3] = 1.0f / static_cast<float>(outputHeight);
+        post.postParams[0] = settings.exposure;
+        post.postParams[1] = settings.bloom;
+        post.postParams[2] = kSharpen * settings.sharpen;
+        post.postParams[3] = kVignette * settings.vignette;
+        post.extras[0] = universeTime;
+        post.extras[1] = exposure == Exposure::second ? 0.5f : 0.f;
+        post.grade[0] = settings.grain; post.grade[1] = settings.halation;
+        post.extras[3] = static_cast<float>(count);
+
+        // The scene and its bloom are already resident. While paused, key
+        // their reuse on the exact shader inputs, including the view, detail
+        // fade, spectrum and lens geometry. Grading and UI stay interactive.
+        const bool cache = settings.paused && windowTargetsValid_ && &targets == &windowTargets_ &&
+                           exposure == Exposure::single;
+        if (cache && pausedLight_ && !std::memcmp(&frame, &pausedFrame_, sizeof(frame)) &&
+            !std::memcmp(&post.holes, &pausedHoles_, sizeof(post.holes)))
+        {
+            FinishScene(graphics, targets, post, finalRtv);
+            return;
+        }
+        pausedLight_ = cache;
+        if (cache)
+        {
+            pausedFrame_ = frame;
+            pausedHoles_ = post.holes;
+        }
+
         ID3D11Buffer* frameCb = frameBuffer_.Get();
         ID3D11Buffer* starBuffers[] = { frameCb, starColors_.Get() };
         context->VSSetConstantBuffers(0, 2, starBuffers);
 
-        // 1. Fill the full-resolution HDR background before adding the stars.
-        {
-            D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(outputWidth), static_cast<float>(outputHeight), 0.0f, 1.0f };
-            context->RSSetViewports(1, &vp);
-            ID3D11RenderTargetView* rtv = targets.stars.rtv.Get();
-            context->OMSetRenderTargets(1, &rtv, nullptr);
-            if (settings.milkyWay > 0.0f || settings.farDust > 0.0f)
-            {
-                ID3D11ShaderResourceView* density = densitySrv_.Get();
-                context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
-                context->VSSetShader(graphics.FullscreenVS(), nullptr, 0);
-                context->PSSetShader(graphics.DistancePS(), nullptr, 0);
-                context->PSSetConstantBuffers(0, 1, &frameCb);
-                context->PSSetSamplers(0, 1, &sampler);
-                context->PSSetShaderResources(2, 1, &density);
-                context->Draw(3, 0);
-                density = nullptr;
-                context->PSSetShaderResources(2, 1, &density);
-                ID3D11SamplerState* noSampler = nullptr;
-                context->PSSetSamplers(0, 1, &noSampler);
-                ID3D11Buffer* noFrame = nullptr;
-                context->PSSetConstantBuffers(0, 1, &noFrame);
-            }
-            else context->ClearRenderTargetView(rtv, clearZero);
-            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-            context->OMSetBlendState(graphics.AdditiveBlend(), nullptr, 0xFFFFFFFFu);
-            context->VSSetShader(graphics.StarVS(), nullptr, 0);
-            context->PSSetShader(graphics.StarPS(), nullptr, 0);
-            const int32_t starTotal = profile.starCount[0] + profile.starCount[1] + profile.starCount[2];
-            context->DrawInstanced(4, static_cast<UINT>(starTotal) + kMeteorSlots, 0, 0);
-        }
-
-        // 2. Volumetric gas and dust: lower resolution HDR additive target (rgb emission, a dust depth).
+        // 1. Deposit emission and depth together at the selected gas resolution.
         {
             D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(targets.volume.width), static_cast<float>(targets.volume.height), 0.0f, 1.0f };
             context->RSSetViewports(1, &vp);
-            ID3D11RenderTargetView* rtv = targets.volume.rtv.Get();
-            context->OMSetRenderTargets(1, &rtv, nullptr);
-            context->ClearRenderTargetView(rtv, clearZero);
+            ID3D11RenderTargetView* outputs[] = {targets.volume.rtv.Get(), targets.columns.rtv.Get()};
+            context->OMSetRenderTargets(2, outputs, nullptr);
+            for (auto* output : outputs) context->ClearRenderTargetView(output, clearZero);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             context->OMSetBlendState(graphics.AdditiveBlend(), nullptr, 0xFFFFFFFFu);
             ID3D11ShaderResourceView* atlas = atlasSrv_.Get();
             context->PSSetShaderResources(0, 1, &atlas);
@@ -749,42 +772,82 @@ namespace star
                 context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
                 context->Draw(UINT(frame.flowInfo[0] * frame.flowInfo[2]), 0);
                 frame.quality[3] = 0.0f;
+                UpdateConstantBuffer(frameBuffer_.Get(), &frame, sizeof(frame));
             }
             sites = nullptr;
             context->VSSetShaderResources(1, 1, &sites);
         }
 
-        // 3. Composite: stars attenuated by dust, plus emission.
-        if(movieElectron_) {
-            post.grade[2]=1;
-            std::copy_n(movieElectron_->data(),16,post.electron);
+        // 2. Resolve local gas against the sky, then attenuate each star at its own range.
+        {
+            D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(outputWidth), static_cast<float>(outputHeight), 0.0f, 1.0f };
+            context->RSSetViewports(1, &vp);
+            ID3D11RenderTargetView* sky[] = {targets.stars.rtv.Get(), targets.scene.rtv.Get()};
+            context->OMSetRenderTargets(2, sky, nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+            context->VSSetShader(graphics.FullscreenVS(), nullptr, 0);
+            context->PSSetShader(graphics.DistancePS(), nullptr, 0);
+            context->PSSetConstantBuffers(0, 1, &frameCb);
+            ID3D11ShaderResourceView* material[] = {density, targets.volume.srv.Get()};
+            ID3D11ShaderResourceView* empty[3]{};
+            context->PSSetShaderResources(2, 2, material);
+            context->Draw(3, 0);
+            context->PSSetShaderResources(2, 2, empty);
+            context->OMSetRenderTargets(1, sky, nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            context->OMSetBlendState(graphics.AdditiveBlend(), nullptr, 0xFFFFFFFFu);
+            context->VSSetShader(graphics.StarVS(), nullptr, 0);
+            context->PSSetShader(graphics.StarPS(), nullptr, 0);
+            const int32_t starTotal = profile.starCount[0] + profile.starCount[1] + profile.starCount[2];
+            context->VSSetSamplers(0, 1, &sampler);
+            ID3D11ShaderResourceView* columns[] = {density, targets.columns.srv.Get(), targets.scene.srv.Get()};
+            context->VSSetShaderResources(2, 3, columns);
+            context->PSSetShaderResources(2, 3, columns);
+            context->DrawInstanced(4, static_cast<UINT>(starTotal) + kMeteorSlots + kGalaxySlots, 0, 0);
+            context->PSSetShaderResources(2, 3, empty);
+            context->VSSetShaderResources(2, 3, empty);
         }
-        post.target[0] = static_cast<float>(outputWidth);
-        post.target[1] = static_cast<float>(outputHeight);
-        post.target[2] = 1.0f / static_cast<float>(outputWidth);
-        post.target[3] = 1.0f / static_cast<float>(outputHeight);
-        post.volumeTarget[0] = static_cast<float>(targets.volume.width);
-        post.volumeTarget[1] = static_cast<float>(targets.volume.height);
-        post.volumeTarget[2] = 1.0f / static_cast<float>(targets.volume.width);
-        post.volumeTarget[3] = 1.0f / static_cast<float>(targets.volume.height);
-        post.postParams[0] = settings.exposure;
-        post.postParams[1] = settings.bloom;
-        post.postParams[2] = kSharpen * settings.sharpen;
-        post.postParams[3] = kVignette * settings.vignette;
-        post.extras[0] = universeTime;
-        post.extras[1] = kVolumeExposure;
-        post.extras[2] = kDustAbsorption * settings.absorption;
-        post.grade[0] = settings.grain; post.grade[1] = settings.halation;
-        post.extras[3] = static_cast<float>(count);
 
+        // 3. Apply the lens to the combined radiance.
         // Only trace and filter the visible tiles. Their local sample grid stays
         // fixed to the source as the camera moves across the sky.
         if (count > 0)
         {
+            // Prioritize projected size. A fifth resolved lens raises the
+            // blend threshold so crossing the slot limit cannot snap detail.
+            int focused = 0;
+            post.holeBlur[2] = 10.0f;
+            post.holeBlur[3] = post.target[1];
+            std::fill_n(post.holeFocus, 4, -1.0f);
+            for (int i = 0; i < count; ++i)
+            {
+                if (frame.encounterHoles[i][2] <= post.holeBlur[2]) continue;
+                float candidate = float(i);
+                for (float& slot : post.holeFocus)
+                {
+                    if (slot < 0 || frame.encounterHoles[int(candidate)][2] > frame.encounterHoles[int(slot)][2])
+                        std::swap(candidate, slot);
+                    if (candidate < 0) break;
+                }
+                if (candidate < 0) ++focused;
+                else post.holeBlur[2] = frame.encounterHoles[int(candidate)][2];
+            }
+            auto drawTiles = [&]
+            {
+                auto region = [&](int y, int width, int height)
+                {
+                    if (!width || !height) return;
+                    D3D11_VIEWPORT vp{ 0.0f, float(y), float(width), float(height), 0.0f, 1.0f };
+                    context->RSSetViewports(1, &vp);
+                    context->Draw(3, 0);
+                };
+                const int rows = count / kDiskColumns * kDiskTile;
+                region(0, kDiskColumns * kDiskTile, rows);
+                region(rows, count % kDiskColumns * kDiskTile, kDiskTile);
+                region(kDiskHeight, focused * kFocusTile, kFocusTile);
+            };
             ID3D11RenderTargetView* holeRtv = targets.holeA.rtv.Get();
-            const float size = static_cast<float>(targets.holeA.height);
-            D3D11_VIEWPORT holeVp{ 0.0f, 0.0f, size * count, size, 0.0f, 1.0f };
-            context->RSSetViewports(1, &holeVp);
             context->OMSetRenderTargets(1, &holeRtv, nullptr);
             context->ClearRenderTargetView(holeRtv, clearZero);
             context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
@@ -796,26 +859,23 @@ namespace star
             ID3D11ShaderResourceView* deposits = targets.holeB.srv.Get();
             context->PSSetShaderResources(0, 1, &deposits);
             context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            context->Draw(3, 0);
+            drawTiles();
             deposits = nullptr;
             context->PSSetShaderResources(0, 1, &deposits);
 
-            const float step = 1.0f / size;
-            post.holeBlur[2] = 1.25f;
-            post.holeBlur[3] = float(count) / kSystemSlots;
             context->PSSetShader(graphics.HoleBlurPS(), nullptr, 0);
             for (int blurPass = 0; blurPass < 2; ++blurPass)
             {
                 const Target2D& source = blurPass == 0 ? targets.holeA : targets.holeB;
                 const Target2D& destination = blurPass == 0 ? targets.holeB : targets.holeA;
-                post.holeBlur[0] = blurPass == 0 ? step / kSystemSlots : 0.0f;
-                post.holeBlur[1] = blurPass == 0 ? 0.0f : step;
+                post.holeBlur[0] = blurPass == 0 ? 1.0f : 0.0f;
+                post.holeBlur[1] = blurPass == 0 ? 0.0f : 1.0f;
                 UpdateConstantBuffer(postBuffer_.Get(), &post, sizeof(post));
                 ID3D11RenderTargetView* rtv = destination.rtv.Get();
                 context->OMSetRenderTargets(1, &rtv, nullptr);
                 ID3D11ShaderResourceView* sourceSrv = source.srv.Get();
                 context->PSSetShaderResources(0, 1, &sourceSrv);
-                context->Draw(3, 0);
+                drawTiles();
                 ID3D11ShaderResourceView* nullHole = nullptr;
                 context->PSSetShaderResources(0, 1, &nullHole);
             }
@@ -824,11 +884,12 @@ namespace star
         {
             D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(outputWidth), static_cast<float>(outputHeight), 0.0f, 1.0f };
             context->RSSetViewports(1, &vp);
-            ID3D11RenderTargetView* rtv = targets.scene.rtv.Get();
+            auto* rtv = (exposure == Exposure::first ? targets.exposure : targets.scene).rtv.Get();
             context->OMSetRenderTargets(1, &rtv, nullptr);
             context->ClearRenderTargetView(rtv, clearZero);
             context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
-            ID3D11ShaderResourceView* srvs[3] = { targets.stars.srv.Get(), targets.volume.srv.Get(), targets.holeA.srv.Get() };
+            ID3D11ShaderResourceView* srvs[3] = { targets.stars.srv.Get(),
+                exposure == Exposure::second ? targets.exposure.srv.Get() : nullptr, targets.holeA.srv.Get() };
             context->PSSetShaderResources(0, 3, srvs);
             context->PSSetSamplers(0, 1, &sampler);
             UpdateConstantBuffer(postBuffer_.Get(), &post, sizeof(post));
@@ -859,6 +920,13 @@ namespace star
         // Release all scene inputs before the next tile update.
         ID3D11ShaderResourceView* nullBeam = nullptr;
         context->PSSetShaderResources(2, 1, &nullBeam);
+
+        if (exposure == Exposure::first)
+        {
+            context->PSSetShaderResources(0, 1, &nullBeam);
+            context->OMSetRenderTargets(0, nullptr, nullptr);
+            return;
+        }
 
         // 4. Bloom downsample chain.
         context->PSSetShader(graphics.BloomDownPS(), nullptr, 0);
@@ -907,21 +975,29 @@ namespace star
             context->Draw(3, 0);
         }
 
+        FinishScene(graphics, targets, post, finalRtv);
+    }
+
+    void Renderer::FinishScene(Graphics& graphics, const SceneTargets& targets, const PostConstants& post,
+                               ID3D11RenderTargetView* finalRtv)
+    {
+        auto* context = graphics.Context();
+        auto* sampler = graphics.LinearSampler();
+        auto* postCb = postBuffer_.Get();
+        context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(graphics.FullscreenVS(), nullptr, 0);
         // 6. Final tone mapping to the output surface.
         {
-            post.target[0] = static_cast<float>(outputWidth);
-            post.target[1] = static_cast<float>(outputHeight);
-            post.target[2] = 1.0f / static_cast<float>(outputWidth);
-            post.target[3] = 1.0f / static_cast<float>(outputHeight);
             UpdateConstantBuffer(postBuffer_.Get(), &post, sizeof(post));
 
-            D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(outputWidth), static_cast<float>(outputHeight), 0.0f, 1.0f };
+            D3D11_VIEWPORT vp{ 0.0f, 0.0f, post.target[0], post.target[1], 0.0f, 1.0f };
             context->RSSetViewports(1, &vp);
             context->OMSetRenderTargets(1, &finalRtv, nullptr);
             ID3D11ShaderResourceView* srvs[2] = { targets.scene.srv.Get(), targets.bloomUp[0].srv.Get() };
             context->PSSetShaderResources(0, 2, srvs);
-            ID3D11ShaderResourceView* wideBloom = targets.bloomUp[1].srv.Get();
-            context->PSSetShaderResources(3, 1, &wideBloom);
+            ID3D11ShaderResourceView* halation = targets.bloomDown[1].srv.Get();
+            context->PSSetShaderResources(3, 1, &halation);
             context->PSSetSamplers(0, 1, &sampler);
             context->PSSetConstantBuffers(1, 1, &postCb);
             context->PSSetShader(graphics.FinalPS(), nullptr, 0);
@@ -932,7 +1008,7 @@ namespace star
         // samples the ungraded sky, without bending text or a camera feed.
         if (&targets == &windowTargets_ && graphics.D2DTarget())
             graphics.SetMenuLighting(targets.bloomUp.back().srv.Get(), targets.scene.srv.Get(),
-                std::exp2(settings.exposure) * (0.75f + 0.45f * settings.bloom));
+                std::exp2(post.postParams[0]) * (0.75f + 0.45f * post.postParams[1]));
 
         // Release bindings before Direct2D or the next frame touches the back buffer.
         ID3D11ShaderResourceView* nullSrvs[4] = {};
@@ -958,13 +1034,30 @@ namespace star
     }
 
     void Renderer::MovieFrame(Graphics& g,const Settings& s,const Camera& camera,Universe& universe,
-        float time,const std::array<float,16>* electron)
+        float time,const std::array<float,16>* electron,bool still)
     {
         std::wstring error;
         if (!EnsureCloudBuffer(g, s.quality, error)) throw error;
-        movieElectron_=electron;
-        RenderScene(g,s,camera,universe,time,windowTargets_,g.Width(),g.Height(),g.BackBufferRtv());
-        movieElectron_=nullptr;
+        const bool integrate = !still && !s.paused;
+        if (integrate && !windowTargets_.exposure.srv &&
+            !CreateTarget(g.Width(), g.Height(), DXGI_FORMAT_R16G16B16A16_FLOAT, true, windowTargets_.exposure))
+            throw std::wstring(L"Movie exposure allocation failed");
+        movieElectron_ = electron;
+        // Two midpoint samples over a 180-degree shutter at 30 fps. Forecast
+        // on a copy so neither UI timing nor the next frame's flight advances.
+        for (int i = 0; i < (integrate ? 2 : 1); ++i)
+        {
+            const float dt = integrate ? float(2 * i + 1) / 240.f : 0.f;
+            const float instant = time + dt * s.motionSpeed;
+            Settings material = s;
+            material.cloudTime += dt * s.motionSpeed * s.currents;
+            Camera sample = camera;
+            if (integrate) sample.Update(dt, material, {}, universe, instant);
+            sample.shutterRotation = sample.shutterTravel = {};
+            const auto part = !integrate ? Exposure::single : (i ? Exposure::second : Exposure::first);
+            RenderScene(g,material,sample,universe,instant,windowTargets_,g.Width(),g.Height(),g.BackBufferRtv(),nullptr,part);
+        }
+        movieElectron_ = nullptr;
     }
 
     bool Renderer::RenderStill(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
@@ -1028,7 +1121,7 @@ namespace star
         }
 
         D3D11_MAPPED_SUBRESOURCE mapped{};
-        hr = context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+        hr = ReadPixels(context, staging.Get(), mapped, graphics.CpuRendering());
         if (FAILED(hr)) { error = FormatError(L"Still readback", hr); return false; }
         const bool saved = SavePng(savedPath, static_cast<uint8_t*>(mapped.pData), width, height, mapped.RowPitch, error);
         context->Unmap(staging.Get(), 0);

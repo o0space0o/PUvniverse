@@ -1,1 +1,5 @@
-/Previews/
+/Previews/*
+!/Previews/index.html
+!/Previews/Previews.css
+!/Previews/Near infrared.png
+!/Previews/Ultraviolet.png

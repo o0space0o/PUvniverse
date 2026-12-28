@@ -33,13 +33,20 @@ float3 TitleBackdrop(float3 backdrop, float3 neighbor, float footprint)
     return backdrop * (1.0 - reach * (0.95 + 0.05 * footprint));
 }
 
+// Thin strokes retain their original mask between particle centers. The
+// transparent Games surface uses this same weight for its alpha channel.
+float InterfaceInkWeight(float fine, float edge)
+{
+    return saturate(0.29 + 0.56 * fine + 0.20 * edge);
+}
+
 float3 InterfaceInk(float3 particles, float3 backdrop, float3 pixelParticle, float4 pixel,
                     float fine, float edge, float footprint)
 {
     // A one-pixel stroke needs its own coverage. Give it the same round core
     // and dimmer rim as the large particles so it stays sharp and legible.
-    float weight = saturate(0.29 + 0.48 * fine + 0.20 * edge);
-    float energy = lerp(0.91 + 0.14 * footprint, 0.76 + 0.34 * footprint, fine);
+    float weight = InterfaceInkWeight(fine, edge);
+    float energy = lerp(0.91 + 0.14 * footprint, 0.87 + 0.22 * footprint, fine);
     float3 grains = lerp(backdrop, pixelParticle * energy, saturate(pixel.a));
     return saturate(lerp(particles, grains, weight));
 }

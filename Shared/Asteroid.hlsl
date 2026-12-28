@@ -552,17 +552,23 @@ void RockCarry(float t,float3 start,out float3 position,out float4 turn,out floa
 }
 #endif
 
-// Keep every free grain a fine point, even when it passes the camera.
-// Its physical radius still determines its mass response and tumble.
-float GrainDiameter(float projected)
+// Only the coarse tail of DebrisRadius can form a resolved mineral chip.
+// Preserve its projected scale until very close to the lens. The bound
+// keeps a near miss from filling the viewport with a single sprite.
+bool RockChip(float radius) { return radius>.006; }
+float GrainDiameter(float projected, float radius)
 {
+    if (RockChip(radius)) {
+        float nearLens=max(0.,projected-20.);
+        return min(projected,20.)+nearLens/(1.+nearLens/36.);
+    }
     float excess=max(0.,projected-1.1);
     return min(projected,1.1)+excess/(1.+excess/1.3);
 }
 
 #if defined(ROCK_DRAW) || defined(ROCK_COAST)
 void RockTumble(float3 velocity, float speed, float grain, float size, float age,
-                float variant, inout float3 normal)
+                float variant, inout float3 normal, out float3 edge)
 {
     // An eccentric impulse produces spin about the transverse axis.
     // The small axial component prevents degeneracy on a straight hit.
@@ -576,6 +582,7 @@ void RockTumble(float3 velocity, float speed, float grain, float size, float age
     float halfAngle = .5*age*min(13.0,rate);
     float4 spin = float4(axis*sin(halfAngle),cos(halfAngle));
     normal = RockApply(spin,normal);
+    edge = RockApply(spin,arm);
 }
 #endif
 
@@ -611,7 +618,7 @@ float GrainSpin(uint id)
 }
 
 void RockFragment(RockSite site, uint id, float3 velocity, float age,
-                  inout float3 normal, out float size,
+                  inout float3 normal, out float3 edge, out float size,
                   out float dust, out float alpha)
 {
     float drive = rockEpoch>=0.0 ? rockLaunch.w : rockPulse.y;
@@ -619,7 +626,8 @@ void RockFragment(RockSite site, uint id, float3 velocity, float age,
     size = abs(radius);
     dust = radius<0.0 ? 1.0 : 0.0;
     alpha = radius<0.0 ? .34 : 1.0;
-    if (radius>0.) RockTumble(velocity,length(velocity),site.face.w,size,age,GrainSpin(id),normal);
+    edge = float3(0.);
+    if (radius>0.) RockTumble(velocity,length(velocity),site.face.w,size,age,GrainSpin(id),normal,edge);
 }
 
 // The elastic front is independent of the failure threshold. Compressed
@@ -944,7 +952,7 @@ void RockProject(RockSite site, uint id, float2 corner, out RockVertex o)
     powderLight = normal;
     if (airborne) {
         float3 v = o.rotation.xyz;
-        RockFragment(site,id,v,age,normal,size,dust,alpha);
+        RockFragment(site,id,v,age,normal,o.material,size,dust,alpha);
         if (dust>.5) {
             powderLight = normalize(powderLight+.62*smoothstep(.0,.11,age)*v/max(.00001,length(v)));
             if (inspecting) powderLight = RockApply(inspectionOrbit,powderLight);
@@ -953,6 +961,7 @@ void RockProject(RockSite site, uint id, float2 corner, out RockVertex o)
     }
     if (inspecting) {
         normal = RockApply(inspectionOrbit,normal);
+        if (airborne) o.material = RockApply(inspectionOrbit,o.material);
         if (!airborne) o.rotation = RockCompose(inspectionOrbit,o.rotation);
     }
 #endif
@@ -1126,7 +1135,7 @@ void RockProject(RockSite site, uint id, float2 corner, out RockVertex o)
 #ifdef GL_ES
     float diameter = size*perspective*rockCanvas.x/extent;
     if (loose) {
-        diameter = GrainDiameter(diameter);
+        diameter = GrainDiameter(diameter,size);
         alpha *= min(1.0,diameter*diameter);
     }
 #endif
@@ -1165,6 +1174,47 @@ void RockProject(RockSite site, uint id, float2 corner, out RockVertex o)
 }
 
 #if defined(GL_ES) && defined(ROCK_PIXEL)
+uniform bool chipPass;
+
+// Use the full 16-bit field depth range near the plume, independently
+// of the much tighter near plane of the inspector's collision surface.
+float GrainDepth(float z) { return .5-.5*z/(1.+abs(z)); }
+
+// Intersect the view ray with four pairs of opposing cleavage planes.
+// The motor that turns the mineral normal also rotates both shorter
+// axes. No time, random number or camera angle enters the shape itself.
+vec4 ChipPlanes(vec3 p)
+{
+    return p.x+vec4(p.y,-p.y,p.y,-p.y)+vec4(p.z,p.z,-p.z,-p.z);
+}
+
+float ChipSurface(vec4 tint,vec2 local,vec3 normal,vec3 edge,float diameter,out vec4 color)
+{
+    mat3 frame=mat3(edge,cross(normal,edge),normal);
+    vec3 axes=vec3(1.06,1.56,1.27);
+    vec4 offset=ChipPlanes((vec3(local,0.)*frame)*axes);
+    vec4 ray=ChipPlanes((vec3(0.,0.,1.)*frame)*axes);
+    vec4 side=mix(vec4(-1.),vec4(1.),step(vec4(0.),ray));
+    vec4 span=1./max(abs(ray),vec4(.0001));
+    vec4 upper=(1.-offset*side)*span, lower=(-1.-offset*side)*span;
+    float front=min(min(upper.x,upper.y),min(upper.z,upper.w));
+    float back=max(max(lower.x,lower.y),max(lower.z,lower.w));
+    vec4 face=step(upper,vec4(front));
+    float width=dot(face+step(vec4(back),lower),span);
+    float cover=smoothstep(-1.,1.,(front-back)*diameter/(1.8*width));
+    if (cover<=0.) discard;
+    face*=side;
+    vec3 slope=vec3(dot(face,vec4(1.)),dot(face,vec4(1.,-1.,1.,-1.)),
+                    dot(face,vec4(1.,1.,-1.,-1.)));
+    vec3 n=normalize(frame*(axes*slope));
+    vec3 key=normalize(vec3(-.73,.67,.40));
+    float diffuse=max(0.,dot(n,key));
+    float glint=pow(max(0.,dot(n,normalize(key+vec3(0.,0.,1.)))),28.);
+    float a=cover*tint.a;
+    color=vec4((tint.rgb*(.54+.92*diffuse)+.28*glint)*a,a);
+    return clamp(front,-1.,1.);
+}
+
 // Mineral value and its local gradient from one tetrahedral interpolation.
 // The same four samples give a mottled cut and the slope that catches light.
 vec4 GrainRelief(vec3 p)
@@ -1180,7 +1230,7 @@ vec4 GrainRelief(vec3 p)
 
 // Sample cleavage and smaller chips at the true material-space hit. The
 // gradients are local, so rotate them with the cut before lighting it.
-vec3 CoreFace(vec3 light,vec3 p,vec3 point,vec3 normal,vec4 rotation,float grade)
+vec3 CoreFace(vec3 light,vec3 p,vec3 point,vec3 normal,vec4 rotation,out vec4 facet)
 {
     int kind=int(rockView.w+.5);
     vec3 phases;
@@ -1207,8 +1257,9 @@ vec3 CoreFace(vec3 light,vec3 p,vec3 point,vec3 normal,vec4 rotation,float grade
     float glint=pow(max(0.,dot(N,normalize(L+V))),kind==1 ? 64. : 35.);
     vec3 key=vec3(1.42,1.34,1.24)*diffuse+vec3(.27,.36,.53)*rim*rim;
     float rough=.98+.25*facets.w+.19*chips.w+.35*dust-.51*joint-.29*pits;
-    vec3 color=stone*(2.*light+key*grade)*max(.18,rough);
-    color+=grade*metal*(.18+phases.x+phases.y)*glint*exposure;
+    facet=vec4(.5+.5*N,dot(stone,vec3(.2126,.7152,.0722))*max(.18,rough));
+    vec3 color=stone*(2.*light+key)*max(.18,rough);
+    color+=metal*(.18+phases.x+phases.y)*glint*exposure;
     // Preserve the color of small bright facets in the inspector.
     float peak=max(color.r,max(color.g,color.b));
     return color/(1.+.69*max(.0,peak-.72));
@@ -1230,8 +1281,7 @@ void RockPixel(float4 tint, float2 local, float3 material, float3 normal, float3
         float r2 = dot(local,local);
         if (r2 > 1.0) discard;
 #ifdef GL_ES
-        // One antialiased point per free particle, with no geometry
-        // change at close range. The color follows the mineral and light.
+        // Powder and unresolved mineral grains remain tiny and soft-edged.
         float coverage=dust>.5 ? (1.-r2)*(1.-r2) : 1.-smoothstep(.34,1.,r2);
         float glint=dust>.5 ? 1. : .94+.16*max(0.,dot(normal,normalize(vec3(-.73,.67,.40))));
         float a=tint.a*coverage;

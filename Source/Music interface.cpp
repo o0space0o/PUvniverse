@@ -16,7 +16,7 @@ namespace star
     // Advances the procedural electron clock once per rendered frame. Form
     // parameters use slow envelopes (attack about 0.35 s, release about 0.65 s)
     // so transients swell the cloud instead of snapping it, and the beat decays
-    // continuously across onsets. Mirrors Web/Public/Music.js orbitFrame.
+    // continuously across onsets. Mirrors Shared/Observatory/Music.js orbitFrame.
     void ElectronMotion::Advance(float delta,const Music& music_,bool particleMotion_,const Settings& s)
     {
         const auto& bands = music_.Bands();

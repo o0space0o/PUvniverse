@@ -2,7 +2,9 @@
 
 [Get PUvniverse](README.md#get-puvniverse) · [Flight and menus](#finding-a-control) · [Games](#inspecting-asteroids) · [Settings](#transferring-settings) · [Music](#music-and-the-electron) · [Music packs](#adding-a-music-pack) · [Video](#recording-a-music-video) · [Chillzone](#chillzone)
 
-The Windows app and [browser observatory](https://o0space0o.app/) open with a 14-second flight through the Big Bang. The moving point of light can linger while PUvniverse prepares the menus, environment and asteroid particles. This extra loading time varies by device. The controls become available when the particles settle. With reduced motion enabled, the environment appears gradually and starts paused. Press **P** to begin flying.
+The Windows app and [browser observatory](https://o0space0o.app/) open with a 14-second flight through the Big Bang. The moving point of light can linger while PUvniverse prepares the menus and environment. This extra loading time varies by device. The controls become available when the particles settle. With reduced motion enabled, the environment appears gradually and starts paused. Press **P** to begin flying.
+
+On Windows Dev Kit 2023, the app loads Games, Chillzone and the Guide panel when you first open them. The first visit can take a little longer. During a video or preview export, live flight pauses and resumes automatically when the export ends. The saved video keeps its full frame rate and resolution.
 
 > **Hardware and stability**
 > Bugs may remain because testing covered a limited range of graphics hardware, drivers and display settings. If something goes wrong, [report it on GitHub](https://github.com/o0space0o/PUvniverse/issues) with your device, Windows or browser version, and the steps that triggered it.
@@ -53,16 +55,17 @@ The minimum workspace is 960 × 640. Windows limits how small you can resize the
 
 | Where | What to try |
 | --- | --- |
-| Left menu | **Auto flight** starts enabled at **10 u/s**. Press **F** to toggle it or **P** to pause motion. Adjust **Flight speed** from 4 to 160 u/s and **Field of view** from 0% (80°) to 100% (120°). Press **R** to return to the starting view. **Binary star** or **Black hole** turns the camera smoothly toward the selected system once and keeps the current flight mode. Drag to take over mid-turn. |
+| Left menu | **Auto flight** starts on. It uses 1.3× the selected speed, reaching 13 u/s at the default 10 u/s setting. Press **F** to toggle it or **P** to pause motion. Adjust **Flight speed** from 4 to 160 u/s and **Field of view** from 80% to 120%, with 100% as the default. Press **R** to return to the starting view. **Binary star** or **Black hole** turns the camera smoothly toward the selected system once and keeps the current flight mode. Drag to take over mid-turn. |
+| Free flight | Auto flight first turns to show the formations behind you. Later turns favor directions you haven’t seen recently. Drag to take over. The camera holds your new heading for nine seconds before starting its next turn. With reduced motion enabled, auto flight stays straight. |
 | Camera | Set motion speed, overlay opacity (20–80%), drag sensitivity, boost and portal motion. Zero portal motion makes page changes instant. Choose **Shortcuts** for the flight keys. |
 | In space | Drag to look. Use **W A S D** or the arrow keys to travel, **E** and **Q** to move toward the top and bottom of your view, and **Shift** to boost. During manual flight, release the keys to coast. Thrust the other way to slow down. Hold **S** during auto flight to brake. With the environment in focus, **Tab** hides or reveals the interface and **F11** toggles full screen. |
 | Right menu | The browser offers **Low** (default), **Medium**, **High** and **Astronomical**. Windows offers **Medium** (default), **High**, **Ultra** and **Astronomical**. **Volumetric density** and **Star richness** start at 1.00×. Change them independently to adjust how much gas and starlight you see. **F12** or **Generate 4K image** saves a 3840 × 2160 PNG without the controls. Windows saves it in `Pictures\PUvniverse`. Your browser downloads it. |
 | Graphics memory | Each preset uses a fixed particle budget. The app can cap live detail when available memory is limited. 4K captures use the selected particle budget. Older settings saved with Adaptive or Browser import at the default level for your platform. |
-| Colors | Adaptive mixes soft colors across nearby wisps, even at rest. Each region keeps a dominant tint that changes as you fly. Other presets include Nursery, Verdant, Ember, Deep blue, Glacier and Violet. Edit the cool, pale, warm and accent colors using the wheel, brightness and six-digit hex. Region tint varies the custom colors during flight. Keep saves a checkpoint while the panel is open. Cancel restores that checkpoint or the starting colors. Reset returns to Adaptive. Export and Import move the four custom colors between Windows and the browser in a `.puvcolors` file. |
-| Stars | **Starlight** has **Twinkle** and the color controls. **Colored stars** starts at **10%**. It sets the share of stars that cycle through the full hue range, including binary pairs. **Color intensity** controls saturation. **Blue balance** favors blue while keeping every hue available. Set **Colored stars** to zero for natural star colors. Open **Motion** for **Shooting stars**, **Trail length** and **Flyby boost**. |
-| Clouds | Dark dust starts at 0.00 for a light veil. Try blue scattering to bring out the wisps. Change cloud motion, fine filament contrast and how much light the dust absorbs. **Dark dust** is a signed offset from `-0.10` to `+0.10` in `0.01` steps around the standard amount (`0.00`). |
-| Optics | **Exposure** starts at **+0.65 EV**. Lower it to dim the scene. You can also adjust bloom, flare strength, diffraction length, warm halation, grain, sharpening and vignette. Open **Scope** to change the observing band. |
-| Universe | Region variation adjusts color changes during travel. Set black hole and binary star abundance, then choose **New environment** to generate an environment with those rates. **Save environment** stores the current seeds and object rates on this device. **Load environment** brings that environment back. |
+| Colors | **Adaptive** gives each formation a local tint. Turn back during flight to see the same colors from another angle. Other presets include Nursery, Verdant, Ember, Deep blue, Glacier and Violet. Edit the cool, pale, warm and accent colors using the wheel, brightness and six-digit hex. **Region tint** lets custom colors vary across formations. Keep saves a checkpoint while the panel is open. Cancel restores that checkpoint or the starting colors. Reset returns to Adaptive. Export and Import move the four custom colors between Windows and the browser in a `.puvcolors` file. |
+| Stars | **Starlight** has **Twinkle** and the color controls. **Colored stars** starts at **0%** so the initial colors reflect stellar temperature and intervening dust. It sets the share of stars that cycle through the full hue range, including binary pairs. **Color intensity** controls saturation. **Blue balance** favors blue while keeping every hue available. Open **Motion** for **Shooting stars**, **Trail length** and **Flyby boost**. |
+| Clouds | Follow a bright strand toward a nearby star and fly through the veil of gas. Try blue scattering to bring out the wisps. Change cloud motion, fine filament contrast and how much light the dust absorbs. **Dark dust** is a signed offset from `-0.10` to `+0.10` in `0.01` steps around the standard amount (`0.00`). |
+| Optics | **Exposure** starts at **+0.65 EV**. Lower it to dim the scene. You can also adjust bloom, flare strength, diffraction length, warm halation, grain, sharpening and vignette. **Halation** works even with bloom turned down to zero. Open **Scope** to change the observing band. |
+| Universe | **Region variation** adjusts the color differences between formations. Set black hole and binary star abundance, then choose **New environment** to generate an environment with those rates. **Save environment** stores the current seeds and object rates on this device. **Load environment** brings that environment back. |
 
 ### Switching quality during flight
 
@@ -82,7 +85,7 @@ Open **Clouds → Distance** in the right menu. Each slider starts at **1.00×**
 | --- | --- |
 | Milky Way | Adjust the entire band of starlight around you. Set it to zero to hide the band and its core. |
 | Core brightness | Change the luminous center while keeping the outer band. Turn toward the brightest part of the band to see this change. |
-| Distant clouds | Adjust the layers of gas and dust beyond the nearby wisps. Set this to zero to isolate the Milky Way against the original environment. |
+| Distant clouds | Adjust the deeper gas and dust that mix with the nearby wisps and stars. Set this to zero to isolate the Milky Way against the original environment. |
 
 **Clouds → Gas → Cloud motion** sets the speed of nearby currents, the slower folds inside distant clouds and the flow toward a black hole. At **0.00×** these currents stop. Moving black holes and orbiting stars can still disturb the surrounding gas. Press **P** to freeze the whole scene.
 
@@ -94,7 +97,7 @@ Turn both **Milky Way** and **Distant clouds** down to zero for the original vie
 
 Under **Stars → Motion**, both **Shooting stars** and **Flyby boost** read **0%** at their defaults. The signed percentage shows how far you’ve moved the slider from the center. Small changes near the middle give fine control. Move either slider fully left for **Off**. **Restore defaults** centers both sliders.
 
-Move **Shooting stars** left for fewer streaks or right for more. Each ordinary shooting star travels for about 0.3 to 0.7 seconds. Its colored trail follows the tip into the same point in space. **Trail length** controls the length of the wake.
+Move **Shooting stars** left for fewer streaks or right for more. Each ordinary shooting star travels for about 0.3 to 0.7 seconds. Its colored trail widens and cools behind the bright tip. Watch for small fragments on rare bright passes. **Trail length** controls the length of the wake.
 
 Once a shooting star launches, it follows its path through the environment. Turning the camera can take it out of view. **Motion speed** changes the pace of the shower along with the rest of the environment. Press **Tab** to watch without the menus.
 
@@ -220,7 +223,7 @@ You can also download the ZIP files directly from GitHub. The four packs contain
 The fourth pack, [Friends · ZIP](https://github.com/o0space0o/PUvniverse/releases/download/music-2026.12/Friends.zip), contains one track, *Tony*.
 
 1. Download the ZIP you want and extract it into a folder you want to keep. In Windows, right-click the ZIP and choose **Extract All**.
-2. Open **Music → Manage → Add track** in PUvniverse. **Import** opens a saved playlist file instead.
+2. Open **Music → Manage → Add track** in PUvniverse. **Import** opens a saved playlist file. On Windows, you can keep flying while tracks load. Press **Esc** or choose **Cancel import** to stop the pending import.
 3. Select the extracted MP3 files. You can select several at once. If the seven starting songs are still in your queue, skip tracks 6–8 of *22.12.26* and tracks 4–7 of *23.12.26* to avoid duplicates.
 4. Open **Queue** to check the track order. Use **Up** and **Down** in the toolbar beneath the list to move the current track. Return to **Manage**, enter a playlist name and choose **Save**. Reopen it later in **Music → Saved**.
 

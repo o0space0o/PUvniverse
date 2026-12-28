@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import bundledAlbums from "./Public/Shared/Albums.js";
-import { readCatalog } from "./Public/Catalog.js";
+import bundledAlbums from "./Build/Shared/Albums.js";
+import { readCatalog } from "./Build/Catalog.js";
 
 const desktopOrigin = "https://chillzone.puvniverse.invalid";
 const roomLimit = 64;

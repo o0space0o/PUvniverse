@@ -26,7 +26,7 @@ namespace star
 
         bool MovieTargets(Graphics& graphics, std::wstring& error);
         void MovieFrame(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe,
-            float time, const std::array<float,16>* electron);
+            float time, const std::array<float,16>* electron, bool still = false);
 
         static bool SavePng(const std::wstring& path, uint8_t* pixels, uint32_t width, uint32_t height,
             uint32_t sourcePitch, std::wstring& error);
@@ -69,17 +69,17 @@ namespace star
             int32_t flowInfo[4], seedWindow[4];
             float flowSource[flowSlots][4], flowCenter[flowSlots][4];
             float flowPole[flowSlots][4], flowGrid[flowSlots][4], flowAxis[flowSlots][4];
-            float detailLight[4];
+            float detailLight[4], gasSize[4];
         };
 
         struct alignas(16) PostConstants
         {
             float target[4];
-            float volumeTarget[4];
             float postParams[4];
             float extras[4];
             HoleField holes;
             float holeBlur[4];
+            float holeFocus[4];
             float grade[4];
             float electron[16];
         };
@@ -106,7 +106,9 @@ namespace star
             uint32_t height = 0;
             Target2D stars;
             Target2D volume;
+            Target2D columns;
             Target2D scene;
+            Target2D exposure;
             Target2D holeA;
             Target2D holeB;
             std::array<Target2D, 5> bloomDown;
@@ -127,9 +129,12 @@ namespace star
         int BuildFrameConstants(const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
                                 float pixelScale, uint32_t viewportWidth, uint32_t viewportHeight,
                                 FrameConstants& constants, HoleField& field) const;
+        enum class Exposure { single, first, second };
         void RenderScene(Graphics& graphics, const Settings& settings, const Camera& camera, Universe& universe, float universeTime,
             SceneTargets& targets, uint32_t outputWidth, uint32_t outputHeight, ID3D11RenderTargetView* finalRtv,
-            const float* detail = nullptr);
+            const float* detail = nullptr, Exposure exposure = Exposure::single);
+        void FinishScene(Graphics& graphics, const SceneTargets& targets, const PostConstants& post,
+                         ID3D11RenderTargetView* finalRtv);
         void UpdateConstantBuffer(ID3D11Buffer* buffer, const void* data, size_t size);
 
         Graphics* graphics_ = nullptr;
@@ -149,6 +154,9 @@ namespace star
         Microsoft::WRL::ComPtr<ID3D11Buffer> postBuffer_;
         Microsoft::WRL::ComPtr<ID3D11Buffer> bloomBuffer_;
 
+        FrameConstants pausedFrame_{};
+        HoleField pausedHoles_{};
+        bool pausedLight_ = false;
         SceneTargets windowTargets_;
         bool windowTargetsValid_ = false;
     };

@@ -40,24 +40,44 @@ float3 MeteorSample(float2 local, float3 color, float3 shape, float4 wake, float
     // Interpolate the depth ratio along this short wake for emission time.
     float delay = wake.z * projectedFraction / lerp(projection.y, 1.0, projectedFraction);
     float pastEmission = MeteorEnvelope((wake.y - delay) / wake.w);
-    float cooling = exp(-delay / (0.022 + 0.090 * wake.x));
+    float elapsed = delay / (0.022 + 0.090 * wake.x);
+    float cooling = exp(-elapsed);
     float taper = 1.0 - smoothstep(0.25, 1.0, s);
     float trail = pastEmission * cooling * taper * smoothstep(-width, width, along);
-    float head = MeteorEnvelope(wake.y / wake.w)
+    float life = wake.y / wake.w;
+    float head = MeteorEnvelope(life)
         * exp(-0.5 * along * along / (1.15 * width * width + 0.08333333));
 
-    // Integrate the narrow profile over a sensor pixel to keep it visible
-    // while it moves across pixel boundaries.
-    float sigma = width * lerp(1.0, 0.56, s);
+    // Conserve energy across the spreading wake and integrate the narrow
+    // profile over a sensor pixel as it crosses subpixel boundaries.
+    float dispersed = smoothstep(0.0, 1.15, elapsed);
+    float sigma = width * (1.0 + 1.05 * dispersed);
     float inverseSpread = rsqrt(sigma * sigma + 0.08333333);
     float across = local.y * inverseSpread;
-    float filament = sigma * inverseSpread * exp(-0.5 * across * across);
-    // A small hot center sits inside a colored wake. Adding white to the
-    // entire streak washed out the emission lines after tone mapping.
-    float3 hot = lerp(color, float3(1.0, 0.97, 0.93), 0.18 * wake.x);
+    float filament = width * inverseSpread * exp(-0.5 * across * across);
+    float3 hot = lerp(color, float3(1.0, 0.97, 0.93), 0.66 + 0.25 * wake.x);
+    float3 lines = lerp(hot, color, smoothstep(0.0, 0.16, elapsed));
+    float3 light = filament * (lines * trail * 1.20 + hot * head * (1.0 + wake.x));
+
+    // Only the most energetic fireballs shed bright fragments. Their lag
+    // and lateral separation grow from the same point during the flash.
+    if (wake.x > 0.64)
+    {
+        float split = smoothstep(0.28, 0.79, life);
+        float sparks = smoothstep(0.64, 0.80, wake.x) * smoothstep(0.0, 0.14, split)
+                     * (1.0 - smoothstep(0.38, 1.0, split)) * smoothstep(4.0, 14.0, shape.z / width);
+        float side = color.g > color.r ? 1.0 : -1.0;
+        float2 delta = float2(along, local.y * side);
+        float2 first = delta - split * float2(0.32 * shape.z, 5.2 * width);
+        float2 second = delta - split * float2(0.55 * shape.z, -3.8 * width);
+        float variance = 0.40 * width * width + 0.08333333;
+        float2 power = exp(-0.5 * float2(dot(first, first), dot(second, second)) / variance);
+        light += hot * sparks * dot(power, float2(0.42, 0.24)) * (0.40 * width * width / variance);
+    }
+
     // Let the camera supply the only glow. Roll off intense flashes before
     // bloom spreads them, keeping the dim end of the wake and its hue intact.
-    float3 light = shape.x * filament * (color * trail * 1.20 + hot * head * (1.0 + wake.x));
+    light *= shape.x;
     float peak = max(light.r, max(light.g, light.b));
     float excess = max(peak - 1.0, 0.0);
     return edge * light * (1.0 - (excess / max(peak, 1.0)) * (excess / (1.45 + excess)));
@@ -184,7 +204,7 @@ void SetMeteorVertex(uint vertexId, uint slot, inout StarVaryings o)
 
     float pixel = quality.z;
     float width = pixel * (0.26 + 0.095 * body.y + 0.085 * fireball);
-    float pad = 5.0 * width + 1.5;
+    float pad = 6.5 * width + 1.5;
     float2 projection = float2(camUp.w / camRight.w, camUp.w);
     float headDepth = worldRange + dot(head, camForward.xyz);
     if (headDepth <= camForward.w) return;
@@ -361,7 +381,7 @@ void SetEncounterVertex(uint vertexId, uint index, inout StarVaryings o)
     float curve = dot(halfDelta, acrossAxis) / max(0.6, 4.0 * fraction * (1.0 - fraction));
     curve = clamp(curve, -0.28 * len, 0.28 * len);
     float width = lerp(0.185, 0.25, material.y) * pixel;
-    float pad = 3.5 * width + 1.5;
+    float pad = 6.5 * width + 1.5;
     float along = (vertexId & 1u) != 0u ? len + pad : -pad;
     float across = (vertexId & 2u) != 0u ? pad + max(curve, 0.0) : -pad + min(curve, 0.0);
     float2 offset = alongAxis * along + acrossAxis * across;

@@ -234,7 +234,6 @@ namespace star
         BOOL animation = TRUE;
         if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animation, 0))
             particleMotion_ = animation != FALSE;
-        asteroid_.rotating = particleMotion_;
         graphics_ = &graphics;
         music_.Catalog(musicPacks_.Playlist(),true);
         cachedTarget_ = nullptr;
@@ -457,10 +456,6 @@ namespace star
         {
             if (Contains(it->rect, x, y)) return it->id;
         }
-        if (asteroid_.open && asteroid_.shown && !menuPhase_ && asteroid_.travel>=1 &&
-            asteroid_.page && asteroid_.query.empty() &&
-            !quick_ && asteroid_.stage.right > asteroid_.stage.left && Contains(asteroid_.stage,x,y))
-            return kAsteroidDrag;
         return 0;
     }
 
@@ -494,17 +489,16 @@ namespace star
         }
     }
 
-    void Interface::Draw(Graphics& graphics, Settings& settings, const UiFrame& frame, float deltaTime)
+    bool Interface::Draw(Graphics& graphics, Settings& settings, const UiFrame& frame, float deltaTime, std::wstring& error)
     {
-        ID2D1RenderTarget* rt = graphics.D2DTarget();
-        if (!rt) return;
-        ClearTargetCacheIfNeeded(rt);
         if(movie_.worker.valid() && movie_.worker.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             auto result=movie_.worker.get();
             movie_.completed=movie_.total=0;
             ShowToast(result.empty()?L"MP4 saved":result,result.empty());
         }
-        if (!recordingScene_ && !capturedId_ && !Guiding() && navigation_[0].elapsed>=1.f &&
+        const bool updateLibrary=!recordingScene_ && !capturedId_ && !Guiding() && navigation_[0].elapsed>=1.f;
+        if (updateLibrary && music_.Importing()) FinishMusicImport();
+        if (updateLibrary && !music_.Importing() &&
             (waitingForCatalog_ || musicPacks_.Syncing())) {
             const bool changed=musicPacks_.PollCatalog();
             if (!musicPacks_.Syncing()) {
@@ -533,18 +527,41 @@ namespace star
             else ShowToast(pack.message,pack.success);
         }
         buttonStep_ = std::clamp(deltaTime, 0.f, .05f);
-        if (Inspecting()) UpdateInspection(settings, deltaTime);
         BeginFrame(frame, settings);
         aimTime_=std::max(0.f,aimTime_-deltaTime);
         if (clip_.Active()) clip_.Tick(*this);
         if (!recordingScene_) music_.Update(deltaTime, !settings.hideInterface && particleMotion_, capturedId_ == kIdMusicSeek);
+        if (particleMotion_) particleTime_ = std::fmod(particleTime_ + deltaTime, 4096.0f);
         if (gamesPlaying_ || gamesOpacity_ <= 0.f) {
             // The game draws its own HUD over the live scene. Keep the native clocks running.
             orbit_.Advance(deltaTime,music_,particleMotion_,settings);
-            if (particleMotion_) particleTime_ = std::fmod(particleTime_ + deltaTime, 4096.0f);
-            return;
+            return true;
         }
 
+        HRESULT hr = Paint(graphics, settings, frame, deltaTime);
+        if (hr == D2DERR_RECREATE_TARGET) {
+            // Repeat only the paint pass. The scene, song and recording clocks
+            // have already advanced for this frame.
+            ReleaseTarget();
+            if (!graphics.CreateD2DTarget(error)) return false;
+            BeginFrame(frame, settings);
+            buttonStep_ = 0.f;
+            hr = Paint(graphics, settings, frame, 0.f);
+        }
+        if (FAILED(hr)) {
+            wchar_t message[96];
+            swprintf_s(message, L"Could not draw the interface (0x%08X).", unsigned(hr));
+            error = message;
+            return false;
+        }
+        return true;
+    }
+
+    HRESULT Interface::Paint(Graphics& graphics, Settings& settings, const UiFrame& frame, float deltaTime)
+    {
+        ID2D1RenderTarget* rt = graphics.D2DTarget();
+        if (!rt) return E_UNEXPECTED;
+        ClearTargetCacheIfNeeded(rt);
         rt->BeginDraw();
         rt->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
         rt->SetTransform(D2D1::Matrix3x2F::Scale(dpiScale_, dpiScale_));
@@ -556,8 +573,6 @@ namespace star
         {
             wantRoom_ = showingRoom_ = false;
             menuPhase_ = gamesOverlay_ ? 1.f : 0.f;
-            asteroid_.shown = asteroid_.open;
-            asteroid_.transferring = false;
             controlOrbit_.age = kControlOrbitDuration;
             chillzone_.Close();
         }
@@ -575,12 +590,11 @@ namespace star
             const float pace = settings.portalSpeed;
             const float step = particleMotion_ && pace>0 ?
                 std::min(kMaxDeckStep, deltaTime * pace / .44f) : 1.f;
-            const bool departing = !Guiding() && (gamesOverlay_ || wantRoom_ != showingRoom_ || asteroid_.open != asteroid_.shown);
+            const bool departing = !Guiding() && (gamesOverlay_ || wantRoom_ != showingRoom_);
             if (departing && !(gamesOverlay_ && menuPhase_ >= 1.f)) {
                 menuPhase_ = std::min(1.f, menuPhase_ + step);
                 if (menuPhase_ >= 1.f) {
                     showingRoom_ = wantRoom_;
-                    asteroid_.shown = asteroid_.open;
                     if (!gamesOverlay_ && (!particleMotion_ || !pace)) menuPhase_ = 0;
                     if (!showingRoom_) chillzone_.Close();
                 }
@@ -611,53 +625,41 @@ namespace star
                 }
             } else if (!folded && (!Guiding() || tour[tourStep_].page>=ColorsPage)) {
                 const size_t count=widgets_.size();
-                if (asteroid_.shown && !Guiding()) DrawInspection(rt,menu,settings,deltaTime);
-                else DrawPage(graphics,rt,settings,frame,deltaTime,1,menu);
+                DrawPage(graphics,rt,settings,frame,deltaTime,1,menu);
                 if (menuPhase_>0 && (departing || menuPhase_>step)) widgets_.resize(count);
             }
             if (!departing && !waiting) menuPhase_ = std::max(0.f, menuPhase_ - step);
             if (!Guiding() && !folded && menuPhase_>0 && !waiting) {
-                const auto* icon=FindWidget(asteroid_.transferring?kIdMiniGames:showingRoom_?kIdChillzone:kIdUniverse);
+                const auto* icon=FindWidget(showingRoom_?kIdChillzone:kIdUniverse);
                 const auto bounds=showingRoom_?panel.Bounds():docks_[1].bounds;
                 const float anchor=icon ? (icon->rect.left+icon->rect.right)*.5f : (bounds.left+bounds.right)*.5f;
                 menu.portals[1]=menu.portals[2]={};
                 menu.pages[1]={};
-                if (asteroid_.transferring) {
-                    auto& field=menu.portals[1];
-                    field.bounds=bounds;
+                menu.bounds=bounds;
+                menu.icon={anchor,32};
+                menu.progress=menuPhase_;
+                menu.chillzone=showingRoom_;
+                // A detached camera grid travels to the same icon without
+                // sweeping the empty space or the flight deck into it.
+                const auto area=panel.GridBounds();
+                if (grid && area.right>area.left && area.bottom>area.top) {
+                    auto& field=menu.portals[2];
+                    field.bounds=area;
                     field.well=anchor;
                     field.wellY=32;
-                    field.phase=departing ? menuPhase_ : -menuPhase_;
-                    field.direction=1;
-                } else {
-                    menu.bounds=bounds;
-                    menu.icon={anchor,32};
-                    menu.progress=menuPhase_;
-                    menu.chillzone=showingRoom_;
-                    // A detached camera grid travels to the same icon without
-                    // sweeping the empty space or the flight deck into it.
-                    const auto area=panel.GridBounds();
-                    if (grid && area.right>area.left && area.bottom>area.top) {
-                        auto& field=menu.portals[2];
-                        field.bounds=area;
-                        field.well=anchor;
-                        field.wellY=32;
-                        field.phase=menuPhase_;
-                        field.direction=.5f;
-                        std::fill_n(menu.fixedViews,12,D2D1_RECT_F{});
-                    }
+                    field.phase=menuPhase_;
+                    field.direction=.5f;
+                    std::fill_n(menu.fixedViews,12,D2D1_RECT_F{});
                 }
             }
-            if (!gamesOverlay_ && !menuPhase_) asteroid_.transferring=false;
             orbit_.Advance(deltaTime,music_,particleMotion_,settings);
             electron=DrawMusic(rt,deltaTime);
             if (recordingScene_ && !movie_.electron) electron={};
         }
-        if (asteroid_.shown && !Guiding()) DrawAsteroid(menu,rt,settings.hideInterface);
         if (Guiding()) {
             DrawGuide(graphics,rt,settings,deltaTime);
             GuideTravel(menu,demoRoom_>=-1);
-        } else if (!Inspecting() && !viewer && !settings.hideInterface && menuPhase_==0) GuideTravel(menu,showingRoom_);
+        } else if (!viewer && !settings.hideInterface && menuPhase_==0) GuideTravel(menu,showingRoom_);
         if (!viewer) DrawControlOrbit(rt,deltaTime);
         if (!recordingScene_ && !viewer) {
             DrawToast(rt,deltaTime,settings);
@@ -668,22 +670,16 @@ namespace star
                 StrokeRounded(rt,Inset(active->rect,1,1),8,Rgba(kCyan,.85f),1.3f);
         }
 
-        if (chillzone_.Permission() != Chillzone::Device::none) DrawPermission(rt);
+        if (chillzone_.Permission() != Chillzone::Device::none) DrawPermission(rt,settings.overlayOpacity);
         else {
             permissionDown_ = permissionHot_ = -1;
             permissionFocus_ = 0;
         }
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
         const HRESULT hr = rt->EndDraw();
-        if (hr == D2DERR_RECREATE_TARGET)
-        {
-            ReleaseTarget();
-        }
         if (SUCCEEDED(hr))
-        {
-            if (particleMotion_) particleTime_ = std::fmod(particleTime_ + deltaTime, 4096.0f);
             graphics.DrawParticleInterface(dpiScale_, particleTime_, menu, electron, orbit_.electronFrame_, gamesOpacity_);
-        }
+        return hr;
     }
 
     Settings Interface::GuideDefaults(const Settings& live) const
@@ -905,10 +901,9 @@ namespace star
     {
         const auto& step=tour[tourStep_];
         const float x=step.page>=ColorsPage?GutterX()+16:viewWidth_-GutterX()-350;
-        const float y=GutterY()+64,alpha=std::min(.99f,s.overlayOpacity+.4f);
+        const float y=GutterY()+64,alpha=s.overlayOpacity;
         const auto box=D2D1::RectF(x,y,x+334,y+(recordingScene_?120:164));
-        FillRounded(rt,box,16,Rgba(0x071426,alpha));
-        Smoke(rt,box,.44f,143);
+        Glass(rt,box,alpha,143,0x071426,16);
         StrokeRounded(rt,box,16,Rgba(0x92e9ff,.43f));
         auto title=std::wstring(step.name)+L"   ·   "+std::to_wstring(tourStep_+1)+L" / "+std::to_wstring(tour.size());
         DrawText(rt,title.c_str(),toastFormat_.Get(),{x+15,y+11,x+319,y+35},kCyan);
@@ -1005,7 +1000,7 @@ namespace star
         if (Picking() || gamesPlaying_) return false;
         // Download and audio initialization can block the requested action.
         // Silent catalogue refreshes and ongoing recording have their own UI.
-        if (musicPacks_.Busy() || music_.Buffering() || clip_.PreparingAudio() ||
+        if (music_.Importing() || musicPacks_.Busy() || music_.Buffering() || clip_.PreparingAudio() ||
             (movie_.worker.valid() && !movie_.completed.load() && !movie_.cancel.load())) return true;
         if (lessonReady_ || gamesOverlay_) return false;
         return Guiding() ? demoRoom_ >= -1 && !lesson_.Failed() :
@@ -1015,7 +1010,6 @@ namespace star
     bool Interface::WantsHandCursor() const
     {
         if (Picking()) return permissionHot_ >= 0;
-        if (hotId_ == kAsteroidDrag && asteroid_.ImpactActive()) return false;
         return capturedId_ != 0 || hotId_ != 0;
     }
 
@@ -1023,9 +1017,6 @@ namespace star
     {
         if (capturedId_ != 0) return true;
         if (HitTestWidget(x, y) != 0) return true;
-        // A fading model still occupies its stage. A press here during portal
-        // travel must not start a camera drag underneath the model.
-        if (asteroid_.shown && asteroid_.stage.right>asteroid_.stage.left && Contains(asteroid_.stage,x,y)) return true;
         for (const D2D1_RECT_F& rect : chromeRects_)
         {
             if (Contains(rect, x, y)) return true;
@@ -1277,14 +1268,14 @@ namespace star
             const auto rect = titleRect(controlsRight - offset - 54.0f, controlsRight - offset);
             AddWidget(id, WidgetType::button, D2D1::RectF(rect.left, rect.top - 4.0f, rect.right, rect.bottom));
             const float hover = drawContour(id, rect);
-            DrawText(rt, label, tooltipFormat_.Get(), rect, hover > 0.5f ? kInk : kInkSoft, 0.95f);
+            DrawText(rt, label, keyFormat_.Get(), rect, hover > 0.5f ? kInk : kInkSoft, 0.95f);
             markHot(id, rect, tooltip);
         };
         drawLink(kIdGuide, 574.0f,L"Guide",L"Take the guided tour");
         drawLink(kIdGitHub, 515.0f, L"GitHub", L"Windows app on GitHub");
         drawLink(kIdSupport, 456.0f, L"Support", L"Email support");
         const auto storeStatus = titleRect(controlsRight - 445.0f, controlsRight - 370.0f);
-        DrawText(rt, L"Store", tooltipFormat_.Get(), storeStatus, kInkSoft, 0.95f);
+        DrawText(rt, L"Store", keyFormat_.Get(), storeStatus, kInkSoft, 0.95f);
         const D2D1_RECT_F eyeRect = titleRect(controlsRight - 186.0f, controlsRight - 150.0f);
         const D2D1_RECT_F stillRect = titleRect(controlsRight - 354.0f, controlsRight - 318.0f);
         rt->FillRectangle(D2D1::RectF(controlsRight - 366.0f, centerY - 9.0f,
@@ -1292,7 +1283,7 @@ namespace star
         {
             const auto games = titleRect(controlsRight - 312.0f, controlsRight - 276.0f);
             AddWidget(kIdMiniGames, WidgetType::button, {games.left, games.top-2, games.right, games.bottom});
-            const bool active = gamesLoading_ || gamesOverlay_ || asteroid_.open ||
+            const bool active = gamesLoading_ || gamesOverlay_ ||
                 (Guiding() && tour[tourStep_].effect==Lesson::games);
             const float hover = drawContour(kIdMiniGames, games, active);
             DrawGamepad(rt, controlsRight - 294, centerY,
@@ -1316,7 +1307,7 @@ namespace star
             const auto rect = titleRect(x - 18, x + 18);
             AddWidget(id, WidgetType::button, rect);
             const float hover = drawContour(id, rect);
-            const bool selected = !gamesOverlay_ && !asteroid_.open && (wantRoom_ == room) && !settings.hideInterface;
+            const bool selected = !gamesOverlay_ && (wantRoom_ == room) && !settings.hideInterface;
             const auto color = Rgba(selected ? (room ? kCyan : kViolet) : kInk, selected ? 1 : .76f + .24f * hover);
             const auto pen = Brush(rt, color);
             markHot(id, rect, room ? L"Chillzone" : L"Universe settings");
@@ -1845,7 +1836,7 @@ namespace star
             DrawButtonParticles(rt, shifted, id, hover, opacity);
 
             auto textRect = shifted;
-            const auto glyph = ButtonGlyph(id);
+            const auto glyph = id==410 && music_.Importing() ? MenuGlyph::remove : ButtonGlyph(id);
             const float mid=cy+offsetY;
             if (library && rect.bottom-rect.top>kToolHeight+1.f) {
                 DrawMenuGlyph(rt,glyph,cx,shifted.top+13.f,hover,id,accent);
@@ -1920,17 +1911,16 @@ namespace star
     // -----------------------------------------------------------------------
 
     void Interface::DrawDeck(ID2D1RenderTarget* rt, const Settings& s, MenuTravel& menu,
-        int side, float height, bool games)
+        int side, float height)
     {
         const auto& nav=navigation_[side];
         const float wing=std::clamp(viewWidth_*.5f-480,0.f,36.f);
         const float width=(side?kRightWidth:kLeftWidth)+wing;
         const float curve=33+wing*.75f;
-        const int slots=games?3:side?5:4,first=games?0:side?ColorsPage:CameraPage;
-        const float stride=(width-(games?18:12)-curve)/slots;
-        const auto& query=games?asteroid_.query:nav.query;
-        const int editor=games?4:side;
-        const int page=games?asteroid_.page:nav.page;
+        const int slots=side?5:4,first=side?ColorsPage:CameraPage;
+        const float stride=(width-12-curve)/slots;
+        const auto& query=nav.query;
+        const bool editing=editing_==side;
         auto& dock=docks_[side];
         if(drag_.side==side && GetTickCount64()-drag_.start>=350) drag_.held=true;
         MoveDock(side,width,height);
@@ -1942,27 +1932,26 @@ namespace star
         row.y=y+31;row.stride=stride;
         chromeRects_.push_back(dock.bounds);
         PanelGlass(rt,side,curve-10,s.overlayOpacity);
-        constexpr const wchar_t* labels[]={L"Library",L"Inspect",L"Settings"};
         for(int i=0;i<slots;i++) {
-            const int dest=first+i,id=games ? kGameLibrary+i : portalId+dest;
+            const int dest=first+i,id=portalId+dest;
             float left=row.x+i*stride;
             const auto rect=D2D1::RectF(left,y+8,left+stride,y+72);
-            bool active=page==dest,hot=hotId_==id || keyFocus_==id || (games ? asteroid_.travel<1 && asteroid_.nextPage==dest : nav.elapsed<1 && !nav.level && nav.slot==dest);
+            const bool active=nav.page==dest;
+            const bool hot=hotId_==id || keyFocus_==id || (nav.elapsed<1 && !nav.level && nav.slot==dest);
             if(hot) row.hot=float(i+1);
             if(hot || active) FillRounded(rt,Inset(rect,2,2),10,Rgba(0x5395bb,(active?.21f:.14f)*s.overlayOpacity));
-            DrawText(rt,games?labels[i]:active?L"Return":pageNames[dest],segmentFormat_.Get(),
+            DrawText(rt,active?L"Return":pageNames[dest],segmentFormat_.Get(),
                 {left,y+49,rect.right,y+69},hot||active?kCyan:kInkSoft);
             AddWidget(id,WidgetType::button,rect);
         }
-        if (games) row.hot=10+(row.hot ? row.hot : float(page+1));
         DrawSeparator(rt,l,r,y+76);
         auto field=D2D1::RectF(l,y+87,r-123,y+117);
         FillRounded(rt,field,8,Rgba(0x101A32,s.overlayOpacity));
-        StrokeRounded(rt,field,8,Rgba(editing_==editor?kCyan:0xffffff,editing_==editor?.85f:.13f));
-        AddWidget(games?kGameSearch:600+side*20,WidgetType::button,field);
-        auto hint=editing_==editor?query+L"|":!query.empty()?query:(games?L"Search games":side?L"Search universe":nav.page==MusicPage && nav.leaf[MusicPage]==3?L"Search songs":L"Search flight");
+        StrokeRounded(rt,field,8,Rgba(editing?kCyan:0xffffff,editing?.85f:.13f));
+        AddWidget(600+side*20,WidgetType::button,field);
+        auto hint=editing?query+L"|":!query.empty()?query:(side?L"Search universe":nav.page==MusicPage && nav.leaf[MusicPage]==3?L"Search songs":L"Search flight");
         auto textBounds=Inset(field,9,0);
-        if (editing_==editor && !query.empty()) {
+        if (editing && !query.empty()) {
             // Scroll the text, never the input or grip, to keep the caret in view.
             float w,h;
             MeasureText(*graphics_,hint.c_str(),smallFormat_.Get(),4096,w,h);
@@ -1970,7 +1959,7 @@ namespace star
             textBounds.left=std::min(textBounds.left,textBounds.right-w-1);
             DrawText(rt,hint.c_str(),smallFormat_.Get(),textBounds,kCyan);
             rt->PopAxisAlignedClip();
-        } else DrawText(rt,hint.c_str(),smallFormat_.Get(),textBounds,editing_==editor?kCyan:kInkSoft);
+        } else DrawText(rt,hint.c_str(),smallFormat_.Get(),textBounds,editing?kCyan:kInkSoft);
         DrawGrip(rt,side,s.overlayOpacity);
     }
 
@@ -2366,9 +2355,7 @@ namespace star
             return true;
         }
         if (message==WM_KEYDOWN && repeated && (key==VK_RETURN || key==VK_SPACE) &&
-            editing_<0 && !quick_ && (keyFocus_==kIdMiniGames || IsGameControl(keyFocus_))) return true;
-        if (Inspecting() && message==WM_KEYDOWN && editing_<0 && !quick_ && drag_.side<0 &&
-            AsteroidKey(key,repeated,s)) return true;
+            editing_<0 && !quick_ && keyFocus_==kIdMiniGames) return true;
         if (message==WM_KEYDOWN && key==VK_ESCAPE && clip_.Active() && !Guiding()) {
             ToolAction(459,s);return true;
         }
@@ -2378,6 +2365,10 @@ namespace star
            GetKeyState(VK_MENU)>=0 && chillzone_.Key(key)) return true;
         if(message==WM_KEYDOWN && !Guiding()) {
             if(Viewing()) {chillzone_.Key(key);return true;}
+            if (key==VK_ESCAPE && music_.Importing() && editing_<0 && !quick_ && drag_.side<0) {
+                music_.CancelImport();
+                return true;
+            }
             // Holding an arrow must not keep reallocating the two neighboring presets.
             if (repeated && !quick_ && editing_<0 && IsQuality(keyFocus_) && key>=VK_LEFT && key<=VK_DOWN)
                 return true;
@@ -2406,16 +2397,9 @@ namespace star
         if (message==WM_KEYDOWN) return true;
         if (message!=WM_CHAR || editing_<0) return false;
         auto& nav=navigation_[editing_==1];
-        auto& text=editing_<2 ? nav.query : editing_==2 ? hex_ : editing_==4 ? asteroid_.query : listName_;
+        auto& text=editing_<2 ? nav.query : editing_==2 ? hex_ : listName_;
         if (key==VK_ESCAPE || key==VK_RETURN || key==VK_TAB) {
-            if (editing_==4) {
-                if (key==VK_RETURN && !text.empty()) {
-                    // Enter can arrive before another frame has drawn the new query.
-                    for (int i=0; i<int(std::size(gameResults)); ++i)
-                        if (gameResults[i].Matches(text)) {AsteroidAction(kGameResult+i,s);return true;}
-                    return true; // Keep editing an unmatched query.
-                } else text.clear();
-            } else if (editing_<2 && key==VK_RETURN && !text.empty()) {
+            if (editing_<2 && key==VK_RETURN && !text.empty()) {
                 RefreshSearch(editing_);
                 const size_t index = size_t(nav.resultOffset) * 5;
                 if (index >= nav.matches.size() || nav.elapsed < 1.f) return true;
@@ -2432,7 +2416,6 @@ namespace star
             s.palette=Palette::custom;
         }
         if (editing_<2) nav.resultOffset=0;
-        if (editing_==4) asteroid_.CancelImpact();
         return true;
     }
 
@@ -2622,6 +2605,7 @@ namespace star
         const int song = id >= songDownload && !support ? id - songDownload : -1;
         if (album<0 || album>=musicPacks_.Count() || song>=musicPacks_.Tracks(album)) return;
         if (musicPacks_.Busy()) { ShowToast(L"Finish the current download first",false); return; }
+        if (music_.Importing()) { ShowToast(L"Finish the music import first",false); return; }
         const bool local=musicPacks_.Ready(album,song);
         if (!support && local && musicPacks_.InQueue(album,music_,song)) { ShowToast(L"Already in the queue",true); return; }
         if (musicPacks_.Adult(album) && (id!=confirmPack_ || GetTickCount64()>=confirmUntil_)) {
@@ -2775,6 +2759,31 @@ namespace star
         nav.level=3; nav.swapped=false;nav.elapsed=0;
     }
 
+    void Interface::FinishMusicImport()
+    {
+        Music::ImportResult result;
+        if (!music_.FinishImport(result)) return;
+        using Kind=Music::ImportKind;
+        if (result.canceled) { ShowToast(L"Music import canceled",true); return; }
+        if (result.kind==Kind::tracks) {
+            if (result.loaded) listStart_=(music_.Count()-1)/5*5;
+            if (!result.loaded) ShowToast(L"Could not read the selected audio",false);
+            else if (result.loaded<result.requested) ShowToast(L"Some tracks could not be added",false);
+            else ShowToast(result.loaded==1?L"Track added locally":L"Tracks added locally",true);
+        } else if (result.kind==Kind::relink) {
+            if (!result.loaded) ShowToast(L"Select the matching audio file",false);
+        } else if (result.loaded) {
+            listStart_=0;
+            listName_=std::move(result.name);
+            const bool saved=result.kind==Kind::saved;
+            savedName_=saved ? listName_ : L"";
+            auto& nav=navigation_[0];
+            if (saved && nav.page==MusicPage && nav.leaf[MusicPage]==2 && nav.query.empty() && editing_<0)
+                Navigate(0,MusicPage,0);
+            else ShowToast(L"Playlist opened",true);
+        } else ShowToast(L"Could not open this playlist",false);
+    }
+
     void Interface::DrawLibrary(Graphics& g,ID2D1RenderTarget* rt,float opacity,float x,float y,float width,int leaf)
     {
         auto button=[&](int id,const wchar_t* name,int i,int count,float top) {
@@ -2798,7 +2807,7 @@ namespace star
             title(L"Playlist name",y);
             button(420,(listName_+(editing_==3?L"|":L"")).c_str(),0,1,y+28);
             const float tools=y+kPlaylistTools;
-            button(410,L"Add track",0,2,tools); button(411,L"Shuffle",1,2,tools);
+            button(410,music_.Importing()?L"Cancel import":L"Add track",0,2,tools); button(411,L"Shuffle",1,2,tools);
             button(412,L"Save",0,2,tools+kToolStride); button(421,L"Duplicate",1,2,tools+kToolStride);
             button(413,L"Import",0,2,tools+2*kToolStride); button(414,L"Export",1,2,tools+2*kToolStride);
             button(415,L"Restore songs",0,2,tools+3*kToolStride);
@@ -2824,7 +2833,7 @@ namespace star
         }
         const float tools=y+(rows+1)*kQueueStride;
         button(406,L"Up",0,4,tools);button(407,L"Down",1,4,tools);
-        button(408,L"Remove",2,4,tools);button(410,L"Add",3,4,tools);
+        button(408,L"Remove",2,4,tools);button(410,music_.Importing()?L"Cancel":L"Add",3,4,tools);
     }
 
     namespace
@@ -2959,15 +2968,27 @@ namespace star
             return;
         }
         if (id>=350 && id<=352) pendingActions_|=uiActionNewSky<<(id-350);
+        // A batch stages a new queue. Keep playback and navigation live,
+        // but never overwrite another edit or an incoming music pack.
+        if (id==410 && music_.Importing()) return music_.CancelImport();
+        if (music_.Importing() && id>=406 && id<=444 && id!=417 && id!=423)
+            return ShowToast(L"Finish the music import first",false);
+        if (musicPacks_.Busy() && (id==410 || id==413 || (id>=430 && id<435)))
+            return ShowToast(L"Finish the current download first",false);
+        auto startImport=[&](std::vector<std::wstring> paths,Music::ImportKind kind,int pick=-1) {
+            if (music_.StartImport(std::move(paths),kind,pick))
+                ShowToast(L"Importing music · Esc to cancel",true);
+            else ShowToast(L"Could not start the music import",false);
+        };
         if (id>=400 && id<405) {
             int index=listStart_+id-400;
             if(index>=music_.Count()) return;
             auto& entry=music_.At(index);
             if (!entry.remote && entry.path.empty()) {
+                if (music_.Importing() || musicPacks_.Busy()) return ShowToast(L"Finish adding tracks first",false);
                 auto path=ChooseFile(window_,L"Local audio\0*.mp3;*.wav\0",L"mp3");
                 if (path.empty()) return;
-                const LoadingScope loading(window_);
-                if (!music_.AddLocal(path,entry.key) || music_.At(index).path.empty()) {ShowToast(L"Select the matching audio file",false);return;}
+                return startImport({path},Music::ImportKind::relink,index);
             }
             music_.Pick(index);
         }
@@ -2977,15 +2998,9 @@ namespace star
             listStart_=music_.Index()/5*5;
         }
         if (id==410) {
-            const auto paths=ChooseTracks(window_);
+            auto paths=ChooseTracks(window_);
             if(paths.empty()) return;
-            const LoadingScope loading(window_);
-            size_t loaded=0;
-            for(const auto& path:paths) if(music_.AddLocal(path)) ++loaded;
-            if(loaded) listStart_=(music_.Count()-1)/5*5;
-            if(!loaded) ShowToast(L"Could not read the selected audio",false);
-            else if(loaded<paths.size()) ShowToast(L"Some tracks could not be added",false);
-            else ShowToast(loaded==1?L"Track added locally":L"Tracks added locally",true);
+            return startImport(std::move(paths),Music::ImportKind::tracks);
         }
         if(id>=440 && id<445) {
             music_.PlayNext(listStart_+id-440);
@@ -3006,12 +3021,8 @@ namespace star
                 const int n=savedStart_+id-430;
                 if(n>=int(lists_.size())) return;
                 const auto& name=lists_[n];
-                const LoadingScope loading(window_);
-                if(ValidName(name) && music_.LoadList((folder/(name+L".puvlist")).wstring())) {
-                    savedName_=listName_=name;
-                    listStart_=0;
-                    Navigate(0,MusicPage,0);
-                } else ShowToast(L"Could not open this playlist",false);
+                if(ValidName(name)) startImport({(folder/(name+L".puvlist")).wstring()},Music::ImportKind::saved);
+                else ShowToast(L"Could not open this playlist",false);
                 return;
             }
             if(!ValidName(listName_)) {ShowToast(L"Enter a playlist name",false);return;}
@@ -3035,10 +3046,10 @@ namespace star
             if (listName_.empty() || listName_.find_first_of(L"/\\:<>\"|?*")!=std::wstring::npos) listName_=L"My playlist";
             auto path=ChooseFile(window_,playlistFilter,L"puvlist",id==413?nullptr:listName_.c_str());
             if (!path.empty()) {
+                if (id==413) return startImport({path},Music::ImportKind::playlist);
                 const LoadingScope loading(window_);
-                bool ok=id==413 ? music_.LoadList(path):music_.SaveList(path);
-                if (ok && id==413) {savedName_.clear();listName_=std::filesystem::path(path).stem().wstring();listStart_=0;}
-                ShowToast(ok?id==413?L"Playlist opened":L"Playlist saved":L"Check the playlist file",ok);
+                const bool ok=music_.SaveList(path);
+                ShowToast(ok?L"Playlist saved":L"Check the playlist file",ok);
             }
         }
         if (id==415) {music_.Restore(); listStart_=0; savedName_.clear();listName_=L"My playlist";}
@@ -3102,7 +3113,7 @@ namespace star
             FormatNumber(L"%.0f u/s", settings.flightSpeed), GetSliderNormalized(kIdSpeed, settings), false);
         const float fov = GetSliderNormalized(kIdFieldOfView, settings);
         DrawSlider(graphics, rt, settings, kIdFieldOfView, innerX, sliderTop + kSliderRowStride, innerWidth, L"Field of view",
-            FormatNumber(L"%.0f%%", fov * 100.0f), fov, false);
+            FormatNumber(L"%.0f%%", settings.fieldOfView), fov, false);
         DrawTargets(rt,innerX,content.top+230,innerWidth,settings.overlayOpacity);
     }
 
@@ -3226,9 +3237,6 @@ namespace star
         case kIdStars: return Clamp01((settings.starRichness - kStarMin) / (kStarMax - kStarMin));
         case kIdMusicSeek: return music_.Duration() > 0.0f ? Clamp01(music_.Position() / music_.Duration()) : 0.0f;
         case kIdMusicVolume: return music_.Volume();
-        case kGameRotation: return (asteroid_.rotationSpeed-.25f)/1.75f;
-        case kGameZoom: return (asteroid_.zoom-.65f)/.55f;
-        case kGameImpactSpeed: return asteroid_.impactSpeed-.5f;
         default: return 0.0f;
         }
     }
@@ -3252,9 +3260,6 @@ namespace star
         case kIdFieldOfView: settings.fieldOfView = kFovMin + std::round(t * 100.0f) * (kFovMax - kFovMin) / 100.0f; break;
         case kIdDensity: settings.density = kDensityMin + t * (kDensityMax - kDensityMin); break;
         case kIdStars: settings.starRichness = kStarMin + t * (kStarMax - kStarMin); break;
-        case kGameRotation: asteroid_.rotationSpeed = .25f+std::round(175*t)*.01f; break;
-        case kGameZoom: if (!asteroid_.ImpactActive()) asteroid_.zoom = .65f+std::round(55*t)*.01f; break;
-        case kGameImpactSpeed: asteroid_.impactSpeed = .5f+std::round(100*t)*.01f; break;
         default: break;
         }
     }
@@ -3277,8 +3282,7 @@ namespace star
             return;
         }
         SetSliderNormalized(widget.id, finish, settings);
-        if (IsDustSlider(widget.id) || IsFlybySlider(widget.id) ||
-            (widget.id>=kGameRotation && widget.id<=kGameImpactSpeed)) finish = GetSliderNormalized(widget.id, settings);
+        if (IsDustSlider(widget.id) || IsFlybySlider(widget.id)) finish = GetSliderNormalized(widget.id, settings);
         if (std::abs(start - finish) < 0.0001f) return;
         const float y = (widget.rect.top + widget.rect.bottom) * 0.5f;
         const bool warm = widget.id == optionId || widget.id == optionId+2 || widget.id == optionId+3;
@@ -3302,13 +3306,18 @@ namespace star
         }
         if(clip_.SingleLesson()) return;
         if (id==kIdGuide && clip_.Active()) {ShowToast(L"Finish the current export first",false);return;}
-        if (id==kIdMiniGames || IsGameControl(id)) {
-            AsteroidAction(id,settings);
+        if (id==kIdMiniGames) {
+            if (!gamesOverlay_ && !gamesLoading_) {
+                if (!CanOpenGames()) return;
+                settings.hideInterface = false;
+                quick_ = false;
+                editing_ = -1;
+            }
+            pendingActions_ |= uiActionGames;
             return;
         }
         if (id==kIdGuide || id==kIdChillzone || id==kIdUniverse) {
             if (gamesOverlay_ || gamesLoading_) pendingActions_ |= uiActionGames;
-            if (Inspecting()) CloseInspection(id==kIdGuide);
         }
         if (IsQuality(id)) {
             settings.quality = qualityTiers[id - kIdQuality];
@@ -3390,7 +3399,6 @@ namespace star
     void Interface::ActivateToggle(int id, Settings& settings)
     {
         if (id == kIdAutoFlight) settings.autoFlight = !settings.autoFlight;
-        else if (id == kGameAuto) asteroid_.rotating = !asteroid_.rotating;
         else if (id == kIdPause) settings.paused = !settings.paused;
         else if (IsOption(id,&Settings::telescope)) settings.telescope = settings.telescope>=.5f ? 0.f : 1.f;
     }
@@ -3417,13 +3425,12 @@ namespace star
     // -----------------------------------------------------------------------
     // Pointer events
     // -----------------------------------------------------------------------
-    void Interface::DrawPermission(ID2D1RenderTarget* rt)
+    void Interface::DrawPermission(ID2D1RenderTarget* rt,float opacity)
     {
         const bool camera = chillzone_.Permission() == Chillzone::Device::camera;
         const float x = std::round(viewWidth_ * .5f) - 198, y = std::round(viewHeight_ * .5f) - 99;
         const D2D1_RECT_F box{x,y,x+396,y+198};
-        FillRounded(rt,box,22,Rgba(0x071226,.98f));
-        Smoke(rt,box,.44f,143);
+        Glass(rt,box,opacity,143,0x071226,22);
         StrokeRounded(rt,box,22,Rgba(kCyan,.45f));
         DrawBrandMark(rt,x+17,y+14,32);
         DrawText(rt,L"Chillzone",panelTitleFormat_.Get(),{x+54,y+15,x+370,y+45},kCyan);
@@ -3495,7 +3502,7 @@ namespace star
 
     bool Interface::PanelMouse(UINT message, WPARAM keys, LPARAM coordinates)
     {
-        if (quick_ || gamesOverlay_ || Inspecting() || Guiding() || !showingRoom_ || menuPhase_ > 0) return false;
+        if (quick_ || gamesOverlay_ || Guiding() || !showingRoom_ || menuPhase_ > 0) return false;
         if (!chillzone_.Mouse(message, keys, coordinates)) return false;
         OnMouseLeave();
         return true;
@@ -3503,10 +3510,6 @@ namespace star
 
     void Interface::OnMouseMove(float x, float y, Settings& settings)
     {
-        if (capturedId_ == kAsteroidDrag && asteroid_.open && !asteroid_.ImpactActive() && pointX_ != -1000.f) {
-            asteroid_.yaw = std::remainder(asteroid_.yaw + (x-pointX_) * .008f, 2 * std::numbers::pi_v<float>);
-            asteroid_.pitch = std::remainder(asteroid_.pitch + (y-pointY_) * .008f, 2 * std::numbers::pi_v<float>);
-        }
         pointX_ = x;
         pointY_ = y;
         if (drag_.side>=0) {
@@ -3555,17 +3558,12 @@ namespace star
         const int id = HitTestWidget(x, y);
         keyFocus_=0;
         if(Viewing()) return true;
-        if(id==kAsteroidDrag) {
-            if (asteroid_.ImpactActive()) return true;
-            capturedId_=hotId_=id;
-            return true;
-        }
         if(quick_ && (id<quickId || id>=quickId+9)) {quick_=false;return true;}
         if(Guiding() && id!=kIdGuide && (id<650 || id>654) && (id<1 || id>3)) return true;
         if(!Guiding()) for(int side:{0,1}) {
             if(side && showingRoom_) continue;
             const auto& d=docks_[side];
-            const bool settled=side && asteroid_.shown ? asteroid_.travel>=1 : navigation_[side].elapsed>=1;
+            const bool settled=navigation_[side].elapsed>=1;
             if((id==gripId+side || (!id && Contains(d.bounds,x,y) && FindWidget(gripId+side))) && settled){
                 drag_={side,x,y,d.dx,d.dy,0,0,GetTickCount64(),false};
                 capturedId_=gripId+side;
@@ -3597,7 +3595,6 @@ namespace star
         pointY_ = y;
         const int id = capturedId_;
         capturedId_ = 0;
-        if(id==kAsteroidDrag) {hotId_=HitTestWidget(x,y); return true;}
         if(drag_.side>=0) {drag_={};return true;}
         if (id == kIdMusicSeek) music_.Seek(musicScrub_ * music_.Duration());
         if (id == 0) return false;
@@ -3618,10 +3615,6 @@ namespace star
         pointX_ = x;
         pointY_ = y;
         if (!capturedId_) hotId_ = HitTestWidget(x, y);
-        if (hotId_==kAsteroidDrag || capturedId_==kAsteroidDrag) {
-            ZoomAsteroid(float(wheelDelta)/WHEEL_DELTA);
-            return true;
-        }
         const Widget* widget = FindWidget(capturedId_ ? capturedId_ : hotId_);
         if(!widget || !IsDustSlider(widget->id)) dustWheelDelta_ = 0;
         if(quick_) {quick_=false;return true;}

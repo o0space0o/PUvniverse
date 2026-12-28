@@ -64,12 +64,11 @@ namespace star
     public:
         bool Initialize(HWND window, Graphics& graphics, std::wstring& error);
         bool Guiding() const { return beforeTour_.has_value(); }
-        bool Inspecting() const { return asteroid_.open || asteroid_.shown; }
         void EndGuide(Settings&,bool immediate=false);
         void UpdateGuide(Settings&,float dt);
         bool GuidePaused() const { return Guiding() && holdTour_ && !recordingScene_; }
         bool Typing() const { return gamesPlaying_ || Guiding() || editing_>=0 || chillzone_.Typing() || Viewing() || quick_ || drag_.side>=0 || keyFocus_; }
-        bool Viewing() const { return !gamesOverlay_ && !Inspecting() && !Guiding() && showingRoom_ && chillzone_.Viewing(); }
+        bool Viewing() const { return !gamesOverlay_ && !Guiding() && showingRoom_ && chillzone_.Viewing(); }
         bool Picking() const { return chillzone_.Picking(); }
         bool PickerInput(UINT message, WPARAM key, LPARAM coordinates);
         void ParentMoved() { chillzone_.ParentMoved(); }
@@ -105,6 +104,7 @@ namespace star
         void BeginGuideClip(Settings&,const Camera&,const Universe&,double,bool);
         bool ParticleMotionEnabled() const { return particleMotion_; }
         bool ExportActive() const { return movie_.worker.valid() || clip_.Active(); }
+        void StopBackgroundExport() { movie_.cancel = true; }
         void BeginMovie(const Settings&,const Camera&,const Universe&,double,bool,bool);
         bool MusicPlaying() const { return music_.Playing(); }
         void UpdateBackgroundMusic() { music_.Update(0.08f, false); }
@@ -113,7 +113,7 @@ namespace star
         void ReleaseTarget();
         void Shutdown();
 
-        void Draw(Graphics& graphics, Settings& settings, const UiFrame& frame, float deltaTime);
+        [[nodiscard]] bool Draw(Graphics& graphics, Settings& settings, const UiFrame& frame, float deltaTime, std::wstring& error);
 
         void OnMouseMove(float dipX, float dipY, Settings& settings);
         void OnMouseLeave();
@@ -183,55 +183,8 @@ namespace star
         static constexpr int kIdMusicSeek = 66;
         static constexpr int kIdMusicVolume = 67;
 
-        enum AsteroidControl {
-            kAsteroidPrevious = 80, kAsteroidNext, kAsteroidRotate,
-            kAsteroidImpact, kAsteroidReturn, kAsteroidDrag,
-            kGameLibrary, kGameInspect, kGameSettings, kGameSearch,
-            kGameSelect, kGameAuto, kGameRotation, kGameZoom, kGameImpactSpeed,
-            kGameReset, kGameResult = 720
-        };
-        struct GameResult {
-            const wchar_t* name;
-            int page, focus;
-            const wchar_t* alias = L"";
-            bool Matches(const std::wstring& query) const;
-        };
-        static constexpr GameResult gameResults[] = {
-            {L"Library",0,kGameSelect},
-            {L"Shoot the asteroid",1,kAsteroidPrevious,L"Inspect Previous Next Pause Rotate"},
-            {L"Test impact",1,kAsteroidImpact},
-            {L"Auto rotation",2,kGameAuto,L"Settings"},
-            {L"Rotation speed",2,kGameRotation},
-            {L"Zoom",2,kGameZoom},
-            {L"Impact speed",2,kGameImpactSpeed},
-            {L"Reset controls",2,kGameReset}
-        };
-        static constexpr bool IsGameControl(int id) {
-            return (id>=kAsteroidPrevious && id<=kGameReset) ||
-                   (id>=kGameResult && id<kGameResult+int(std::size(gameResults)));
-        }
-        // Inspection is local to the interface. It never replaces the live camera,
-        // saved environment, playback queue or the user's menu positions.
-        struct AsteroidView {
-            bool open = false, shown = false, transferring = false, rotating = true;
-            int model = 0, target = 0, page = 1, nextPage = 1, fromPage = 1, focus = 0;
-            float travel = 1, visibility = 1, impact = -1, rotationSpeed = 1, impactSpeed = 1;
-            float yaw = .32f, pitch = -.16f, zoom = 1;
-            D2D1_RECT_F stage{};
-            std::wstring query;
-            bool pendingImpact = false;
-            bool ImpactActive() const { return pendingImpact || impact >= 0; }
-            void CancelImpact() { pendingImpact = false; impact = -1; }
-        } asteroid_;
         void DrawGamepad(ID2D1RenderTarget*, float x, float y, D2D1_COLOR_F);
-        bool CanInspect();
-        void CloseInspection(bool immediate = false);
-        void AsteroidAction(int id, Settings&);
-        void ZoomAsteroid(float steps);
-        bool AsteroidKey(WPARAM key, bool repeated, Settings&);
-        void UpdateInspection(const Settings&, float delta);
-        void DrawAsteroid(MenuTravel&, ID2D1RenderTarget*, bool hidden);
-        void DrawInspection(ID2D1RenderTarget*, MenuTravel&, const Settings&, float delta);
+        bool CanOpenGames();
 
         static constexpr float kTitleBarHeight = 48.0f;
         static constexpr float kCorner = 16.0f;
@@ -260,10 +213,10 @@ namespace star
         Microsoft::WRL::ComPtr<ID2D1Bitmap> shades_[2];
         void MoveDock(int side, float width, float height, float dx=0,float dy=0,bool resist=false);
         void PanelGlass(ID2D1RenderTarget*,int,float,float);
-        void Smoke(ID2D1RenderTarget*,D2D1_RECT_F,float,float,ID2D1Bitmap* mask=nullptr);
+        void Glass(ID2D1RenderTarget*,D2D1_RECT_F,float opacity,float offset,unsigned color,float radius,ID2D1Bitmap* mask=nullptr);
         void DrawGrip(ID2D1RenderTarget*,int,float);
         void DrawQuick(ID2D1RenderTarget*,const Settings&);
-        void DrawPermission(ID2D1RenderTarget*);
+        void DrawPermission(ID2D1RenderTarget*,float opacity);
         D2D1_RECT_F permissionButtons_[2]{};
         int permissionHot_ = -1, permissionDown_ = -1, permissionFocus_ = 0;
         void RunQuick(int,Settings&);
@@ -315,12 +268,13 @@ namespace star
         void PickColor(float,float,const Widget&,Settings&);
         static constexpr int portalId = 100, optionId = 200;
         bool DrawPage(Graphics&, ID2D1RenderTarget*, const Settings&, const UiFrame&, float, int, MenuTravel&);
-        void DrawDeck(ID2D1RenderTarget*, const Settings&, MenuTravel&, int side, float height, bool games=false);
+        void DrawDeck(ID2D1RenderTarget*, const Settings&, MenuTravel&, int side, float height);
         void DrawTools(Graphics&, ID2D1RenderTarget*, const Settings&, const UiFrame&, float, int, float, float, float);
         void ToolAction(int, Settings&);
         // Layout and widgets
         void ClearTargetCacheIfNeeded(ID2D1RenderTarget* target);
         void BeginFrame(const UiFrame& frame, const Settings& settings);
+        HRESULT Paint(Graphics& graphics, Settings& settings, const UiFrame& frame, float deltaTime);
         void DrawTitleBar(ID2D1RenderTarget* rt, const Settings& settings, float deltaTime);
         void DrawFlightPanel(Graphics& graphics, ID2D1RenderTarget* rt, const Settings& settings, const UiFrame& frame, float deltaTime);
         void DrawFlightGuide(ID2D1RenderTarget* rt, float x, float y, float width, const UiFrame& frame, float opacity);
@@ -359,7 +313,7 @@ namespace star
         void SelectSegment(const Widget& widget, int index, Settings& settings);
         float Animate(int id, float target, float deltaTime);
         enum class MenuGlyph {
-            none, play, pause, note, pulse, plus, up, down, remove, shuffle, save, importFile, exportFile,
+            none, play, note, pulse, plus, up, down, remove, shuffle, save, importFile, exportFile,
             reset, edit, duplicate, folder, back, download, camera, star, wave, target, layers,
             equalizer, queued, confirm, forward
         };
@@ -406,6 +360,7 @@ namespace star
         friend class GuideCapture;
         bool recordingScene_=false, lessonReady_=false, animateLessonChange_=false;
         Music music_;
+        void FinishMusicImport();
         MusicPacks musicPacks_;
         enum VideoControl { showMenus=482, runGuide, previewImages, previewVideos, generatePreviews };
         enum PackControl { packBrowse=500,packDownload=532,packBack=564,songDownload=565,packSupport=596,packFolder };

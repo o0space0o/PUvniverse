@@ -5,6 +5,7 @@
 #include "Resources.h"
 #include <dwmapi.h>
 #include <dxgi1_4.h>
+#include <hidusage.h>
 #include <shellapi.h>
 #include <windowsx.h>
 
@@ -25,20 +26,6 @@ namespace star
         constexpr float kDefaultHeight = 940.0f;
         constexpr float kMinWidth = 960.0f;
         constexpr float kMinHeight = 640.0f;
-
-        bool IsDevKit2023()
-        {
-            // Read only the local manufacturer and model, once at startup.
-            const auto matches = [](const wchar_t* name, const wchar_t* expected) {
-                wchar_t value[128]{};
-                DWORD size = sizeof(value);
-                return RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS",
-                    name, RRF_RT_REG_SZ, nullptr, value, &size) == ERROR_SUCCESS &&
-                    CompareStringOrdinal(value, -1, expected, -1, TRUE) == CSTR_EQUAL;
-            };
-            return matches(L"SystemManufacturer", L"Microsoft Corporation") &&
-                   matches(L"SystemProductName", L"Windows Dev Kit 2023");
-        }
 
         float LayoutScale(float dpiScale, int width, int height)
         {
@@ -193,11 +180,17 @@ namespace star
         if (!graphics_.Initialize(window_, width, height, cpuRendering, error)) return false;
         if (!renderer_.Initialize(graphics_, error)) return false;
         if (!ui_.Initialize(window_, graphics_, error)) return false;
+        if (IsDevKit2023() && !pacing_.Start(graphics_.Device(), cpuRendering))
+        {
+            error = L"Could not monitor graphics completion. Rendering stopped.";
+            return false;
+        }
 
         universe_.Configure(settings_, true);
         camera_.Reset();
         universe_.Reset(settings_.palette, camera_.position);
-        if (!ui_.ParticleMotionEnabled()) settings_.paused = true;
+        settings_.reducedMotion = !ui_.ParticleMotionEnabled();
+        if (settings_.reducedMotion) settings_.paused = true;
 
         QueryPerformanceFrequency(reinterpret_cast<LARGE_INTEGER*>(&counterFrequency_));
         QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&lastCounter_));
@@ -207,6 +200,7 @@ namespace star
 
     void Application::Shutdown()
     {
+        EndLookDrag();
         desktopGame_.Close();
         ui_.EndGuide(settings_,true);
         systemsReady_ = false;
@@ -222,7 +216,6 @@ namespace star
 
     void Application::Loop()
     {
-        const bool shareGraphicsTime = IsDevKit2023();
         MSG message{};
         while (running_)
         {
@@ -237,6 +230,28 @@ namespace star
                 DispatchMessageW(&message);
             }
             if (!running_) break;
+            if (pacing_.Enabled())
+            {
+                const HRESULT ready = pacing_.Wait(graphics_.Device());
+                if (ready == S_FALSE) continue;
+                if (FAILED(ready)) {
+                    StopRendering(L"The graphics device stopped responding. PUvniverse stopped rendering.");
+                    break;
+                }
+                // A resize, capture or Games handoff can also submit GPU work.
+                // Collect requests while waiting and service them only here.
+                if (resizePending_ && !IsIconic(window_)) {
+                    RECT client{};
+                    GetClientRect(window_, &client);
+                    resizePending_ = false;
+                    OnResize(client.right, client.bottom);
+                    if (!running_) break;
+                }
+                if (gameStarted_ && desktopGame_.Prepared()) EnterGames();
+                if (const auto actions = ui_.ConsumeActions()) ProcessActions(actions);
+                if (!running_) break;
+                if (resizePending_ && !IsIconic(window_)) continue;
+            }
             const auto tick = GetTickCount64();
             if (tick >= nextMemoryCheck_ && !MemoryAvailable(512 * MiB)) ui_.ReleaseIdlePanels();
             if (desktopGame_.Exists())
@@ -269,19 +284,21 @@ namespace star
                 continue;
             }
 
+            if (pacing_.Enabled()) {
+                const bool sharing = openingProgress_ < 1.f || gameStarted_ ||
+                    (desktopGame_.PanelBusy() && ui_.GamesFolded() && !settings_.hideInterface);
+                const bool background = GetForegroundWindow() != window_;
+                if (!pacing_.Begin(ui_.ExportActive() ? 12 : background ? 15 : sharing ? 30 : 60)) continue;
+                if (stillPending_) {
+                    stillPending_ = false;
+                    RequestStill();
+                    if (!pacing_.Submit()) StopRendering(L"Could not monitor graphics completion after capture.");
+                    continue;
+                }
+            }
             uint64_t now = 0;
             QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&now));
             const float elapsed = static_cast<float>(CounterSeconds(now - lastCounter_, counterFrequency_));
-            // The native flight and WebView2 share one GPU. Give a busy Games
-            // panel room to present its grains, without blocking input, advancing
-            // the clock twice or pacing actual gameplay and ordinary flight.
-            constexpr float flightInterval = 1.f / 30.f;
-            if (shareGraphicsTime && desktopGame_.PanelBusy() && ui_.GamesFolded() && !settings_.hideInterface &&
-                elapsed < flightInterval - .001f) {
-                const auto wait = static_cast<DWORD>(std::ceil((flightInterval - elapsed) * 1000.f));
-                MsgWaitForMultipleObjectsEx(0, nullptr, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-                continue;
-            }
             lastCounter_ = now;
             const float deltaTime = std::clamp(elapsed, 1.0f / 1000.0f, 0.1f);
 
@@ -303,8 +320,7 @@ namespace star
                     if (!CheckMemory()) break;
                     if (panelsPending) ui_.UpdateBackgroundMusic();
                     graphics_.DrawExpansion(openingProgress_, !ui_.ParticleMotionEnabled(), chargeTime_, false);
-                    if (FAILED(graphics_.Present(true)))
-                        StopRendering(L"Graphics output was interrupted. Restart PUvniverse to resume.");
+                    PresentFrame();
                     continue;
                 }
             }
@@ -312,7 +328,7 @@ namespace star
             if (!desktopGame_.Paused()) UpdateSimulation(deltaTime);
             RenderOnce();
 
-            if (systemsReady_ && running_)
+            if (!pacing_.Enabled() && systemsReady_ && running_)
             {
                 ProcessActions(ui_.ConsumeActions());
             }
@@ -399,7 +415,8 @@ namespace star
         if (desktopGame_.TakeTurn(dx, dy)) camera_.Look(dx, dy);
         ui_.UpdateGuide(settings_,deltaTime);
         renderer_.UpdateScope(settings_, deltaTime, ui_.ParticleMotionEnabled());
-        const bool active = !settings_.paused && !ui_.GuidePaused();
+        const bool hold = ui_.GuidePaused() || (pacing_.Enabled() && ui_.ExportActive());
+        const bool active = !settings_.paused && !hold;
         if (active)
         {
             universeTime_ += deltaTime * settings_.motionSpeed;
@@ -407,11 +424,12 @@ namespace star
         }
 
         flightInput_ = {};
+        flightInput_.aiming = desktopGame_.Playing();
         if (active && openingProgress_ >= 1.0f && GetForegroundWindow() == window_ &&
-            (desktopGame_.Playing() || !ui_.Typing()) && !desktopGame_.Typing())
+            (flightInput_.aiming || !ui_.Typing()) && !desktopGame_.Typing())
         {
             auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
-            const bool arrows = !ui_.Inspecting() && !desktopGame_.Ready();
+            const bool arrows = !desktopGame_.Ready();
             flightInput_.forward = static_cast<float>(held('W') || (arrows && held(VK_UP))) -
                                    static_cast<float>(held('S') || (arrows && held(VK_DOWN)));
             flightInput_.strafe = static_cast<float>(held('D') || (arrows && held(VK_RIGHT))) -
@@ -420,7 +438,7 @@ namespace star
             flightInput_.boost = held(VK_SHIFT);
         }
 
-        if (!ui_.GuidePaused()) camera_.Update(deltaTime, settings_, flightInput_, universe_, static_cast<float>(universeTime_));
+        if (!hold) camera_.Update(deltaTime, settings_, flightInput_, universe_, static_cast<float>(universeTime_));
         universe_.Configure(settings_);
         // Freeze the regional blend while paused, but still apply explicit palette edits.
         universe_.Update(active ? deltaTime : 0.0f, settings_.palette, camera_.position);
@@ -431,8 +449,18 @@ namespace star
         // Stop submitting work to a failed device, including during modal resize.
         running_ = false;
         systemsReady_ = false;
+        EndLookDrag();
+        ui_.StopBackgroundExport();
+        desktopGame_.Close();
         MessageBoxW(window_, reason, kWindowTitle, MB_OK | MB_ICONERROR);
         if (window_) DestroyWindow(window_);
+    }
+
+    bool Application::PresentFrame()
+    {
+        if (SUCCEEDED(graphics_.Present(true)) && pacing_.Submit()) return true;
+        StopRendering(L"Graphics output was interrupted. Restart PUvniverse to resume.");
+        return false;
     }
 
     void Application::RenderOnce()
@@ -440,6 +468,7 @@ namespace star
         if (!systemsReady_ || graphics_.Width() == 0 || graphics_.Height() == 0) return;
         UpdateQualityCeiling();
         Settings live = settings_;
+        live.paused |= desktopGame_.Paused() || ui_.GuidePaused() || (pacing_.Enabled() && ui_.ExportActive());
         live.quality = renderer_.UpdateDetail(live.quality, uiDelta_, ui_.ParticleMotionEnabled(), qualityCeiling_);
         if (!CheckMemory(renderer_.FrameAllocation(graphics_, live))) return;
 
@@ -484,7 +513,10 @@ namespace star
         frame.flightInput = flightInput_;
         frame.looking = lookDragging_;
         ui_.SetGamesOpacity(desktopGame_.MenuOpacity());
-        ui_.Draw(graphics_, settings_, frame, uiDelta_);
+        if (!ui_.Draw(graphics_, settings_, frame, uiDelta_, error)) {
+            StopRendering(error.c_str());
+            return;
+        }
 
         // Draw advances the native deck. Hand off this very frame when it reaches
         // the icon, even between camera samples. Keep one packet in flight.
@@ -501,11 +533,7 @@ namespace star
             graphics_.DrawExpansion(openingProgress_, !ui_.ParticleMotionEnabled(), chargeTime_);
             openingFrameCached_ = openingProgress_ >= kChargePoint;
         }
-        if (FAILED(graphics_.Present(true)))
-        {
-            StopRendering(L"Graphics output was interrupted. Restart PUvniverse to resume.");
-            return;
-        }
+        if (!PresentFrame()) return;
         if (!musicStarted_ && openingProgress_ >= .097f) {
             musicStarted_=true;
             ui_.StartMusic();
@@ -514,9 +542,10 @@ namespace star
         {
             openingStarted_ = true;
             preparationDeadline_ = GetTickCount64() + 90000;
-            const bool ample = MemoryAvailable(1536 * MiB);
-            ui_.PrepareLocalResources(ample);
-            if (MemoryAvailable(640 * MiB))
+            // WebView2 has its own rendering queue. On the Dev Kit, prepare
+            // each panel only when opened, away from the first flight frames.
+            ui_.PrepareLocalResources(!pacing_.Enabled() && MemoryAvailable(1536 * MiB));
+            if (!pacing_.Enabled() && MemoryAvailable(640 * MiB))
                 desktopGame_.Prepare(window_, GameCacheSize());
             QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER*>(&lastCounter_));
         }
@@ -526,7 +555,7 @@ namespace star
     {
         // Match the live renderer's GPU budget as well as available host RAM.
         // Warming five models on a one-model device forces an eviction at entry.
-        return qualityCeiling_ >= 2 && !graphics_.CpuRendering() && MemoryAvailable(1024 * MiB) ? 5 : 1;
+        return !pacing_.Enabled() && qualityCeiling_ >= 2 && !graphics_.CpuRendering() && MemoryAvailable(1024 * MiB) ? 5 : 1;
     }
 
     void Application::OpenGames()
@@ -559,15 +588,19 @@ namespace star
         // behind a slow device or reconstruct the universe in the game layer.
         const auto [x,y,z,w] = camera_.Orientation();
         const auto& p = camera_.position;
+        const auto& v = camera_.velocity;
+        const auto& target = camera_.thrust;
         const int level = std::min(QualityLevel(settings_.quality), qualityCeiling_);
         panelHidden_ = settings_.hideInterface;
         panelFolded_ = ui_.GamesFolded();
         wchar_t packet[768]{};
         swprintf_s(packet,
             LR"({"type":"%ls","time":%.9g,"position":[%.15g,%.15g,%.15g],"orientation":[%.10g,%.10g,%.10g,%.10g],)"
+            LR"("velocity":[%.8g,%.8g,%.8g],"thrust":[%.8g,%.8g,%.8g],"stationary":%ls,)"
             LR"("fov":%.8g,"lookGain":%.8g,"exposure":%.8g,"opacity":%.8g,"hidden":%ls,"portalSpeed":%.8g,)"
             LR"("particleLevel":%d,"ceiling":%d,"folded":%ls,"reduced":%ls)",
             opening ? L"enter" : L"sync", universeTime_, p.x,p.y,p.z,x,y,z,w,
+            v.x,v.y,v.z,target.x,target.y,target.z,settings_.paused ? L"true" : L"false",
             settings_.fieldOfView,settings_.lookGain,settings_.exposure,settings_.overlayOpacity,
             panelHidden_ ? L"true" : L"false",settings_.portalSpeed,level,qualityCeiling_,
             panelFolded_ ? L"true" : L"false", ui_.ParticleMotionEnabled() ? L"false" : L"true");
@@ -636,7 +669,10 @@ namespace star
         if (actions & uiActionResetView) ResetView();
         if (actions & uiActionBinaryStar) PointToSystem(SystemKind::binaryStar);
         if (actions & uiActionBlackHole) PointToSystem(SystemKind::blackHole);
-        if (actions & uiActionRenderStill) RequestStill();
+        if (actions & uiActionRenderStill) {
+            if (pacing_.Enabled()) stillPending_ = true;
+            else RequestStill();
+        }
         if (actions & uiActionGitHub)
             ShellExecuteW(window_, L"open", L"https://github.com/o0space0o/PUvniverse", nullptr, nullptr, SW_SHOWNORMAL);
         if (actions & uiActionSupport)
@@ -662,7 +698,8 @@ namespace star
     void Application::RequestStill()
     {
         if (ui_.ExportActive()) return ui_.ShowToast(L"Finish the current export first", false);
-        if (!MemoryAvailable(448 * MiB)) return ui_.ShowToast(L"Free more memory before capturing a 4K image", false);
+        if (!MemoryAvailable(512 * MiB)) return ui_.ShowToast(L"Free more memory before capturing a 4K image", false);
+        EndLookDrag();
         std::wstring savedPath;
         std::wstring error;
         const LoadingScope loading(window_);
@@ -704,6 +741,7 @@ namespace star
     void Application::SetFullscreen(bool enable)
     {
         if (fullscreen_ == enable) return;
+        EndLookDrag();
         if (enable)
         {
             savedPlacement_.length = sizeof(savedPlacement_);
@@ -742,20 +780,14 @@ namespace star
         const int pixelY = GET_Y_LPARAM(lParam);
         if (lookDragging_)
         {
-            POINT current{ pixelX, pixelY };
-            // A queued WM_MOUSEMOVE may predate a recenter. Read the live
-            // cursor so a synthetic move cannot replay the previous turn.
-            if (relativeLook_ && !GetCursorPos(&current)) return;
-            const int deltaX = current.x - lookLast_.x;
-            const int deltaY = current.y - lookLast_.y;
+            if (relativeLook_) return;
+            const int deltaX = pixelX - lookLast_.x;
+            const int deltaY = pixelY - lookLast_.y;
+            lookLast_ = { pixelX, pixelY };
             if (deltaX != 0 || deltaY != 0)
             {
                 camera_.Look(ToDipX(deltaX) * settings_.lookGain, ToDipY(deltaY) * settings_.lookGain);
-                lookLast_ = current;
-                if (relativeLook_ && (std::abs(current.x - lookCenter_.x) > 96 ||
-                                      std::abs(current.y - lookCenter_.y) > 96) &&
-                    SetCursorPos(lookCenter_.x, lookCenter_.y))
-                    GetCursorPos(&lookLast_);
+                lookMoved_ = true;
             }
             return;
         }
@@ -765,6 +797,44 @@ namespace star
             TRACKMOUSEEVENT track{ sizeof(track), TME_LEAVE, window_, 0 };
             if (TrackMouseEvent(&track)) trackingMouse_ = true;
         }
+    }
+
+    void Application::OnRawMouse(HRAWINPUT input)
+    {
+        RAWINPUT packet{};
+        UINT size = sizeof(packet);
+        if (GetRawInputData(input, RID_INPUT, &packet, &size, sizeof(packet.header)) != sizeof(packet) ||
+            packet.header.dwType != RIM_TYPEMOUSE) return;
+
+        const auto& mouse = packet.data.mouse;
+        if (mouse.usFlags & MOUSE_MOVE_ABSOLUTE)
+        {
+            // An absolute mouse supplies positions through WM_MOUSEMOVE.
+            if (relativeLook_ && GetCursorPos(&lookLast_)) ScreenToClient(window_, &lookLast_);
+            ReleaseRelativeLook();
+            if (PointerOverClient(window_)) UpdateCursor();
+            return;
+        }
+        if (!mouse.lLastX && !mouse.lLastY) return;
+
+        if (!relativeLook_)
+        {
+            // Pin only after the device proves it can send relative motion.
+            // Leave the pointer at its current screen pixel through release.
+            POINT anchor{};
+            if (GetForegroundWindow() != window_ || GetCapture() != window_ || !GetCursorPos(&anchor)) return;
+            const RECT pixel{ anchor.x, anchor.y, anchor.x + 1, anchor.y + 1 };
+            if (!ClipCursor(&pixel))
+            {
+                ReleaseRelativeLook();
+                return;
+            }
+            relativeLook_ = true;
+            SetCursor(nullptr);
+            // The first movement may have already arrived as WM_MOUSEMOVE.
+            if (lookMoved_) return;
+        }
+        camera_.Look(ToDipX(mouse.lLastX) * settings_.lookGain, ToDipY(mouse.lLastY) * settings_.lookGain);
     }
 
     void Application::OnNonClientMouseMove(LPARAM lParam)
@@ -813,22 +883,26 @@ namespace star
         SetCapture(window_);
         if (GetCapture() != window_) return;
         lookDragging_ = true;
-        ui_.OnMouseLeave();
-        SetCursor(nullptr);
-        // Absolute devices keep their own contact coordinates. Recenter
-        // only a mouse, on the monitor where the drag began.
+        lookMoved_ = false;
         lookLast_ = origin;
-        lookOrigin_ = origin;
-        MONITORINFO info{ sizeof(info) };
-        relativeLook_ = source.deviceType != IMDT_TOUCH && source.deviceType != IMDT_PEN &&
-            ClientToScreen(window_, &lookOrigin_) &&
-            GetMonitorInfoW(MonitorFromPoint(lookOrigin_, MONITOR_DEFAULTTONEAREST), &info);
-        if (relativeLook_)
+        ui_.OnMouseLeave();
+        if (source.deviceType == IMDT_MOUSE)
         {
-            const RECT& r = info.rcMonitor;
-            lookCenter_ = { (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
-            lookLast_ = lookOrigin_;
-            if (SetCursorPos(lookCenter_.x, lookCenter_.y)) GetCursorPos(&lookLast_);
+            const RAWINPUTDEVICE mouse{ HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_MOUSE, 0, window_ };
+            rawMouseRegistered_ = RegisterRawInputDevices(&mouse, 1, sizeof(mouse)) != FALSE;
+        }
+        UpdateCursor();
+    }
+
+    void Application::ReleaseRelativeLook()
+    {
+        if (relativeLook_) ClipCursor(nullptr);
+        relativeLook_ = false;
+        if (rawMouseRegistered_)
+        {
+            const RAWINPUTDEVICE mouse{ HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_MOUSE, RIDEV_REMOVE, nullptr };
+            RegisterRawInputDevices(&mouse, 1, sizeof(mouse));
+            rawMouseRegistered_ = false;
         }
     }
 
@@ -836,13 +910,9 @@ namespace star
     {
         if (!lookDragging_) return;
         lookDragging_ = false;
-        if (GetCapture() == window_)
-        {
-            if (relativeLook_ && GetForegroundWindow() == window_)
-                SetCursorPos(lookOrigin_.x, lookOrigin_.y);
-            ReleaseCapture();
-        }
-        UpdateCursor();
+        ReleaseRelativeLook();
+        if (GetCapture() == window_) ReleaseCapture();
+        if (PointerOverClient(window_)) UpdateCursor();
     }
 
     void Application::OnMouseWheel(WPARAM wParam, LPARAM lParam)
@@ -877,7 +947,7 @@ namespace star
             ToggleFullscreen();
             break;
         case VK_F12:
-            RequestStill();
+            ProcessActions(uiActionRenderStill);
             break;
         case VK_ESCAPE:
             if (lookDragging_)
@@ -913,12 +983,12 @@ namespace star
 
     void Application::UpdateCursor()
     {
-        if (desktopGame_.Ready() && desktopGame_.Mouse(WM_SETCURSOR, 0, HTCLIENT)) return;
         if (lookDragging_)
         {
-            SetCursor(nullptr);
+            SetCursor(relativeLook_ ? nullptr : ArrowCursor());
             return;
         }
+        if (desktopGame_.Ready() && desktopGame_.Mouse(WM_SETCURSOR, 0, HTCLIENT)) return;
         SetCursor(loadingCursor_ && !ui_.Picking() && !uiCaptured_ ? LoadingCursor() :
             ui_.WantsHandCursor() ? HandCursor() : ArrowCursor());
     }
@@ -940,7 +1010,7 @@ namespace star
         nextQualityCheck_ = 0;
         nextMemoryCheck_ = 0;
         desktopGame_.Resize();
-        if (inSizeMove_ && !IsIconic(window_))
+        if (!pacing_.Enabled() && inSizeMove_ && !IsIconic(window_))
         {
             uiDelta_ = 0.016f;
             RenderOnce();
@@ -968,6 +1038,12 @@ namespace star
 
     LRESULT Application::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
     {
+        if (message == WM_INPUT)
+        {
+            if (rawMouseRegistered_ && GET_RAWINPUT_CODE_WPARAM(wParam) == RIM_INPUT)
+                OnRawMouse(reinterpret_cast<HRAWINPUT>(lParam));
+            return DefWindowProcW(window_, message, wParam, lParam);
+        }
         if (message==WM_MOVE || message==WM_MOVING) {
             ui_.ParentMoved();
             desktopGame_.ParentMoved();
@@ -1022,7 +1098,9 @@ namespace star
         case DesktopGame::Notify:
             if (!desktopGame_.Current(lParam)) return 0;
             switch (wParam) {
-            case DesktopGame::prepared: EnterGames(); break;
+            case DesktopGame::prepared:
+                if (!pacing_.Enabled()) EnterGames();
+                break;
             case DesktopGame::ready:
                 enteringGames_ = false;
                 gameStarted_ = 0;
@@ -1108,6 +1186,7 @@ namespace star
             break;
 
         case WM_ENTERSIZEMOVE:
+            EndLookDrag();
             inSizeMove_ = true;
             return 0;
 
@@ -1119,12 +1198,14 @@ namespace star
         case WM_SIZE:
             if (wParam != SIZE_MINIMIZED)
             {
-                OnResize(static_cast<uint32_t>(LOWORD(lParam)), static_cast<uint32_t>(HIWORD(lParam)));
+                if (pacing_.Enabled()) resizePending_ = true;
+                else OnResize(static_cast<uint32_t>(LOWORD(lParam)), static_cast<uint32_t>(HIWORD(lParam)));
             }
             return 0;
 
         case WM_DPICHANGED:
         {
+            EndLookDrag();
             ApplyDpi(static_cast<float>(HIWORD(wParam)) / 96.0f);
             const auto* suggested = reinterpret_cast<const RECT*>(lParam);
             SetWindowPos(window_, nullptr, suggested->left, suggested->top,
@@ -1192,6 +1273,9 @@ namespace star
             if (lookDragging_) EndLookDrag();
             if (uiCaptured_) { ui_.CancelCapture(); uiCaptured_=false; ReleaseCapture(); }
             return 0;
+        case WM_ACTIVATEAPP:
+            if (!wParam) EndLookDrag();
+            break;
 
         case WM_SYSCOMMAND:
             if ((wParam & 0xFFF0) == SC_KEYMENU) return 0;
@@ -1210,12 +1294,13 @@ namespace star
         }
 
         case WM_CLOSE:
-            desktopGame_.Close();
             EndLookDrag();
+            desktopGame_.Close();
             DestroyWindow(window_);
             return 0;
 
         case WM_DESTROY:
+            EndLookDrag();
             running_ = false;
             window_ = nullptr;
             PostQuitMessage(0);
@@ -1239,8 +1324,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
     }
     LocalFree(arguments);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    star::Application application;
-    const int result = application.Run(instance, showCommand, cpuRendering);
+    const int result = star::Application().Run(instance, showCommand, cpuRendering);
     CoUninitialize();
     return result;
 }

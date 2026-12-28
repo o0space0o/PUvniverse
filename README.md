@@ -2,15 +2,17 @@
 
 **[Fly in your browser](https://o0space0o.app/)** · **[Download for Windows](#get-puvniverse)** · [Games](#games) · [Music packs](#download-music-packs) · [User guide](Guide.md) · [Release notes](https://github.com/o0space0o/PUvniverse/releases)
 
-PUvniverse is a real-time space observatory for Windows and the web. Fly through layers of glowing gas, follow two stars around their shared center, or watch a black hole bend the starlight behind it. Each launch or refresh creates a new environment.
+PUvniverse is a real-time space observatory for Windows and the web. Fly through glowing gas and tangled dust lanes, follow two stars around their shared center, or watch a black hole bend the starlight behind it. Each launch or refresh creates a new environment.
 
 Tiny particles form the menus, lettering and music visualizer. Choose a black hole in a menu and the controls spiral through it to reveal the next page.
 
 ## See it in flight
 
-[Download the Guide clips and 4K screenshots from the Windows release](https://github.com/o0space0o/PUvniverse/releases/tag/v2026.12.24.4), or [generate your own previews](Guide.md#generating-previews) in PUvniverse.
+| Near infrared | Ultraviolet |
+| --- | --- |
+| [![Near-infrared view of stars, dust and clouds during flight](Web/Public/Previews/Near%20infrared.png)](https://o0space0o.app/Previews/) | [![Ultraviolet view of bright blue nebulae during flight](Web/Public/Previews/Ultraviolet.png)](https://o0space0o.app/Previews/) |
 
-[![A Guide screenshot from PUvniverse](https://github.com/o0space0o/PUvniverse/releases/download/v2026.12.24.3/Screenshot-1.jpg)](https://github.com/o0space0o/PUvniverse/releases/tag/v2026.12.24.3)
+[Open the preview gallery](https://o0space0o.app/Previews/) · [Generate your own previews](Guide.md#generating-previews)
 
 ## Get PUvniverse
 
@@ -34,7 +36,7 @@ Opening PUvniverse again on Windows brings the existing window forward. In brows
 
 ## Your first flight
 
-1. **Watch the opening.** The point of light moves while PUvniverse prepares the environment, menus and asteroid physics. Loading can extend the 14-second Big Bang. Auto flight starts at **10 u/s** with an **80°** field of view. Drag in space to look around. With reduced motion enabled, the environment starts still. Press **P** to begin.
+1. **Watch the opening.** The point of light moves while PUvniverse prepares the environment and menus. Loading can extend the 14-second Big Bang. Auto flight starts at **1.3×** the selected speed (13 u/s with the default 10 u/s setting) with the field of view at **100%** (100°). The first turn reveals formations behind you. Later turns explore new headings. Drag in space to take over. With reduced motion enabled, the environment starts still. Press **P** to begin flying straight.
 2. **Find a system.** Choose **Binary star** or **Black hole** beside **Reset view**. The camera turns smoothly toward the object once. Flight continues throughout the turn. Drag to take over. Press **F** to stop auto flight and watch the orbit.
 3. **Make the view yours.** Try **Deep blue** in **Colors**, then adjust **Dark dust** in **Clouds** and **Bloom** in **Optics**. Choose **Universe → Save environment** to revisit this environment on the same device.
 4. **Capture the moment.** Press **F12** or choose **Generate 4K image** to save a 3840 × 2160 PNG without the controls. Windows saves it in `Pictures\PUvniverse`. Your browser downloads it.

@@ -14,14 +14,15 @@ layout(location=0) in uvec4 sampleData;
 layout(location=1) in uvec2 spinFrame;
 uniform vec4 orbit;
 uniform vec2 viewport;
+uniform bool chipPass;
 out vec4 tint;
-flat out float dust, front;
-flat out vec3 normal;
+flat out vec3 shape, normal, edge;
 void main(){
     gl_Position=vec4(3,3,0,1);
     gl_PointSize=1.;
     if(sampleData.y==0u) return;
     vec2 zp=unpackHalf2x16(sampleData.y);
+    if (chipPass && !RockChip(zp.y)) return;
     vec3 pos=vec3(unpackHalf2x16(sampleData.x),zp.x);
     vec3 speed=vec3(unpackHalf2x16(sampleData.z),unpackHalf2x16(sampleData.w&65535u).x);
     pos+=speed*orbit.w;
@@ -29,15 +30,15 @@ void main(){
     float scale=orbit.z*4.8/(4.8-pos.z);
     vec2 pixel=orbit.xy+scale*pos.xy;
     gl_Position=vec4(2.*pixel/viewport-1.,0.,1.);
-    float diameter=GrainDiameter(2.*scale*abs(zp.y));
-    front=smoothstep(.35,1.2,pos.z);
+    float diameter=GrainDiameter(2.*scale*abs(zp.y),zp.y);
+    shape=vec3(pos.z,zp.y,diameter);
     normal=vec3(0,0,1);
-    dust=zp.y<0. ? 1. : 0.;
+    edge=vec3(0.);
     if(zp.y>0.) {
         vec4 basis=vec4((spinFrame.xxxx>>uvec4(0,8,16,24))&255u)/255.;
         normal=normalize(basis.xyz*2.-1.);
         vec2 spin=unpackHalf2x16(spinFrame.y);
-        RockTumble(speed,length(speed),basis.w,abs(zp.y),spin.y+orbit.w,spin.x,normal);
+        RockTumble(speed,length(speed),basis.w,abs(zp.y),spin.y+orbit.w,spin.x,normal,edge);
     }
     gl_PointSize=max(1.7,diameter);
     float coverage=diameter/gl_PointSize;
@@ -47,15 +48,22 @@ void main(){
 
 export const coastFragment = header + "#define ROCK_PIXEL\n" + rock + `
 in vec4 tint;
-flat in float dust, front;
-flat in vec3 normal;
+flat in vec3 shape, normal, edge;
 layout(location=0) out vec4 color;
 layout(location=1) out vec4 nearGrain;
 void main(){
     vec2 local=vec2(gl_PointCoord.x,1.-gl_PointCoord.y)*2.-1.;
-    RockPixel(tint,local,vec3(0.),normal,vec3(0.,0.,1.),dust,color);
+    float z=shape.x;
+    if (RockChip(shape.y) && shape.z>2.) {
+        z+=shape.y*ChipSurface(tint,local,normal,edge,shape.z,color);
+        if (chipPass && color.a<.999) discard;
+    } else {
+        if (chipPass) discard;
+        RockPixel(tint,local,vec3(0.),normal,vec3(0.,0.,1.),shape.y<0. ? 1. : 0.,color);
+    }
     if(color.a<.004) discard;
-    nearGrain=vec4(color.a*front,0.,0.,color.a);
+    gl_FragDepth=GrainDepth(z);
+    nearGrain=vec4(color.a*smoothstep(.35,1.2,z),0.,0.,color.a);
 }`;
 
 export class Drift {
@@ -141,6 +149,11 @@ export class Drift {
         gl.beginQuery(gl.ANY_SAMPLES_PASSED,packet.query);
         packet.check=packet.age+.6;
       }
+      gl.depthMask(true);
+      gl.uniform1i(uniform.chipPass,1);
+      gl.drawArrays(gl.POINTS,0,packet.count);
+      gl.depthMask(false);
+      gl.uniform1i(uniform.chipPass,0);
       gl.drawArrays(gl.POINTS,0,packet.count);
       if(check) gl.endQuery(gl.ANY_SAMPLES_PASSED);
     }

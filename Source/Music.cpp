@@ -16,6 +16,7 @@
 #include <random>
 #include <fstream>
 #include <filesystem>
+#include <unordered_map>
 #include <bcrypt.h>
 #pragma comment(lib,"bcrypt.lib")
 
@@ -50,7 +51,7 @@ namespace star
     }
 
     // Local file identity travels with the playlist. Paths stay in this user profile.
-    std::wstring Music::Fingerprint(const std::wstring& path)
+    std::wstring Music::Fingerprint(const std::wstring& path, const std::atomic<bool>* canceled)
     {
         std::ifstream input(std::filesystem::path(path), std::ios::binary);
         if (!input) return {};
@@ -59,7 +60,7 @@ namespace star
         std::array<BYTE,65536> block{};
         BYTE digest[32]{};
         bool ok = true;
-        while (input && ok) {
+        while (input && ok && !(canceled && *canceled)) {
             input.read(reinterpret_cast<char*>(block.data()),block.size());
             if (input.gcount()) ok = BCryptHashData(hash,block.data(),ULONG(input.gcount()),0)>=0;
         }
@@ -77,12 +78,12 @@ namespace star
     namespace
     {
         constexpr wchar_t library[] = L"Software\\PUvniverse\\Tracks";
-        std::wstring KnownPath(const std::wstring& key)
+        std::wstring KnownPath(const std::wstring& key, const std::atomic<bool>& canceled)
         {
             wchar_t path[32768]{};
             DWORD bytes = sizeof(path);
             if (RegGetValueW(HKEY_CURRENT_USER,library,key.c_str(),RRF_RT_REG_SZ,nullptr,path,&bytes) != ERROR_SUCCESS) return {};
-            return Music::Fingerprint(path)==key ? path : L"";
+            return Music::Fingerprint(path,&canceled)==key ? path : L"";
         }
     }
 
@@ -146,29 +147,97 @@ namespace star
         }
     }
 
-    bool Music::AddLocal(const std::wstring& path,const std::wstring& expected)
+    Music::PreparedImport Music::ReadTracks(const std::vector<std::wstring>& paths, std::vector<Entry> queue,
+        int pick, const std::atomic<bool>& canceled)
     {
-        std::error_code ec;
-        if (std::filesystem::file_size(path,ec)>256ull*1024*1024 || ec) return false;
-        auto key=Fingerprint(path);
-        if (key.empty() || (!expected.empty() && key!=expected)) return false;
-        Entry entry{std::filesystem::path(path).stem().wstring(),key,path};
-        // Release the probe before relinking can start playback of this track.
-        try {
-            const auto audio=std::async(std::launch::async,Decode,entry).get();
-            if (audio.samples.empty()) return false;
-            entry.duration=float(audio.Frames())/audio.format.nSamplesPerSec;
-        } catch (const std::exception&) { return false; }
-        RegSetKeyValueW(HKEY_CURRENT_USER,library,key.c_str(),REG_SZ,path.c_str(),DWORD((path.size()+1)*sizeof(wchar_t)));
-        bool found=false;
-        for (int i=0;i<Count();++i) if (At(i).key==key) {
-            queue_[i]=entry;
-            if (track_==i && current_.samples.empty()) ChangeTrack(i);
-            found=true;
+        PreparedImport batch;
+        if (canceled || FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return {};
+        if (SUCCEEDED(MFStartup(MF_VERSION))) {
+            try {
+                for (const auto& path : paths) {
+                    if (canceled || !MemoryAvailable()) break;
+                    std::error_code ec;
+                    if (std::filesystem::file_size(path,ec)>256*MiB || ec) continue;
+                    auto key=Fingerprint(path,&canceled);
+                    if (key.empty() || (pick>=0 && key!=queue[pick].key)) continue;
+                    Entry entry{std::filesystem::path(path).stem().wstring(),key,path};
+                    DecodeBytes(path,{},&canceled,&entry.duration);
+                    if (!entry.duration) continue;
+                    size_t slot=queue.size();
+                    for (size_t i=0; i<queue.size(); ++i) if (queue[i].key==key) {
+                        queue[i]=entry;
+                        slot=i;
+                    }
+                    if (slot==queue.size()) {
+                        if (slot>=1000) continue;
+                        queue.push_back(std::move(entry));
+                    }
+                    if (std::find(batch.local.begin(),batch.local.end(),slot)==batch.local.end())
+                        batch.local.push_back(slot);
+                    ++batch.loaded;
+                }
+                batch.tracks=std::move(queue);
+                batch.pick=pick;
+            } catch (...) { batch={}; }
+            MFShutdown();
         }
-        if(found) return true;
-        if(Count()>=1000) return false;
-        queue_.push_back(std::move(entry));
+        CoUninitialize();
+        return batch;
+    }
+
+    bool Music::StartImport(std::vector<std::wstring> paths, ImportKind kind, int pick)
+    {
+        if (Importing() || paths.empty() || (kind!=ImportKind::tracks && paths.size()!=1) ||
+            (kind==ImportKind::relink ? pick<0 || pick>=Count() : pick!=-1)) return false;
+        const bool playlist=kind==ImportKind::playlist || kind==ImportKind::saved;
+        try {
+            import_={kind,playlist ? std::filesystem::path(paths.front()).stem().wstring() : L"",paths.size()};
+            importCanceled_=false;
+            // The worker never reads a live queue or touches a voice. Only
+            // the cancellation flag is shared with the render thread.
+            importing_=std::async(std::launch::async, [paths=std::move(paths), playlist, pick,
+                source=playlist ? defaults_ : queue_, &canceled=importCanceled_]() mutable {
+                if (!playlist) return ReadTracks(paths,std::move(source),pick,canceled);
+                PreparedImport batch;
+                if (ReadList(paths.front(),source,canceled,batch.tracks)) batch.loaded=1;
+                return batch;
+            });
+            return true;
+        } catch (...) { return false; }
+    }
+
+    bool Music::FinishImport(ImportResult& result)
+    {
+        if (!Importing() || importing_.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return false;
+        result=std::move(import_);
+        result.canceled=importCanceled_;
+        PreparedImport batch;
+        try { batch=importing_.get(); }
+        catch (...) { return true; }
+        if (result.canceled || !batch.loaded) return true;
+        result.loaded=batch.loaded;
+        const bool playlist=result.kind==ImportKind::playlist || result.kind==ImportKind::saved;
+        // Playback may have measured tracks since the worker copied the queue.
+        // Keep those timings unless the import revalidated the same recording.
+        if (!playlist) for (size_t i=0; i<queue_.size(); ++i) {
+            const auto& live=queue_[i];
+            if (live.duration!=batch.tracks[i].duration && std::none_of(batch.local.begin(),batch.local.end(),
+                [&](size_t slot) { return batch.tracks[slot].key==live.key; }))
+                batch.tracks[i].duration=live.duration;
+        }
+        // Defer path registration until acceptance. Canceled imports must not
+        // silently relink the next playlist the user opens.
+        for (size_t slot : batch.local) {
+            const auto& item=batch.tracks[slot];
+            RegSetKeyValueW(HKEY_CURRENT_USER,library,item.key.c_str(),REG_SZ,item.path.c_str(),
+                DWORD((item.path.size()+1)*sizeof(wchar_t)));
+        }
+        const bool retry=!playlist && Count() && current_.samples.empty() &&
+            At(track_).path!=batch.tracks[track_].path;
+        queue_=std::move(batch.tracks);
+        if (playlist) ChangeTrack(0);
+        else if (retry) ChangeTrack(track_);
+        if (batch.pick>=0) Pick(batch.pick);
         return true;
     }
 
@@ -219,23 +288,25 @@ namespace star
         return bool(out.flush());
     }
 
-    bool Music::LoadList(const std::wstring& path)
+    bool Music::ReadList(const std::wstring& path, const std::vector<Entry>& catalog,
+        const std::atomic<bool>& canceled, std::vector<Entry>& list)
     {
         std::ifstream in(std::filesystem::path(path),std::ios::binary|std::ios::ate);
         if (!in || in.tellg()>1024*1024) return false;
         in.seekg(0);
-        std::vector<Entry> list;
+        std::unordered_map<std::wstring,std::wstring> known;
         std::string line;
         if (!std::getline(in,line) || (line!="PUvniverse playlist 1" && line!="PUvniverse playlist 1\r")) return false;
         while (std::getline(in,line)) {
+            if (canceled) return false;
             if (!line.empty() && line.back()=='\r') line.pop_back();
             size_t a=line.find('\t'), b=line.find('\t',a+1);
             if (a==std::string::npos || b==std::string::npos || b<=a+1 || b-a>10 || b+1>=line.size() ||
                 line.size()>1200 || line.find_first_not_of("0123456789",a+1)!=b || list.size()>=1000) return false;
             std::wstring key(line.begin(),line.begin()+a);
-            const auto song = std::find_if(defaults_.begin(),defaults_.end(),
+            const auto song = std::find_if(catalog.begin(),catalog.end(),
                 [&](const Entry& track) { return key==track.key || key==track.digest; });
-            if (song != defaults_.end()) {
+            if (song != catalog.end()) {
                 list.push_back(*song);
             } else {
                 for (const auto& old : retired) if (key == old.key) key = old.digest;
@@ -243,13 +314,12 @@ namespace star
                 wchar_t title[260]{};
                 if (!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,line.c_str()+b+1,-1,title,260) ||
                     wcspbrk(title,L"/\\:\r\n\t") || !*title) return false;
-                list.push_back({title,key,KnownPath(key),0,float(std::atoi(line.c_str()+a+1))/1000});
+                auto [it,inserted]=known.try_emplace(key);
+                if (inserted) it->second=KnownPath(key,canceled);
+                list.push_back({title,key,it->second,0,float(std::atoi(line.c_str()+a+1))/1000});
             }
         }
-        if (list.empty() || !in.eof()) return false;
-        queue_=std::move(list);
-        ChangeTrack(0);
-        return true;
+        return !list.empty() && in.eof() && !canceled;
     }
 
     Music::~Music() { Shutdown(); }
@@ -303,8 +373,10 @@ namespace star
         return DecodeBytes({},bytes);
     }
 
-    Music::Audio Music::DecodeBytes(const std::wstring& path,std::span<const BYTE> data)
+    Music::Audio Music::DecodeBytes(const std::wstring& path,std::span<const BYTE> data,
+        const std::atomic<bool>* canceled, float* duration)
     {
+        if (canceled && *canceled) return {};
         ComPtr<IMFSourceReader> reader;
         if (data.empty()) {
             if (path.empty() || FAILED(MFCreateSourceReaderFromURL(path.c_str(),nullptr,&reader))) return {};
@@ -341,8 +413,10 @@ namespace star
         audio.format.nBlockAlign = static_cast<WORD>(channels * sizeof(short));
         audio.format.nAvgBytesPerSec = rate * audio.format.nBlockAlign;
 
+        size_t samples = 0;
         for (;;)
         {
+            if (canceled && *canceled) return {};
             DWORD flags = 0;
             ComPtr<IMFSample> sample;
             if (FAILED(reader->ReadSample(MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, nullptr, &flags, nullptr, &sample)) ||
@@ -351,13 +425,19 @@ namespace star
             {
                 ComPtr<IMFMediaBuffer> buffer;
                 DWORD length = 0;
-                if (FAILED(sample->ConvertToContiguousBuffer(&buffer)) ||
-                    FAILED(buffer->GetCurrentLength(&length)) ||
-                    length % audio.format.nBlockAlign) return {};
-                const size_t start = audio.samples.size();
+                if (FAILED(sample->GetTotalLength(&length)) || length % audio.format.nBlockAlign) return {};
+                const size_t start = samples;
                 constexpr size_t maxSamples = XAUDIO2_MAX_BUFFER_BYTES / sizeof(short);
                 const size_t needed = start + length / sizeof(short);
                 if (needed > maxSamples) return {};
+                samples = needed;
+                // Every sample is decoded and validated during import, but
+                // only playback and export retain the entire PCM buffer.
+                if (duration) {
+                    if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+                    continue;
+                }
+                if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) return {};
                 const size_t capacity = audio.samples.capacity();
                 if (needed > capacity)
                 {
@@ -375,6 +455,7 @@ namespace star
             }
             if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
         }
+        if (duration && MemoryAvailable(samples*sizeof(short))) *duration=float(samples/channels)/rate;
         return audio;
     }
 
@@ -423,11 +504,13 @@ namespace star
     void Music::Shutdown()
     {
         if(stream_) stream_->canceled=true;
+        CancelImport();
         DestroyVoice();
         if (output_) output_->DestroyVoice();
         output_ = nullptr;
         engine_.Reset();
         playing_ = false;
+        if (Importing()) importing_={};
     }
 
     void Music::StartVoice()

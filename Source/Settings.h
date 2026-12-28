@@ -43,12 +43,12 @@ namespace star
     inline constexpr int kGasCellsPerAxis = 5;
     inline constexpr int kGasCellCount = kGasCellsPerAxis * kGasCellsPerAxis * kGasCellsPerAxis;
     inline constexpr float kCellSize = 700.0f;
-    inline constexpr float kSectorSize = 4096.0f;
 
     inline constexpr float kSpeedMin = 4.0f;
     inline constexpr float kSpeedMax = 160.0f;
     inline constexpr float kFovMin = 80.0f;
-    inline constexpr float kFovMax = 1.5f * kFovMin;
+    inline constexpr float kFovDefault = 100.0f;
+    inline constexpr float kFovMax = 120.0f;
     inline constexpr float kMotionMin = 0.0f;
     inline constexpr float kMotionMax = 2.5f;
     inline constexpr float kOverlayOpacityMin = 0.20f;
@@ -65,10 +65,10 @@ namespace star
     inline const QualityProfile& GetQualityProfile(Quality quality)
     {
         static constexpr QualityProfile profiles[static_cast<int>(Quality::count)] = {
-            { L"High", 1000, { 66000, 29000, 7500 }, 0.60f, 16.0f / 12.0f },
-            { L"Ultra", 1728, { 148000, 64000, 16000 }, 0.75f, 1.0f },
+            { L"High", 1000, { 66000, 29000, 7500 }, 0.70f, 16.0f / 12.0f },
+            { L"Ultra", 1728, { 148000, 64000, 16000 }, 0.84f, 1.0f },
             { L"Astronomical", 2744, { 330000, 140000, 34000 }, 1.00f, 0.8f },
-            { L"Medium", 512, { 48000, 20000, 6000 }, 0.45f, 1.55f },
+            { L"Medium", 512, { 48000, 20000, 6000 }, 0.60f, 1.55f },
         };
         return profiles[static_cast<int>(quality)];
     }
@@ -85,12 +85,13 @@ namespace star
         Palette palette = Palette::adaptive;
 
         float flightSpeed = 10.0f;
-        float fieldOfView = kFovMin;
+        float fieldOfView = kFovDefault;
         float density = 1.0f;
         float starRichness = 1.0f;
 
         bool autoFlight = true;
         bool paused = false;
+        bool reducedMotion = false; // Device preference, never exported.
         bool hideInterface = false;
     };
 

@@ -1,5 +1,3 @@
-import { Camera } from "./Universe.js";
-
 // Fly each rock on a straight world-space path. Match the stereographic
 // camera used by the stars and clouds, including across the 90° boundary.
 const wakeRadius = 2.4;
@@ -14,23 +12,6 @@ function crossing(a,b,c,edge,radius) {
   if (d <= 0) return Infinity;
   const h = edge+radius-Math.sign(a)*b;
   return (Math.abs(a)*h + edge*Math.sqrt(h*h+c*d))/d;
-}
-
-// Predict ordinary auto flight on an independent, unbanked camera.
-function forecast(camera,duration,cruise) {
-  const eye = new Camera();
-  eye.flightTime = camera.flightTime;
-  eye.orientation = [...camera.orientation];
-  eye.axes(eye.orientation);
-  eye.position = [...camera.position];
-  eye.velocity = [...camera.velocity];
-  const settings = {autoFlight:true,speed:cruise/1.3};
-  const track = [];
-  for (let i=0; i<16; i++) {
-    eye.update(duration/16,settings,0,0,0,false);
-    track.push({position:[...eye.position],right:eye.right,up:eye.up,forward:eye.forward});
-  }
-  return track;
 }
 
 export class Passage {
@@ -72,57 +53,34 @@ export class Passage {
     // crossing for the wake to leave the field.
     const short = Math.min(1,aspect);
     const duration = 24+4*Math.random();
-    const cruise = Math.hypot(...camera.velocity);
-    const track = camera.flightTime>0 && camera.flightTime!==this.lastFlight
-      ? forecast(camera,duration,cruise) : null;
-    const eye = track?.at(-1) ?? camera;
+    // Aiming holds the heading. Integrate the current thrust analytically,
+    // without advancing a second camera or starting a free-flight turn.
+    const drift = camera.meanVelocity(duration);
+    const cruise = Math.hypot(...drift);
     const range = 810+790*Math.random()+7.5*cruise+14*Math.max(0,cruise-20);
     const size = (.48+.096*Math.random())*lens*short;
     const extent = size*scale+.01*lens;
     const clearance = extent*(wakeRadius+.28);
-    const position = [], velocity = [], rel = this.relative;
-    let angle = Math.random()*turn;
-    for (let attempt=0; attempt<32; ++attempt, angle+=2.4) {
-      // Only use paths that cross the field, including on very wide lenses.
-      let a = Math.cos(angle), b = Math.sin(angle);
-      if (Math.max(Math.abs(a)/aspect,Math.abs(b)) < lens/.66) {
-        const axis = aspect > 1 ? Math.PI/2 : 0;
-        const tilt = axis + (Math.random()<.5 ? Math.PI : 0)
-                   + (2*Math.random()-1)*Math.acos(lens*short/.66);
-        a = Math.cos(tilt); b = Math.sin(tilt);
-      }
-      if (track && dot(eye.forward,camera.right)*a+dot(eye.forward,camera.up)*b>0) {
-        a = -a; b = -b;
-      }
-      const offset = (Math.random()-.5)*1.5*lens*short;
-      const c = 1+offset*offset;
-      const start = Math.min(crossing(-a,-b*offset,c,lens*aspect,extent),
-                             crossing(-b, a*offset,c,lens,extent));
-      const end = Math.min(crossing(a,-b*offset,c,lens*aspect,clearance),
-                           crossing(b, a*offset,c,lens,clearance));
-      // Connect the entry and predicted exit with one constant world
-      // velocity. Steering after launch is free to change the view.
-      for (let i=0; i<3; i++) {
-        position[i] = camera.position[i]+range*(camera.forward[i]
-          -camera.right[i]*(start*a+offset*b)-camera.up[i]*(start*b-offset*a));
-        const exit = eye.position[i]+range*(eye.forward[i]
-          +eye.right[i]*(end*a-offset*b)+eye.up[i]*(end*b+offset*a));
-        velocity[i] = (exit-position[i])/duration + (track ? 0 : camera.velocity[i]);
-      }
-      if (!track) break;
-      // A long auto turn can carry a grazing orbit away before it enters.
-      // Check the approach and the useful aiming window before committing.
-      let usable = 0;
-      for (let j=0; j<track.length; ++j) {
-        const frame = track[j], t = duration*(j+1)/track.length;
-        for (let i=0; i<3; i++) rel[i] = position[i]+velocity[i]*t-frame.position[i];
-        const edge = lens*(Math.hypot(...rel)+dot(rel,frame.forward));
-        const margin = Math.min(edge*aspect-Math.abs(dot(rel,frame.right)),
-                                 edge-Math.abs(dot(rel,frame.up)));
-        if (j<11 && margin<-.8*extent*range) { usable = 0; break; }
-        if (margin>.58*extent*range) usable++;
-      }
-      if (usable>=8) break;
+    const position = [], velocity = [];
+    const angle = Math.random()*turn;
+    // Only use paths that cross the field, including on very wide lenses.
+    let a = Math.cos(angle), b = Math.sin(angle);
+    if (Math.max(Math.abs(a)/aspect,Math.abs(b)) < lens/.66) {
+      const axis = aspect > 1 ? Math.PI/2 : 0;
+      const tilt = axis + (Math.random()<.5 ? Math.PI : 0)
+                 + (2*Math.random()-1)*Math.acos(lens*short/.66);
+      a = Math.cos(tilt); b = Math.sin(tilt);
+    }
+    const offset = (Math.random()-.5)*1.5*lens*short;
+    const c = 1+offset*offset;
+    const start = Math.min(crossing(-a,-b*offset,c,lens*aspect,extent),
+                           crossing(-b, a*offset,c,lens,extent));
+    const end = Math.min(crossing(a,-b*offset,c,lens*aspect,clearance),
+                         crossing(b, a*offset,c,lens,clearance));
+    for (let i=0; i<3; i++) {
+      position[i] = camera.position[i]+range*(camera.forward[i]
+        -camera.right[i]*(start*a+offset*b)-camera.up[i]*(start*b-offset*a));
+      velocity[i] = drift[i] + range*(start+end)*(camera.right[i]*a+camera.up[i]*b)/duration;
     }
     const spin = () => (Math.random()<.5 ? -1 : 1)*(.11+.18*Math.random());
     this.pass = {
@@ -165,7 +123,6 @@ export class Passage {
       this.launch(camera,lens,width/height,scale);
       dt = 0;
     }
-    this.lastFlight = camera.flightTime;
     const p = this.pass;
     if (!p.struck) {
       p.yaw += p.yawRate*dt*pace;

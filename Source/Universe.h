@@ -78,8 +78,7 @@ namespace star
         Vec3 CloudOrigin() const { return cloudOrigin_; }
 
     private:
-        int BiomeForSector(int sx, int sy, int sz) const;
-        PaletteSet SectorPalette(int biome, bool adaptive, int sx, int sy, int sz) const;
+        PaletteSet BasePalette(Palette palette) const;
         struct Discovery
         {
             WorldPosition center;

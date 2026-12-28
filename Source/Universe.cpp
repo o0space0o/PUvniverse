@@ -21,11 +21,6 @@ namespace star
             { { 0.280f, 0.050f, 0.360f }, { 0.720f, 0.550f, 1.000f }, { 0.930f, 0.160f, 0.420f }, { 0.360f, 0.260f, 0.950f } },
         };
 
-        int FloorDiv(double value, double size)
-        {
-            return static_cast<int>(std::floor(value / size));
-        }
-
         uint32_t SectorKey(int sx, int sy, int sz)
         {
             return static_cast<uint32_t>(sx) * 73856093u ^ static_cast<uint32_t>(sy) * 19349663u ^
@@ -100,19 +95,13 @@ namespace star
         Reset(Palette::adaptive, kStartPosition);
     }
 
-    int Universe::BiomeForSector(int sx, int sy, int sz) const
+    // The seed selects the base pigments. The shader varies them at each
+    // material position, so moving the eye never recolours the whole scene.
+    PaletteSet Universe::BasePalette(Palette palette) const
     {
-        const int hash = RandomInt(SectorKey(sx, sy, sz) ^ regionSeed_, 7);
-        return hash % 6;
-    }
-
-    // Each 4,096-unit sector has its own colour signature. Adaptive sectors mix
-    // the biome palette with a hashed partner palette and weight the four
-    // channel families unevenly, so crossing a sector boundary reveals a
-    // distinct mood. Fixed palettes keep their theme with gentler variation.
-    PaletteSet Universe::SectorPalette(int biome, bool adaptive, int sx, int sy, int sz) const
-    {
-        const uint32_t sector = SectorKey(sx, sy, sz) ^ regionSeed_;
+        const uint32_t sector = regionSeed_;
+        const bool adaptive = palette == Palette::adaptive;
+        const int biome = adaptive ? RandomInt(sector, 7) % 6 : int(palette) - int(int(palette) > 3);
         if (biome == 6 && !vary_) return custom_;
         const bool regional = adaptive || biome == 6;
         const PaletteSet& base = biome==6?custom_:kPalettes[biome];
@@ -178,25 +167,19 @@ namespace star
         tick = now;
     }
 
-    void Universe::Reset(Palette palette, WorldPosition position)
+    void Universe::Reset(Palette palette, WorldPosition)
     {
         meteors.tick = -1;
-        const int sx = FloorDiv(position.x, kSectorSize), sy = FloorDiv(position.y, kSectorSize), sz = FloorDiv(position.z, kSectorSize);
-        const bool adaptive = palette == Palette::adaptive;
-        const int biome = adaptive ? BiomeForSector(sx, sy, sz) : int(palette) - int(int(palette) > 3);
-        target_ = SectorPalette(biome, adaptive, sx, sy, sz);
+        target_ = BasePalette(palette);
         active_ = target_;
     }
 
-    void Universe::Update(float deltaTime, Palette palette, WorldPosition position)
+    void Universe::Update(float deltaTime, Palette palette, WorldPosition)
     {
-        const int sx = FloorDiv(position.x, kSectorSize), sy = FloorDiv(position.y, kSectorSize), sz = FloorDiv(position.z, kSectorSize);
-        const bool adaptive = palette == Palette::adaptive;
-        const int biome = adaptive ? BiomeForSector(sx, sy, sz) : int(palette) - int(int(palette) > 3);
-        const auto next = SectorPalette(biome, adaptive, sx, sy, sz);
+        const auto next = BasePalette(palette);
         if (deltaTime == 0.0f)
         {
-            // Freeze an in-progress regional blend. A new palette or tint is
+            // Freeze an in-progress palette blend. A new palette or tint is
             // an edit and must be visible even when the clock is stopped.
             const auto same = [](Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
             if (!same(next.cool, target_.cool) || !same(next.pale, target_.pale) ||

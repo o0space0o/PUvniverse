@@ -18,15 +18,15 @@ namespace star
         case 330: case 351: case 412: return Glyph::save;
         case 331: case 354: case 413: return Glyph::importFile;
         case 332: case 353: case 414: case 460: return Glyph::exportFile;
-        case 335: case kAsteroidReturn: return Glyph::back;
-        case 350: case 454: case kAsteroidImpact: return Glyph::star;
+        case 335: return Glyph::back;
+        case 350: case 454: return Glyph::star;
         case 352: case 423: return Glyph::folder;
         case 406: return Glyph::up;
         case 407: return Glyph::down;
         case 408: case 459: return Glyph::remove;
         case 410: return Glyph::plus;
         case 411: return Glyph::shuffle;
-        case 415: case kGameReset: return Glyph::reset;
+        case 415: return Glyph::reset;
         case 417: return Glyph::target;
         case 421: return Glyph::duplicate;
         case 451: return Glyph::note;
@@ -37,8 +37,6 @@ namespace star
         case generatePreviews: return Glyph::star;
         case previewImages: case 458: return Glyph::camera;
         case 461: return Glyph::target;
-        case kGameSelect: return Glyph::layers;
-        case kAsteroidRotate: return asteroid_.rotating ? Glyph::pause : Glyph::reset;
         default: return Glyph::none;
         }
     }
@@ -79,7 +77,6 @@ namespace star
         switch (glyph) {
         case Glyph::none: break;
         case Glyph::play: line(-4,-5,5,0); line(5,0,-4,5); line(-4,5,-4,-5); break;
-        case Glyph::pause: line(-2.5f,-5,-2.5f,5); line(2.5f,-5,2.5f,5); break;
         case Glyph::note:
             line(1,3,1,-5); line(1,-5,5,-3);
             point(-1,4); point(-2,3); point(-1,2); point(0,2);

@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync,
   readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { crc32 } from "node:zlib";
-import { validateCatalog } from "../Web/Public/Catalog.js";
+import { validateCatalog } from "../Shared/Observatory/Catalog.js";
 
 const usage='node "Tools/Prepare music.mjs" <folder> <music-tag> <destination> [--adult] [--autoplay on|off|song.mp3] [--catalog path]';
 const digest=bytes=>createHash("sha256").update(bytes).digest("hex");

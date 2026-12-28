@@ -187,7 +187,7 @@ export class Viewer {
     }
     ctx.beginPath();ctx.roundRect(bar.x,bar.y,bar.width,bar.height,17);
     ctx.fillStyle="#09172a";
-    ctx.globalAlpha=Math.min(.99,opacity+.38);ctx.fill();ctx.globalAlpha=1;
+    ctx.globalAlpha=opacity;ctx.fill();ctx.globalAlpha=1;
     ctx.strokeStyle="#a5dfff77";ctx.stroke();
     ctx.save();ctx.clip();smoke(ctx,bar.x,bar.y,bar.width,bar.height,time,70);ctx.restore();
     ctx.textBaseline="middle";

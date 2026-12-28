@@ -24,13 +24,14 @@ cbuffer Frame : register(b0)
     float4 meteorFields[24]; // xyz = launch origin relative to camera, w = tan(FOV/4)
     float4 meteorViews[24];  // xyz = launch forward, w = launch aspect
     float4 meteorAxes[24];   // xyz = launch right, w = flyby boost
-    float4 spectrumWeights, encounterInfo; // x = lens count, y = foreground pass, z = shower slots
+    float4 spectrumWeights, encounterInfo; // x = lens count, y = foreground pass, z = shower slots, w = shutter weight
     float4 encounterHoles[32], encounterKeys[8];
     float4 distanceStyle;  // Milky Way, core light, far dust, absorption
     float4 distanceOffset; // xyz = camera position modulo the distant field period
     int4 flowInfo, seedWindow; // patch count, nearby count, sites per patch, camera sites
     float4 flowSource[8], flowCenter[8], flowPole[8], flowGrid[8], flowAxis[8];
     float4 detailLight;
+    float4 gasSize;
 };
 
 static const float kTwoPi = 6.28318530718;
@@ -54,7 +55,7 @@ float3 ParticleRandom(uint key)
     return float3((h ^ (h >> 16)) >> 8) * (1.0 / 16777216.0);
 }
 
-float3 NoiseVec(float3 p)
+float3 NoiseVec(float3 p, out float3 slope)
 {
     int3 i = (int3)floor(p);
     float3 f = frac(p);
@@ -77,7 +78,20 @@ float3 NoiseVec(float3 p)
     float3 x10 = lerp(c, d, u.x);
     float3 x01 = lerp(e, g, u.x);
     float3 x11 = lerp(h, k, u.x);
+    // Differentiate the same interpolant used to lay down the density.
+    // This reuses the eight lattice corners without extra noise samples.
+    float3 t = f * (1.0 - f);
+    slope = 30.0 * t * t * float3(
+        lerp(lerp(b.x - a.x, d.x - c.x, u.y), lerp(g.x - e.x, k.x - h.x, u.y), u.z),
+        lerp(x10.x - x00.x, x11.x - x01.x, u.z),
+        lerp(x01.x - x00.x, x11.x - x10.x, u.y));
     return lerp(lerp(x00, x10, u.y), lerp(x01, x11, u.y), u.z);
+}
+
+float3 NoiseVec(float3 p)
+{
+    float3 unused;
+    return NoiseVec(p, unused);
 }
 
 float NoiseS(float3 p)
@@ -85,15 +99,21 @@ float NoiseS(float3 p)
     return NoiseVec(p).x;
 }
 
-float Fbm3S(float3 p)
+float Fbm3S(float3 p, out float3 slope)
 {
-    float sum = 0.0;
-    sum += 0.5000 * NoiseS(p);
+    // Keep only the coarse gradient so smaller octaves cannot break a strand.
+    float sum = 0.5000 * NoiseVec(p, slope).x;
     p = p * 2.03 + float3(17.1, 9.2, 13.7);
     sum += 0.2500 * NoiseS(p);
     p = p * 2.01 + float3(5.3, 21.7, 8.9);
     sum += 0.1250 * NoiseS(p);
     return sum * (1.0 / 0.875);
+}
+
+float Fbm3S(float3 p)
+{
+    float3 unused;
+    return Fbm3S(p, unused);
 }
 
 float Fbm4S(float3 p)
@@ -143,6 +163,7 @@ struct Fields
     float dust;
     float dustFraction;
     float coldDust;
+    float3 normal;
     float tone;
     float pocket;
 };
@@ -156,8 +177,9 @@ Fields EvaluateFields(float3 worldInCells)
 
     const float base = Fbm4S(qw * 0.94 + 11.3);
     const float detail = Fbm3S(qw * 2.80 + (wt - 0.5) * 1.55 + 23.7);
-    const float bubble = Fbm3S(q * 0.60 + 47.1);
-    const float ridgeRaw = Fbm3S(qw * 1.82 + 31.9);
+    float3 wallNormal, ridgeNormal, dustNormal;
+    const float bubble = Fbm3S(q * 0.60 + 47.1, wallNormal);
+    const float ridgeRaw = Fbm3S(qw * 1.82 + 31.9, ridgeNormal);
     CloudShape shape = ShapeCloud(base, detail, bubble, ridgeRaw);
 
     Fields f;
@@ -171,12 +193,14 @@ Fields EvaluateFields(float3 worldInCells)
     f.dustFraction = saturate(0.10 + 0.62 * shape.dust + 0.16 * shape.filament);
     // Independent folded sheets can cross in front of glowing gas filaments.
     const float3 sheet = qw * float3(1.35, 3.40, 1.10) + (wt - 0.5) * 0.95;
-    const float fold = Fbm3S(sheet + float3(71.8, 39.4, 18.2));
+    const float fold = Fbm3S(sheet + float3(71.8, 39.4, 18.2), dustNormal);
     const float coldLanes = 1.0 - smoothstep(0.027, 0.123, abs(fold - 0.49));
     const float coldBody = smoothstep(0.51, 0.685, base + 0.19 * (detail - 0.5));
     f.tone = CloudTone(wt, detail, shape.rim);
     f.pocket = CloudPocket(wt, shape.density, shape.cloud, shape.rim);
     f.coldDust = coldBody * (0.14 + 0.86 * coldLanes) * (1.0 - 0.88 * shape.cavity);
+    f.normal = lerp(lerp(ridgeNormal, wallNormal, shape.rim),
+                    dustNormal * float3(1.35, 3.40, 1.10), coldBody * coldLanes);
     return f;
 }
 
@@ -258,7 +282,7 @@ struct StarVaryings
     nointerpolation float halfSize : TEXCOORD4;
     nointerpolation float2 incidence : TEXCOORD5; // transverse components of the unit ray in camera space
     nointerpolation float2 motion : TEXCOORD6; // earlier image position relative to the current center
-    nointerpolation float kind : TEXCOORD7; // star, meteor, close encounter
+    nointerpolation float kind : TEXCOORD7; // star, meteor, close encounter, galaxy
     nointerpolation float foreground : TEXCOORD8;
     nointerpolation float2 optics : TEXCOORD9; // x = vane sway, y = fringe slide
     nointerpolation float exitPhase : TEXCOORD10; // signed time from contact in wake durations
@@ -279,12 +303,25 @@ float4 DensitySample(float3 coord)
     return DensityLattice.SampleLevel(LinearClamp, coord, 0.0);
 }
 
+#include "../Shared/Formation.hlsl"
+#include "../Shared/Cloud light.hlsl"
+Texture2D<float4> GasVolume : register(t3);
+Texture2D<float4> DustBanks : register(t4);
+float4 GasSample(float2 uv) { return GasVolume.SampleLevel(LinearClamp, uv, 0); }
+#define RESOLVE_GAS
+#include "../Shared/Dust.hlsl"
+#include "../Shared/Galaxies.hlsl"
 #include "../Shared/Distance.hlsl"
 
-// Match both outputs of FullscreenVS. TEXCOORD0 is the second register.
-float4 DistancePS(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+// The scene target holds the two distant columns until the last star is drawn.
+void DistancePS(float4 position : SV_Position, float2 uv : TEXCOORD0,
+                out float4 sky : SV_Target0, out float4 banks : SV_Target1)
 {
-    return float4(DistanceLight(float2(uv.x, 1.0 - uv.y)), 0.0);
+    float3 light = DistanceLight(float2(uv.x, 1.0 - uv.y), banks);
+    float4 volume;
+    [branch] if (all(gasSize.xy == viewport.xy)) volume = GasSample(uv);
+    else volume = ResolveGas(uv, gasSize.xy);
+    sky = float4(MixGas(light, volume, distanceStyle.w), 0.0);
 }
 
 StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
@@ -308,6 +345,7 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
         uint slots = uint(encounterInfo.z);
         if (instanceId < slots) SetMeteorVertex(vertexId, instanceId, o);
         else SetEncounterVertex(vertexId, instanceId - slots, o);
+        o.shape.x *= encounterInfo.w;
         return o;
     }
     const uint n0 = (uint)counts2.y;
@@ -316,7 +354,10 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     const uint total = n0 + n1 + n2;
     if (instanceId >= total)
     {
-        SetMeteorVertex(vertexId, instanceId - total, o);
+        uint slot = instanceId - total;
+        uint meteors = uint(encounterInfo.z);
+        if (slot < meteors) SetMeteorVertex(vertexId, slot, o);
+        else SetGalaxyVertex(vertexId, slot - meteors, o);
         return o;
     }
 
@@ -328,6 +369,7 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     const bool cluster = layer == 0u && (k & 511u) < 64u;
     // Each surveyed pair uses two existing near-layer slots at every quality level.
     const bool pair = layer == 2u && k < 64u;
+    const bool illuminator = layer == 2u && k >= 64u && k < 189u;
     const uint member = cluster ? k & 63u : (pair ? k & 1u : 0u);
     const float cubeSize = pair ? 5200.0 : starOffset[layer].w;
     float3 rel;
@@ -341,6 +383,11 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
         systemKey = uint(binaryKeys[slot >> 2u][slot & 3u]);
         rel = center.xyz;
         fade = 1.0;
+    }
+    else if (illuminator)
+    {
+        LightStar(k - 64u, distanceOffset.xyz, systemKey, rel, fade);
+        if (fade <= 0.00001) return o;
     }
     else
     {
@@ -363,7 +410,7 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     }
     const uint key = systemKey + member;
     const float3 h2 = ParticleRandom(key + 0xa24baed5u);
-    const float gate = pair ? 1.0 : saturate(quality.y / max(tuning.w, 0.001)) - h2.x;
+    const float gate = pair || illuminator ? 1.0 : saturate(quality.y / max(tuning.w, 0.001)) - h2.x;
     if (gate <= 0.0) return o;
     const float gateFade = smoothstep(0.0, 0.05, gate) * CatalogLight(k, layer);
     if (cluster || pair) rel += SystemOffset(pair, member, systemKey, cubeSize);
@@ -384,14 +431,14 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
 
     const float2 view = float2(dot(rel, camRight.xyz), dot(rel, camUp.xyz));
     const float2 ndcCenter = view * float2(projScaleY / aspect, projScaleY) / divisor;
-    const float limit = StarMargin(layer, pixel, lensScale);
+    const uint population = pair || illuminator ? 2u : StellarClass(layer, h2.z);
+    const float limit = StarMargin(population, pixel, lensScale);
     if (any(abs(ndcCenter) > 1.0 + limit * viewport.zw * 2.0)) return o;
 
     // The richness gate depends on the system seed alone. Compensate for
     // cube corners in flux, so a change of viewing direction cannot cull a star.
     const float inverseDistance = 1.0 / eyeRange;
-    // Stars inside the cloud layers see only part of the dust column.
-    o.foreground = 1.0 - smoothstep(230.0, 960.0, eyeRange);
+    const float4 region = Formation(distanceOffset.xyz + rel);
     const float3 dir = abs(rel) * inverseDistance;
     const float axisMax = max(dir.x, max(dir.y, dir.z));
     const float falloff = 0.44 / (0.135 + distanceSq / (cubeSize * cubeSize));
@@ -399,12 +446,12 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     // Independent stellar properties give even close pairs distinct spectra.
     const float3 h3 = ParticleRandom(key + 0xb7e15163u);
     const float3 source = ParticleRandom(key + 0x5bf03635u);
-    // Select ordinary stars below the 0.935 diffraction threshold for both
+    // Select ordinary stars below the 0.935 beacon threshold for both
     // members. The primary sits closer to the barycenter, so it is modelled
     // as the hotter and brighter star of the pair.
     const float tail = pair
         ? lerp(member == 0u ? 0.905 : 0.860, member == 0u ? 0.932 : 0.900, source.x)
-        : source.x;
+        : illuminator ? CloudBrightness(source.x) : source.x;
     float peak;
     float sigma;
     float haloScale;
@@ -413,13 +460,13 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     float spikeStrength = 0.0;
     float spikeHalf = 1.0;
     float spikeSpread = 1.0;
-    if (layer == 0u)
+    if (population == 0u)
     {
         peak = 0.18 + 0.85 * pow(tail, 6.0);
         sigma = (0.40 + 0.42 * pow(tail, 2.0)) * pixel;
         haloScale = sigma * 1.8;
     }
-    else if (layer == 1u)
+    else if (population == 1u)
     {
         peak = 0.28 + 2.00 * pow(tail, 8.0);
         sigma = (0.46 + 0.62 * pow(tail, 2.0)) * pixel;
@@ -430,20 +477,13 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
         peak = 0.42 + 9.0 * pow(tail, 11.0);
         sigma = (0.50 + 0.95 * pow(tail, 2.0)) * pixel;
         haloScale = sigma * (2.6 + 2.2 * tail);
-        // Each beacon gets its own wing length, strength and spectral spread so
-        // equally bright stars do not carry identical stripes.
-        spikeStrength = 0.85 * smoothstep(0.935, 0.997, tail) * lerp(0.78, 1.16, h3.y);
-        spikeHalf = (14.0 + 90.0 * smoothstep(0.90, 1.0, tail)) * lensScale * lerp(0.70, 1.34, h3.x);
-        spikeSpread = lerp(0.55, 1.50, h3.z);
     }
 
-    peak *= flux * fade * gateFade * (pair ? 1.0 : axisMax * axisMax) * falloff;
+    peak *= flux * fade * gateFade * (pair || illuminator ? 1.0 : axisMax * axisMax) * falloff;
+    if (!pair && !illuminator) peak *= 1.0 + 0.92 * region.x;
     haloScale *= 0.65 + 0.35 * flux;
 
-    float halfSize = FocusStar(DistantFocus(eyeRange, layer, tail, pair), pixel, peak, sigma, haloScale);
-    spikeStrength *= lensStyle.x * smoothstep(0.45, 0.96, flux);
-    spikeHalf *= lensStyle.y;
-    if (spikeStrength > 0.0001) halfSize = max(halfSize, spikeHalf);
+    float halfSize = FocusStar(DistantFocus(eyeRange, population, tail, pair), pixel, peak, sigma, haloScale);
 
     // A field population of cool dwarfs with a luminous hot tail, expressed
     // as a true thermal spectrum rather than a synthetic hue. A binary's
@@ -451,16 +491,21 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     // cool part, so the more massive star stays the hotter one.
     const float thermal = pair
         ? (member == 0u ? lerp(0.35, 1.0, source.z) : lerp(0.0, 0.65, source.z))
-        : source.z;
+        : illuminator ? CloudHeat(source.z) : source.z;
     const float temp = StellarTemperature(thermal, tail);
     float3 tint = StarTint(key, StellarColor(temp));
-    if (spikeStrength > 0.0001 && temp < 4400.0 && h2.y < 0.65)
+    const bool beacon = population == 2u && tail > 0.935;
+    if (beacon && temp < 4400.0 && h2.y < 0.65)
     {
         // A cool giant brightens and reddens during an outburst, like a Mira variable.
         const float outburst = CoolStarOutburst(key, h2, cloudCenter.w);
         tint = (tint + outburst * float3(1.0, 0.48, 0.18)) / (1.0 + 0.75 * outburst);
         peak *= 1.0 + 1.35 * outburst;
     }
+    const float2 uv = ndcCenter * float2(0.5, -0.5) + 0.5;
+    const float4 localDust = GasVolume.SampleLevel(LinearClamp, uv, 0);
+    const float4 banks = DustBanks.SampleLevel(LinearClamp, uv, 0);
+    o.color = ObserveStar(tint, temp, h3.z) * StarTransmission(localDust, banks, eyeRange, distanceStyle.w);
 
     // The variance of a unit-width pixel is 1/12. Integrating a subpixel
     // point spread over that footprint removes the grid shimmer during flight.
@@ -470,8 +515,19 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     float2 motion = ProjectShutter(view, depth, eyeRange, viewport.y * projScaleY * 0.5, pixel);
     float2 local = corner * halfSize;
     float2 sensor = local;
-    if (spikeStrength > 0.0001)
+    if (beacon)
     {
+        // Select diffraction by incoming brightness. The aperture changes
+        // the wings only, preserving the core, halo and variability at zero.
+        const float incoming = peak * max(o.color.r, max(o.color.g, o.color.b));
+        spikeStrength = 0.85 * lensStyle.x * smoothstep(0.958, 0.998, tail)
+                      * smoothstep(1.0, 4.0, incoming) * lerp(0.78, 1.16, h3.y);
+        if (spikeStrength > 0.0001)
+        {
+            spikeHalf = (14.0 + 90.0 * smoothstep(0.90, 1.0, tail)) * lensScale * lensStyle.y * lerp(0.70, 1.34, h3.x);
+            spikeSpread = lerp(0.55, 1.50, h3.z);
+            local = corner * max(halfSize, spikeHalf);
+        }
         local += 0.5 * (corner * abs(motion) + motion);
         sensor = local;
         // A live optical assembly never sits perfectly still: focus breathing
@@ -508,7 +564,6 @@ StarVaryings StarVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     }
     o.position = float4(ndcCenter + sensor * viewport.zw * 2.0, 0.5, 1.0);
     o.local = local;
-    o.color = ObserveStar(tint, temp, h3.z);
     o.shape = float3(peak, sigma, haloScale);
     o.spikes = float4(spikeHalf, spikeStrength, lensScale, spikeSpread);
     o.halfSize = halfSize;
@@ -594,7 +649,7 @@ float3 StarSensorSample(float2 p, StarVaryings i)
 
     // The wider aureole leans toward the blue end because short wavelengths
     // scatter more in the optics, as in a real camera glare.
-    const float3 scattering = lerp(i.color, float3(0.55, 0.68, 1.0), 0.32);
+    const float3 scattering = i.color * float3(0.856, 0.898, 1.0);
 
     float3 c = i.color * (peak * core);
     c += i.color * (peak * 0.040 * halo) * window;
@@ -616,18 +671,15 @@ float3 StarSensorSample(float2 p, StarVaryings i)
     return max(c, 0.0);
 }
 
-float4 StarLight(float3 light, float foreground)
-{
-    // Store foreground luminance in the additive star buffer's alpha channel.
-    return float4(light, foreground * dot(light, float3(0.2126, 0.7152, 0.0722)));
-}
-
 #define TRANSIT_FRAGMENT
 #include "../Shared/Encounters.hlsl"
 #undef TRANSIT_FRAGMENT
 
 float4 StarPS(StarVaryings i) : SV_Target
 {
+    [branch]
+    if (i.kind > 2.5) return float4(GalaxyLight(i.local, i.color, i.shape, i.spikes, i.optics, i.incidence, i.halfSize,
+        i.foreground, i.position.xy * viewport.zw), 0.0);
     [branch]
     if (i.kind > 1.5) return float4(TransitLight(i.local, i.color, i.shape, i.spikes, i.incidence,
         i.motion, i.halfSize, i.foreground, i.optics, i.exitPhase), 0.0);
@@ -636,12 +688,12 @@ float4 StarPS(StarVaryings i) : SV_Target
 
     const float3 current = StarSensorSample(i.local, i);
     [branch]
-    if (dot(i.motion, i.motion) <= 0.0001) return StarLight(current, i.foreground);
+    if (dot(i.motion, i.motion) <= 0.0001) return float4(current, 0.0);
 
     // Simpson integration across the open shutter preserves total light.
     const float3 middle = StarSensorSample(i.local - 0.5 * i.motion, i);
     const float3 earlier = StarSensorSample(i.local - i.motion, i);
-    return StarLight((current + 4.0 * middle + earlier) / 6.0, i.foreground);
+    return float4((current + 4.0 * middle + earlier) / 6.0, 0.0);
 }
 
 // ---------------------------------------------------------------------------
@@ -650,9 +702,9 @@ float4 StarPS(StarVaryings i) : SV_Target
 // ---------------------------------------------------------------------------
 struct CloudSite
 {
-    float4 geometry;  // xyz = cell-relative position, w = radius
+    float4 geometry;  // xyz = cell-relative position, w = packed radius and incident light
     float4 weights;   // emission in the four palette colors
-    float4 light;     // white emission, dust optical depth, orientation, packed cloud material
+    float4 light;     // scattered light, dust optical depth, strand frame, cloud material
 };
 
 RWStructuredBuffer<CloudSite> CloudOutput : register(u0);
@@ -660,6 +712,7 @@ StructuredBuffer<CloudSite> CloudSites : register(t1);
 
 #include "../Shared/Cloud sites.hlsl"
 #include "../Shared/Cloud flow.hlsl"
+#include "../Shared/Cloud interior.hlsl"
 
 [numthreads(64, 1, 1)]
 void SeedClouds(uint3 thread : SV_DispatchThreadID)
@@ -679,22 +732,24 @@ void SeedClouds(uint3 thread : SV_DispatchThreadID)
     float radius = lerp(20.0, 56.0, pow(max(rnd.y, 0.0), 2.1));
     radius *= 1.0 + 0.85 * saturate((rnd.z - 0.925) / 0.075);
     radius *= 0.82 + 0.36 * f.cloud;
-    const float weight = max(f.density, 0.64 * f.coldDust) * (32.0 / radius);
+    const float3 world = (cloudCenter.xyz + material) * tuning.z;
+    const float4 region = Formation(world);
+    const float weight = max(f.density, 0.64 * f.coldDust) * (32.0 / radius) * (1.0 + 0.95 * region.x);
     if (weight < 0.000006)
     {
         CloudOutput[instanceId] = result;
         return;
     }
 
-    // Directional starlight baked in material space: the face toward the key
-    // light passes more gas than the shadowed side, so each clump reads as a
-    // lit volume while the field drifts with its currents.
-    const float3 lightStep = kCloudKeyLight * 0.34;
+    // Bake local visibility along the incident stellar flux. Keep the two
+    // density probes close to the illuminated face near a bright source.
+    const CloudLight stars = IncidentStarlight(world, kCloudKeyLight);
+    const float3 lightStep = stars.direction * (0.34 / (1.0 + 1.8 * stars.power));
     const Fields toward = EvaluateFields(field + lightStep);
     const Fields away = EvaluateFields(field - lightStep);
     const float facing = saturate(0.5 + 1.60 * (away.density - toward.density));
     const float selfShadow = exp(-1.15 * (toward.density + 0.50 * toward.filament));
-    const float illumination = 0.12 + (0.62 + 0.80 * facing) * selfShadow;
+    const float illumination = 0.12 + (0.62 + 0.80 * facing) * selfShadow * (1.0 + 2.45 * stars.power);
 
     const float3 grain = ParticleRandom(id + 0x243f6a89u);
     const float threshold = grain.x;
@@ -704,12 +759,23 @@ void SeedClouds(uint3 thread : SV_DispatchThreadID)
     const float coldCore = smoothstep(0.12, 0.72, f.coldDust);
     const float radiance = emission * (1.0 - dust) * (1.0 - 0.94 * coldCore) * weight * (0.86 + 0.28 * grain.y) * illumination;
     const float heat = saturate(f.rim * 0.62 + f.filament * 0.62 + f.cavity * 0.32);
-    result.geometry = float4(material, radius);
+    // Follow the ridges of the gas and dust through the local formation.
+    // The strongest octave varies smoothly over many neighboring sites.
+    const float3 strand = cross(f.normal, region.yzw);
+    const float frame = band + floor(min(rnd.x, 0.9999995) * 1024.0) / 1024.0
+                      + PackDirection(strand) / 4194304.0;
+    const float scattering = 0.30 * heat * heat * (0.65 + 0.35 * f.detail) + 0.46 * stars.power;
+    const float tone = saturate(f.tone + 0.34 * stars.warmth);
+    // Radius is bounded by 56 * 1.85 * 1.18. Keep 1/16 unit resolution
+    // and use the remaining 13 bits for direction and spectral family.
+    const float lens = floor(radius * 16.0 + 0.5) * 8192.0 + 2.0 * PackDirection(stars.direction)
+                     + step(0.030, stars.warmth);
+    result.geometry = float4(material, lens);
     result.weights = PaletteWeights(f) * radiance;
-    result.light = float4(0.30 * heat * heat * (0.65 + 0.35 * f.detail) * radiance,
+    result.light = float4(scattering * radiance,
                           (opacity * dust + 1.65 * f.coldDust) * weight * 0.48,
-                          band + min(rnd.x, 0.9999995), CloudMaterial(floor(grain.z * 4.0), f.tone,
-                              CoreBlend(f.pocket, toward.density, away.density, coldCore, dust)));
+                          frame, CloudMaterial(floor(grain.z * 4.0), tone,
+                              CoreBlend(f.pocket, toward.density, away.density, coldCore, dust), RegionBand(region.yzw)));
     CloudOutput[instanceId] = result;
 }
 struct GasVaryings
@@ -720,6 +786,7 @@ struct GasVaryings
     nointerpolation uint spriteChannel : TEXCOORD2;
     nointerpolation float4 currents : TEXCOORD3;
     nointerpolation float4 core : TEXCOORD4;  // rgb = primary core emission, a = core blend strength
+    nointerpolation float2 dustColumn : TEXCOORD6;
     nointerpolation float4 core2 : TEXCOORD5; // rgb = secondary core emission, a = color bias
 };
 
@@ -735,7 +802,10 @@ GasVaryings GasVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const bool delivery = quality.w > 0.0;
     const uint index = delivery ? uint(flowInfo.w) + vertexId : instanceId;
     CloudSite site = CloudSites[index];
-    ResolveSite(site);
+    // Measure the strand before quality-dependent normalization.
+    const float contrast = saturate(24.0 * (site.weights.z + site.light.y));
+    float strand, incident;
+    ResolveSite(site, strand, incident);
     const float radius = site.geometry.w;
     if (radius == 0.0) return o;
 
@@ -752,72 +822,76 @@ GasVaryings GasVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const float3 view = ToView(rel);
     const float2 projection = float2(camUp.w / camRight.w, camUp.w);
     const float eyeRange = length(rel);
+    o.dustColumn = float2(eyeRange, 0.0);
     const float mist = 1.0 - smoothstep(105.0, 330.0, eyeRange);
     const float extent = 1.10 * radius * (1.0 + 0.22 * mist) * (1.0 + 0.54 * flow.stretch);
-    // Fade nearby clouds before they can cover a wide part of the view with a
-    // magnified mask. A site is fully visible only below roughly 9 degrees of
-    // angular radius and starts appearing below about 15 degrees.
-    const float clearance = smoothstep(max(55.0, 3.6 * extent), max(170.0, 6.5 * extent), eyeRange);
-    if (clearance <= 0.0) return o;
-    const float divisor = eyeRange + view.z;
-    if (divisor <= 0.00001 * eyeRange) return o;
-    const float2 center = view.xy / divisor;
-    // No cloud may exceed about 11 degrees of angular radius, and the
-    // stereographic bound keeps a patch near the rear pole from wrapping in.
-    const float visibleExtent = min(extent, 0.20 * eyeRange);
-    const float scale = visibleExtent / max(divisor, eyeRange);
-    const float2 limit = 1.0 + 1.415 * scale * projection;
-    if (any(abs(center) * projection > limit)) return o;
-
-    // Each site carries a fixed world-space tangent frame, so the same patch
-    // projects from any camera angle without swimming on screen.
+    const float range = eyeRange / extent;
+    const bool interior = range < 1.6;
+    const bool crossing = range < 3.8;
+    const float clearance = 0.44 + 0.56 * smoothstep(1.7, 6.0, range);
+    const float3 dir = rel / max(eyeRange, 0.0001);
     const float angle = site.light.z;
-    const float3 n = normalize(float3(0.37, 0.84, 0.40) + 0.25 * float3(cos(angle), sin(angle), cos(2.0 * angle)));
-    const float3 axis = abs(n.y) < 0.90 ? float3(0, 1, 0) : float3(1, 0, 0);
-    const float3 u = normalize(cross(axis, n));
-    const float3 tangent = u * cos(angle) + cross(n, u) * sin(angle);
-    const float3 dir = rel / eyeRange;
-    float3 up = normalize(cross(dir, abs(dot(dir, tangent)) > 0.99999 ? n : tangent));
-    float3 right = cross(up, dir);
-    ShapeWisp(flow, dir, right, up);
     const float2 corner = float2((vertexId & 1u) ? 1.0 : -1.0, (vertexId & 2u) ? 1.0 : -1.0);
-    // Transport the tangent basis to the sensor. Both axes retain the same
-    // scale and all four corners share one depth, avoiding diagonal seams.
-    const float3 offset = ToView(right * corner.x + up * corner.y);
-    const float2 planeOffset = offset.xy - center * offset.z;
-    o.position = float4((center + planeOffset * scale) * projection, 0.5, 1.0);
-    o.local = corner * 1.10;
+    if (interior)
+    {
+        if (!CloudBounds(view, 0.52 * extent, projection, corner, o.local)) return o;
+        o.position = float4(o.local * projection, 0.5, 1.0);
+    }
+    else
+    {
+        const float divisor = eyeRange + view.z;
+        if (divisor <= 0.00001 * eyeRange) return o;
+        if (view.z < -0.5 * eyeRange && length(view.xy) <= 1.5 * extent) return o;
+        const float2 center = view.xy / divisor;
+        // Reserve enough room for both the chord and the atlas throughout
+        // their blend. Stretch is continuous as a wisp crosses the sensor.
+        const float scale = extent * (0.76 + 0.24 * smoothstep(2.4, 5.0, range)) / divisor;
+        const float strength = (0.30 + 0.44 * contrast) * (0.50 + 0.65 * angle / kTwoPi)
+                             * smoothstep(3.8, 6.1, range) * (1.0 - flow.stretch);
+        const float2 limit = 1.0 + 1.415 * (1.0 + strength) * scale * projection;
+        if (any(abs(center) * projection > limit)) return o;
+
+        const float3 n = normalize(float3(0.37, 0.84, 0.40) + 0.25 * float3(cos(angle), sin(angle), cos(2.0 * angle)));
+        const float3 axis = abs(n.y) < 0.90 ? float3(0, 1, 0) : float3(1, 0, 0);
+        const float3 u = normalize(cross(axis, n));
+        const float3 tangent = u * cos(angle) + cross(n, u) * sin(angle);
+        float3 up = normalize(cross(dir, abs(dot(dir, tangent)) > 0.99999 ? n : tangent));
+        float3 right = cross(up, dir);
+        ShapeStrand(strand, dir, strength, right, up);
+        flow.stretch *= smoothstep(3.8, 5.2, range);
+        ShapeWisp(flow, dir, right, up);
+        const float3 x = ToView(right);
+        const float3 y = ToView(up);
+        const float2 axisX = (x.xy - center * x.z) * scale;
+        const float2 axisY = (y.xy - center * y.z) * scale;
+        o.position = float4((center + axisX * corner.x + axisY * corner.y) * projection, 0.5, 1.0);
+        o.local = corner * 1.10;
+        if (crossing) o.core2 = float4(axisX, axisY) / 1.10;
+    }
+    const float3 scattering = lerp(float3(0.78, 0.86, 1.0), float3(1.13, 0.77, 0.52), 2.0 * frac(incident * 0.5));
     const float3 emission = palette[0].rgb * site.weights.x + palette[1].rgb * site.weights.y
                           + palette[2].rgb * site.weights.z + palette[3].rgb * site.weights.w
-                          + float3(0.78, 0.86, 1.0) * site.light.x;
+                          + scattering * site.light.x;
     const float3 mergedEmission = (emission + float3(0.045,0.33,1.25) * gasStyle.x *
         (site.weights.x + 0.5 * site.weights.y + 0.26 * site.light.x)) *
         max(0.15, 1.0 + (gasStyle.y-1.0) * (smoothstep(0.0001,0.018,site.weights.z) - 0.28));
-    // Single scattering with a Henyey-Greenstein phase: looking toward the
-    // key light brightens the wisps on their lit faces and adds a soft
-    // forward-scattered halo, the visual cue of a volume rather than a decal.
-    const float anisotropy = 0.62;
-    const float cosLight = dot(dir, kCloudKeyLight);
-    const float phaseDenominator = max(1.0 + anisotropy * anisotropy - 2.0 * anisotropy * cosLight, 0.05);
-    const float phase = (1.0 - anisotropy * anisotropy) / (phaseDenominator * sqrt(phaseDenominator));
-    const float phasePeak = (1.0 + anisotropy) / ((1.0 - anisotropy) * (1.0 - anisotropy));
-    // Compress the forward lobe into a bounded photographic response: about
-    // 0.86 away from the light up to 1.52 toward it, plus a soft halo.
-    const float forward = pow(saturate(phase / phasePeak), 0.42);
+    float cosLight = dot(dir, ReadDirection(floor(incident * 0.5))) * saturate(range);
+    float forward = CloudScattering(cosLight);
     const float3 scatterTint = palette[1].rgb * 0.55 + palette[0].rgb * 0.30 + palette[2].rgb * 0.15;
     const float mergedLuma = dot(mergedEmission, float3(0.2126, 0.7152, 0.0722));
-    const float3 litEmission = mergedEmission * (0.74 + 0.78 * forward) + scatterTint * (mergedLuma * 0.34 * forward * forward);
+    const float3 litEmission = mergedEmission * (0.74 + 0.78 * forward) + scatterTint * (mergedLuma * 0.42 * forward * forward);
     const float dustDepth = site.light.y;
     float radiance = dot(litEmission, float3(0.2126, 0.7152, 0.0722));
     const float localMix = palette[3].w;
-    float tone, pocket;
-    ReadCloudMaterial(site.light.w, tone, pocket);
-    const float3 body = lerp(litEmission, CloudTint(tone, radiance), localMix);
+    float tone, pocket, region;
+    ReadCloudMaterial(site.light.w, tone, pocket, region);
+    tone = RegionTone(tone, region, distanceOffset.w);
+    const float3 body = RegionPigment(lerp(litEmission, CloudTint(tone, radiance), localMix), region, distanceOffset.w);
     const float3 veilColor = radiance * float3(0.84, 0.92, 1.0);
     float3 closeEmission = lerp(body, veilColor, 0.52 * mist);
     float3 closeCore = closeEmission;
     float3 closeCore2 = closeEmission;
-    if (pocket > 0.0)
+    if (pocket > 0.0 && !crossing)
     {
         // Nearby layers share a hue range. The atlas picks out individual
         // folds inside it, leaving the wispy edges at the base color.
@@ -835,10 +909,29 @@ GasVaryings GasVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     // Dark dust is a signed offset around the calibrated dust opacity:
     // -0.10 removes 10% and +0.10 adds 10%, with 0.00 as the standard environment.
     o.color = float4(closeEmission * (1.0 - 0.46 * mist), closeDust * (1.0 + gasStyle.z)) * extentFade;
-    const float visibility = (1.0 - 0.46 * mist) * extentFade;
-    o.core = float4(closeCore * visibility, 0.82 * pocket);
-    o.core2 = float4(closeCore2 * visibility, 0.24 * (tone - 0.5));
+    // Shield the inner knots, with less extinction through infrared
+    // filters and in plasma heated by a passing compact object.
+    float cold = (1.0 - flow.heat) * (1.0 - 0.86 * spectrumWeights.x - 0.94 * spectrumWeights.y);
+    o.dustColumn.y = 0.37 * radiance * extentFade * cold * (1.0 + gasStyle.z)
+                   * smoothstep(1.6, 3.8, range);
+    if (crossing)
+    {
+        const float3 sphere = view / (0.52 * extent);
+        o.core = float4(sphere, 1.0 - dot(sphere, sphere));
+        if (interior)
+        {
+            o.spriteChannel = 5u;
+            return o;
+        }
+    }
+    else
+    {
+        const float visibility = (1.0 - 0.46 * mist) * extentFade;
+        o.core = float4(closeCore * visibility, 0.82 * pocket * smoothstep(3.8, 5.2, range));
+        o.core2 = float4(closeCore2 * visibility, 0.24 * (tone - 0.5));
+    }
     o.spriteChannel = (uint)site.light.w;
+    if (crossing) o.spriteChannel += 8u;
     const float seed = angle / kTwoPi;
     const float t = gasStyle.w * (0.78 + 0.46 * seed);
     o.currents = frac(seed * float4(1.0, 3.61, 4.28, 2.77) + t * float4(0.127, -0.101, -0.193, 0.179));
@@ -854,9 +947,10 @@ float Wave(float phase)
     return 16.0 * x * (0.5 - abs(x));
 }
 
-float4 GasPS(GasVaryings i) : SV_Target
+float4 GasLight(GasVaryings i)
 {
     if (i.spriteChannel == 4u) return i.color;
+    if (i.spriteChannel == 5u) return i.color * CloudChord(i.local, i.core);
     // Every shear has unit Jacobian determinant. Crossing the currents on
     // two axes and two diagonals stirs the entire mask without a fixed pivot.
     float2 p = i.local;
@@ -867,13 +961,23 @@ float4 GasPS(GasVaryings i) : SV_Target
     q.y += 0.023 * Wave(1.87 * q.x + i.currents.w);
     p = float2(q.x - q.y, q.x + q.y) * 0.70710678;
     const float4 texel = SpriteAtlas.Sample(LinearClamp, p * 0.5 + 0.5);
-    const float mask = texel[i.spriteChannel];
+    const float coverage = texel[i.spriteChannel & 3u];
+    const float mask = sqrt(coverage);
+    float folds = sqrt(texel[(i.spriteChannel + 1u) & 3u]) - 0.32 * mask;
+    float dust = i.color.a + CloudCoreDust(mask, folds, i.dustColumn.y);
+    if (i.spriteChannel >= 8u)
+        return float4(i.color.rgb, dust) * NearCoverage(i.local, i.core, i.core2, coverage);
     // The second mask shares the moving currents. Blend each particle's
     // pigments before its light joins the rest of the gas column.
     const float core = smoothstep(0.32, 0.84, mask) * i.core.a;
-    const float folds = texel[(i.spriteChannel + 1u) & 3u] - 0.32 * mask;
     const float marbling = smoothstep(0.06, 0.45, folds + 0.24 * (p.x - p.y) + i.core2.a);
     const float3 heart = lerp(i.core.rgb, i.core2.rgb, marbling);
     const float3 color = lerp(i.color.rgb, heart, core);
-    return float4(color, i.color.a) * (mask * mask);
+    return float4(color, dust) * coverage;
+}
+
+void GasPS(GasVaryings i, out float4 volume : SV_Target0, out float4 columns : SV_Target1)
+{
+    volume = GasLight(i);
+    columns = volume.a * DustWeights(i.dustColumn.x);
 }

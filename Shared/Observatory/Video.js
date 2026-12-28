@@ -185,7 +185,7 @@ async function render(job,config,source,scene,file,preview,live,load=nextSection
           if(!settings.paused) universe.update(camera.position,settings.palette,1/fps);
         }
         settings.cloudTime=scene.cloudTime+delta*settings.currents;
-        renderer.draw(camera,universe,scene.time+delta,settings,true);
+        renderer.movieFrame(camera,universe,scene.time+delta,settings);
         renderer.present(scene.time+delta,settings,opening!=null?renderer.targets.stars:null,bounds?1:0,-1,null,null,bounds,orbit);
         if(opening!=null) renderer.drawOpening(opening);
         encodeFrame(canvas);

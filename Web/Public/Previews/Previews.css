@@ -1,0 +1,102 @@
+@font-face {
+  font-family: Oxanium;
+  src: url("../Oxanium.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  font: 520 16px/1.5 Oxanium, "Segoe UI", sans-serif;
+  color: #f2f6ff;
+  background: #070c18;
+  --edge: #88a6cc73;
+  --focus: #a4edf2;
+}
+
+*, *::before { box-sizing: border-box; }
+
+body {
+  width: min(100% - 2 * clamp(16px, 4vw, 56px), 86rem);
+  min-height: 100svh;
+  margin: 0 auto;
+  background: radial-gradient(ellipse at 60% 20%, #142440, transparent 70%);
+}
+
+.titlebar, .page-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.titlebar {
+  min-height: 68px;
+  padding: 10px 0;
+  border-bottom: 1px dotted var(--edge);
+}
+
+.brand {
+  color: inherit;
+  font-size: 1.125rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.action {
+  display: inline-block;
+  padding: 7px 12px;
+  border: 1px dotted var(--edge);
+  border-radius: 8px;
+  color: var(--focus);
+  font-size: .9rem;
+  text-decoration: none;
+}
+
+.action:hover, .preview:hover { border-color: var(--focus); }
+
+a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+
+main { padding: clamp(24px, 6vw, 76px) 0; }
+
+.page-heading { margin-bottom: clamp(16px, 3vw, 30px); }
+
+h1 {
+  margin: 0;
+  font-size: clamp(2rem, 5vw, 3.5rem);
+  font-weight: 680;
+  line-height: 1.1;
+}
+
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+  gap: clamp(16px, 2.5vw, 32px);
+}
+
+figure { margin: 0; }
+
+.preview {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: #030712;
+}
+
+.preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+figcaption {
+  margin: 10px 0 0;
+  color: #d3def0;
+  font-weight: 600;
+}

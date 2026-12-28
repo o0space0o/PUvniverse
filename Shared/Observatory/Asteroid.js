@@ -166,12 +166,14 @@ out vec3 material;
 out vec3 normal;
 out vec3 viewDir;
 out float dust;
+flat out float albedo, diameter;
 void main() {
     RockVertex v;
     RockProject(RockSite(stone,face,ore),uint(gl_VertexID),vec2(0.0),v);
     gl_Position = v.position;
     gl_Position.z = v.position.z * 2.0 - 1.0;
     sphere = v.sphere;
+    diameter = v.diameter;
     rotation = v.rotation;
     // Conservative sprite bounds. The pixel shader resolves the exact
     // projected sphere, including subpixel edges and nearby overlaps.
@@ -179,7 +181,9 @@ void main() {
       ? 1.0+1.07*sphere.w*rockCanvas.x*4.8/((4.8-sphere.z)*StrikeExtent(rockSpin.w))
       : v.diameter;
     tint = v.tint;
-    if (tint.a>0.) tint.rgb=illuminate(v,v.dust < -1.5 ? vec3(.5) : ore.rgb);
+    vec3 mineral=v.dust < -1.5 ? vec3(.5) : ore.rgb;
+    albedo=dot(mineral,vec3(.2126,.7152,.0722));
+    if (tint.a>0.) tint.rgb=illuminate(v,mineral);
     if (passage.z!=0. && tint.a>0. && moveGrain(tint,v.position,v.dust>=0.)) {
         dust=2.;
         return;
@@ -215,8 +219,8 @@ void main() {
 }`;
 const drawFragment = header + "#define ROCK_PIXEL\n" + rock + flight + `
 uniform highp sampler2D rockDepth;
-uniform vec4 lightGrade;
 flat in vec4 sphere, rotation;
+flat in float albedo, diameter;
 in vec4 tint;
 in vec3 material;
 in vec3 normal;
@@ -226,15 +230,24 @@ layout(location=0) out vec4 color;
 layout(location=1) out vec4 nearGrain;
 void main() {
     gl_FragDepth = gl_FragCoord.z;
+    bool chip=dust==0. && RockChip(sphere.w) && diameter>2.;
+    if (chipPass && !chip) discard;
     if (dust>1.5) {
         color=vec4(tint.rgb*tint.a,tint.a);
         nearGrain=vec4(tint.a);
         return;
     }
+    vec2 local=vec2(gl_PointCoord.x,1.0-gl_PointCoord.y)*2.0-1.0;
+    float z=sphere.z;
+    if (chip) {
+        z+=sphere.w*ChipSurface(tint,local,normal,material,diameter,color);
+        if (chipPass && color.a<.999) discard;
+    }
     if (fieldView.z>0.0) {
         vec2 uv = .5+(gl_FragCoord.xy-fieldView.xy)/(2.0*fieldView.z*fieldView.w);
         if (all(greaterThanEqual(uv,vec2(0))) && all(lessThan(uv,vec2(1))) &&
-            gl_FragCoord.z>=textureLod(rockDepth,uv,0.0).r) discard;
+            1.-.03/max(.03,4.8-z)>=textureLod(rockDepth,uv,0.0).r) discard;
+        gl_FragDepth=GrainDepth(z);
     }
     vec3 surface = material;
     if (dust < 0.0) {
@@ -252,18 +265,43 @@ void main() {
         float z = c.y*offset.z-s.y*offset.y;
         surface += vec3(c.x*offset.x-s.x*z,c.y*offset.y+s.y*offset.z,s.x*offset.x+c.x*z);
         if (dust < -1.5) {
-            color=vec4(CoreFace(tint.rgb,surface,hit,normal,rotation,lightGrade.z),1.);
-            nearGrain=vec4(smoothstep(.35,1.2,hit.z),0.,0.,1.);
+            color=vec4(CoreFace(tint.rgb,surface,hit,normal,rotation,nearGrain),1.);
             return;
         }
     }
-    RockPixel(tint,vec2(gl_PointCoord.x,1.0-gl_PointCoord.y)*2.0-1.0,surface,normal,viewDir,dust,color);
-    nearGrain=vec4(color.a*smoothstep(.35,1.2,sphere.z),0.,0.,color.a);
+    if (!chip) RockPixel(tint,local,surface,normal,viewDir,dust,color);
+    // The second attachment is a facet cache for bonded stone and an
+    // independent foreground coverage mask for airborne particles.
+    nearGrain=dust<0. ? vec4(.5+.5*normal,albedo)
+                      : vec4(color.a*smoothstep(.35,1.2,z),0.,0.,color.a);
 }`;
 
 function disposeModel(gl,model) {
   if (model.array) gl.deleteVertexArray(model.array);
+  if (model.chips) gl.deleteBuffer(model.chips);
   for (const stream of model.streams) if (stream) gl.deleteBuffer(stream);
+}
+
+// Match the exact coarse-tail gate in DebrisRadius. Only these sites
+// (under 1% of the catalogue) can require a second, depth-writing draw.
+function opaqueChips(gl, model, index) {
+  if (!model.chips) {
+    const ids=[];
+    const seed=Math.imul(index,0x6a09e667)+143;
+    for (let i=0;i<count;i++) {
+      let h=seed+i;
+      h=Math.imul(h^(h>>>16),0x7feb352d);
+      h=Math.imul(h^(h>>>15),0x846ca68b);
+      if (((h^(h>>>16))>>>8)*148<16777216) ids.push(i);
+    }
+    const buffer=gl.createBuffer();
+    if (!buffer) throw Error("Fragment index unavailable.");
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,buffer);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(ids),gl.STATIC_DRAW);
+    model.chips=buffer;
+    model.chipCount=ids.length;
+  } else gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,model.chips);
+  gl.drawElements(gl.POINTS,model.chipCount,gl.UNSIGNED_INT,0);
 }
 
 // Only the immutable rock data is cached per model. The depth surface,
@@ -320,7 +358,7 @@ export class Asteroid {
     for (let tier=Math.min(level,this.ceiling); tier>=0; --tier) {
       const side = asteroidTiers[tier].size;
       if (this.layer?.width===side) return false;
-      let layer, depth;
+      let layer, depth, facets;
       try {
         layer = target(gl,side,side,false);
         depth = gl.createTexture();
@@ -331,9 +369,20 @@ export class Asteroid {
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
         gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,depth,0);
+        facets = gl.createTexture();
+        if (!facets) throw Error("Asteroid facet texture unavailable.");
+        gl.bindTexture(gl.TEXTURE_2D,facets);
+        gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,side,side);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,facets,0);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);
         if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)
           throw Error("Asteroid depth buffer unavailable.");
       } catch (error) {
+        if (facets) gl.deleteTexture(facets);
         if (depth) gl.deleteTexture(depth);
         if (layer) {
           gl.deleteFramebuffer(layer.buffer);
@@ -350,6 +399,7 @@ export class Asteroid {
       this.disposeSurface(gl);
       this.layer = layer;
       this.depth = depth;
+      this.facets = facets;
       return true;
     }
     return false;
@@ -358,9 +408,10 @@ export class Asteroid {
   disposeSurface(gl) {
     if (!this.layer) return;
     gl.deleteTexture(this.depth);
+    gl.deleteTexture(this.facets);
     gl.deleteFramebuffer(this.layer.buffer);
     gl.deleteTexture(this.layer.texture);
-    this.layer = this.depth = null;
+    this.layer = this.depth = this.facets = null;
   }
 
   // Map order is least to most recently selected. Protect the current
@@ -595,11 +646,16 @@ export class Asteroid {
       this.freeField(gl);
       this.fieldBuffer=gl.createFramebuffer();
       this.front=gl.createTexture();
-      if (!this.fieldBuffer || !this.front) {
+      this.fieldDepth=gl.createRenderbuffer();
+      if (!this.fieldBuffer || !this.front || !this.fieldDepth) {
         this.freeField(gl);
         throw Error("Particle depth unavailable.");
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER,this.fieldBuffer);
+      gl.bindRenderbuffer(gl.RENDERBUFFER,this.fieldDepth);
+      gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,stars.width,stars.height);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,this.fieldDepth);
+      gl.bindRenderbuffer(gl.RENDERBUFFER,null);
       gl.activeTexture(gl.TEXTURE8);
       gl.bindTexture(gl.TEXTURE_2D,this.front);
       gl.texStorage2D(gl.TEXTURE_2D,1,gl.R8,stars.width,stars.height);
@@ -618,16 +674,20 @@ export class Asteroid {
       this.fieldColor=stars.texture;
     } else gl.bindFramebuffer(gl.FRAMEBUFFER,this.fieldBuffer);
     gl.viewport(0,0,stars.width,stars.height);
-    if (clear) {
-      gl.clearColor(0,0,0,0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-    }
+    // Distinct flybys have independent local depth frames. Preserve
+    // outgoing color when a new pass arrives, but reset its depth.
+    gl.depthMask(true);
+    gl.depthFunc(gl.LESS);
+    gl.enable(gl.DEPTH_TEST);
+    gl.clearColor(0,0,0,0);
+    gl.clear(gl.DEPTH_BUFFER_BIT | (clear ? gl.COLOR_BUFFER_BIT : 0));
   }
 
   freeField(gl) {
     if (this.fieldBuffer) gl.deleteFramebuffer(this.fieldBuffer);
+    if (this.fieldDepth) gl.deleteRenderbuffer(this.fieldDepth);
     if (this.front) gl.deleteTexture(this.front);
-    this.front=this.fieldBuffer=this.fieldColor=null;
+    this.front=this.fieldBuffer=this.fieldColor=this.fieldDepth=null;
   }
 
   // The HDR star layer is available after grading. Draw older ejecta
@@ -644,16 +704,17 @@ export class Asteroid {
     if (!this.drift?.packets.length) return false;
     const {width,height,stars} = targets;
     this.field(gl,stars,true);
-    gl.disable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
     this.drift.draw(gl,play,this.coast,reach,width,height);
     gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    gl.disable(gl.DEPTH_TEST);
     return true;
   }
 
   release(gl) {
-    // Keep the one-byte coverage map paired with the current HDR target.
+    // Keep coverage and fragment depth paired with the current HDR target.
     // Rebuilding its framebuffer on every visit forces a driver round trip.
     // Resize, pressure trim and failed setup all retire the pair.
     if (this.index<0 && !this.drift) return;
@@ -665,7 +726,7 @@ export class Asteroid {
 
   get samples() { return this.models.get(this.index)?.samples ?? null; }
 
-  render({ gl, empty, feedback, targets, asteroidLevel=defaultAsteroidLevel }, pose, target, play, trailing, exposure=.65, scale=1) {
+  render({ gl, empty, feedback, targets, asteroidLevel=defaultAsteroidLevel }, pose, target, play, trailing, scale=1) {
     this.cleared = false;
     if (!this.ready(gl)) return null;
     const resized = this.surface(gl,target,asteroidLevel);
@@ -770,7 +831,7 @@ export class Asteroid {
     gl.useProgram(object);
     if (view) gl.uniform4fv(uniform.inspectionOrbit,view);
     if (this.path) this.path.position = starPosition(this.path, time);
-    lights(gl,uniform,pose,this.path,time,play,targets,exposure,scale);
+    lights(gl,uniform,pose,this.path,time,play,targets,scale);
     gl.activeTexture(gl.TEXTURE6);
     gl.bindTexture(gl.TEXTURE_2D,null);
     gl.uniform1i(uniform.rockDepth,6);
@@ -807,18 +868,24 @@ export class Asteroid {
     const inTransit = pulling && Math.abs(pose[24]) > (Math.abs(pose[25]) < 1.5 ? .62 : .47);
     if (disturbed || !inTransit) gl.drawArrays(gl.POINTS, 0, disturbed ? count : skin);
     if (disturbed || pulling) {
-      // Both modes project free grains into the full field after grading.
+      // Both modes project free grains into the full field before grading.
       // Repaint even when paused, since flight reuses this target each frame.
       const {width,height,stars} = targets;
       const x = play ? width/pose[14] : scale, y = play ? height/pose[15] : scale;
       const unit = x*pose[2]/reach[index];
       this.field(gl,stars,!trailing);
-      gl.disable(gl.DEPTH_TEST);
       gl.activeTexture(gl.TEXTURE6);
       gl.bindTexture(gl.TEXTURE_2D,this.depth);
       gl.uniform4f(uniform.fieldView,pose[0]*x,height-pose[1]*y,unit,extent);
       gl.uniform2f(uniform.fieldSize,width,height);
       gl.uniform4f(uniform.rockCanvas, 2*extent*unit, pulling ? 3 : 2, entry, exit);
+      if (disturbed) {
+        gl.uniform1i(uniform.chipPass,1);
+        opaqueChips(gl,model,index);
+        gl.uniform1i(uniform.chipPass,0);
+      }
+      // LESS rejects the already-resolved centers. Blend the remaining
+      // edges and powder without letting translucent grains write depth.
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);

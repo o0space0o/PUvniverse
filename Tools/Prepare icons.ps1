@@ -50,7 +50,7 @@ try {
     }
     foreach ($size in $sizes) { $writer.Write([byte[]]$images[$size]) }
     [IO.File]::WriteAllBytes((Join-Path $root 'Resources/Icon.ico'), $stream.ToArray())
-    [IO.File]::WriteAllBytes((Join-Path $root 'Web/Public/Star.png'), $images[64])
+    [IO.File]::WriteAllBytes((Join-Path $root 'Shared/Observatory/Star.png'), $images[64])
     [IO.File]::WriteAllBytes((Join-Path $root 'Resources/Store/App tile.png'), (ConvertTo-IconPng 300))
     [IO.File]::WriteAllBytes((Join-Path $assets 'StoreLogo.png'), (ConvertTo-IconPng 50))
     [IO.File]::WriteAllBytes((Join-Path $assets 'Square44x44Logo.png'), (ConvertTo-IconPng 44))

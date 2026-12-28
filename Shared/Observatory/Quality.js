@@ -4,9 +4,9 @@ export const defaultQuality = 3;
 export const qualityOrder = [defaultQuality, 0, 1, 2];
 const desktop = Boolean(globalThis.puvDesktop);
 export const tiers = [
-  { name: desktop ? "Medium" : "Low", gasPerCell: 512, gasSize: 1.55, stars: [48000, 20000, 6000], scale: 0.45 },
-  { name: desktop ? "High" : "Medium", gasPerCell: 1000, gasSize: 16 / 12, stars: [66000, 29000, 7500], scale: 0.60 },
-  { name: desktop ? "Ultra" : "High", gasPerCell: 1728, gasSize: 1, stars: [148000, 64000, 16000], scale: 0.75 },
+  { name: desktop ? "Medium" : "Low", gasPerCell: 512, gasSize: 1.55, stars: [48000, 20000, 6000], scale: 0.60 },
+  { name: desktop ? "High" : "Medium", gasPerCell: 1000, gasSize: 16 / 12, stars: [66000, 29000, 7500], scale: 0.70 },
+  { name: desktop ? "Ultra" : "High", gasPerCell: 1728, gasSize: 1, stars: [148000, 64000, 16000], scale: 0.84 },
   { name: "Astronomical", gasPerCell: 2744, gasSize: 0.8, stars: [330000, 140000, 34000], scale: 1 },
 ];
 export const qualityNames = tiers.map(profile => profile.name);

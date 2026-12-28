@@ -167,7 +167,7 @@ function portalState(ctx, button, opacity) {
   if (current || button.matches(":hover,:focus-visible")) {
     const tint = current ? "#65ceff32" : "#7adfff17";
     const fill = gradient(ctx,b.x,b.y,b.x,b.bottom,[[0,"#66ddff03"],[1,tint]]);
-    rounded(ctx,b.x+2.5,b.y+1.5,b.width-5,b.height-3,11,fill,null,opacity+.15);
+    rounded(ctx,b.x+2.5,b.y+1.5,b.width-5,b.height-3,11,fill,null,opacity);
   }
   focus(ctx,button,11,2.5);
 }
@@ -274,7 +274,7 @@ function titleTip(ctx, button, width, opacity) {
 function shortcuts(ctx, menu, time, opacity) {
   const b=box(menu);
   ctx.save();
-  rounded(ctx,b.x,b.y,b.width,b.height,14,"#061127","#91d5ff69",Math.min(.96,opacity+.38));
+  rounded(ctx,b.x,b.y,b.width,b.height,14,"#061127","#91d5ff69",opacity);
   smoke(ctx,b.x,b.y,b.width,b.height,time,47);
   ctx.beginPath();
   ctx.roundRect(b.x,b.y,b.width,b.height,14);
@@ -447,7 +447,7 @@ function inspectionAction(ctx,button,time,opacity) {
   ctx.save();
   ctx.scale(w/45,.79);
   ctx.fillStyle=glow;
-  ctx.globalAlpha=Math.min(1,opacity+.2);
+  ctx.globalAlpha=opacity;
   ctx.fillRect(-22,-22,44,44);
   ctx.restore();
   const angle=time*.94;
@@ -1214,7 +1214,7 @@ export class ParticleInterface {
         // In an exported clip the guide ends directly below its progress bar.
         const b=box(card), rail=box(this.tour.track);
         const height = recording ? rail.bottom - b.top + 15 : b.height;
-        rounded(ctx,b.x,b.y,b.width,height,16,"#071426f5",null,Math.min(.99,opacity+.38));
+        rounded(ctx,b.x,b.y,b.width,height,16,"#071426",null,opacity);
         smoke(ctx,b.x,b.y,b.width,height,reduced?0:time,143);
         rounded(ctx,b.x,b.y,b.width,height,16,null,"#92e9ff70");
         text(ctx,card.firstChild,cyan,2.4);

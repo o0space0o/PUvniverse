@@ -8,7 +8,7 @@ namespace star
     inline constexpr uint64_t MiB = 1024ull * 1024;
     inline constexpr uint64_t ramReserve = 2048 * MiB;
     inline constexpr uint64_t memoryMargin = 256 * MiB;
-    inline constexpr uint64_t videoHeadroom = 640 * MiB;
+    inline constexpr uint64_t videoHeadroom = 768 * MiB;
 
     // Available RAM already includes reusable standby pages. Leave extra room
     // for concurrent driver allocations and budget commit separately.
@@ -25,9 +25,9 @@ namespace star
         return GlobalMemoryStatusEx(&status) && FitsMemory(status.ullAvailPhys, status.ullAvailPageFile, extra);
     }
 
-    // Swap chain, UI, scene copy, full-size HDR buffers, volume and bloom.
+    // Swap chain, UI, scene copy, HDR scene, gas, depth columns and bloom.
     constexpr uint64_t SurfaceMemory(uint32_t width, uint32_t height)
     {
-        return uint64_t(width) * height * 48 + 64 * MiB;
+        return uint64_t(width) * height * 56 + 64 * MiB;
     }
 }

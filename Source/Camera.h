@@ -45,6 +45,7 @@ namespace star
         float strafe = 0.0f;
         float lift = 0.0f;
         bool boost = false;
+        bool aiming = false;
     };
 
     class Universe;
@@ -67,6 +68,7 @@ namespace star
         Vec3 right{};
         Vec3 up{};
         Vec3 velocity{};
+        Vec3 thrust{};
         Vec3 shutterRotation{};
         Vec3 shutterTravel{};
     private:
@@ -81,9 +83,14 @@ namespace star
             float duration, elapsed;
         } turn_{};
         void Steer(float dt, const Universe& universe, float time);
+        void PlanTurn(uint32_t seed, bool galaxy);
+        void Cruise(double dt, uint32_t seed, bool galaxy);
         Vec3 Move(float deltaTime, float exposure, const Settings& settings, const FlightInput& input);
         void Rotate(double x, double y);
         void UpdateAxes();
         double flightTime_ = 0.0;
+        uint32_t leg_ = 0;
+        struct Arc { double hold, duration, pitch, yaw; } arc_{};
+        std::array<Vec3,4> history_{};
     };
 }

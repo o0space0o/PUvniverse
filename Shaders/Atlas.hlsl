@@ -70,12 +70,16 @@ float Puff(float2 p, float seed, float2 drift)
     sheet.y += 1.5 * body + 0.68 * detail + 0.24 * wisps;
     float fold = Noise2(sheet + seed * 1.41);
     float ridge = 1.0 - smoothstep(0.018, 0.22, abs(fold - 0.5));
-    float fibres = 0.90 + 0.33 * ridge + 0.13 * (fine - 0.5);
+    // A dense sheet absorbs on one flank and breaks into narrow lit
+    // threads on the other. The footprint is filtered by the atlas mips.
+    float split = fold + 0.28 * (wisps - 0.5) + 0.15 * (fine - 0.5);
+    float seam = 1.0 - smoothstep(0.014, 0.095, abs(split - 0.36));
+    float fibres = 0.88 + 0.46 * ridge - 0.28 * seam + 0.22 * (fine - 0.5);
 
     // A second, lower-frequency warp breaks the silhouette so no two puffs read as discs.
     float shapeWarp = Fbm2(q * 0.55 + 9.2) - 0.5;
     float core = smoothstep(0.14, 0.82, n + shapeWarp * 0.20 - 0.08 * r);
-    float radial = 1.0 - smoothstep(0.06, 0.97, r);
+    float radial = 1.0 - smoothstep(0.06, 0.97, r + 0.41 * shapeWarp + 0.20 * (body - 0.5));
     return saturate(core * (0.31 + 0.69 * radial) * (0.82 + 0.49 * fine) * fibres * border);
 }
 
@@ -91,5 +95,6 @@ void main(uint3 id : SV_DispatchThreadID)
     result.y = Puff(p, 17.3, float2(1.37, -0.41));
     result.z = Puff(p, 41.9, float2(-0.62, 2.11));
     result.w = Puff(p, 73.1, float2(2.03, 1.29));
-    Atlas[id.xy] = result;
+    // Store coverage so mip filtering conserves light and optical depth.
+    Atlas[id.xy] = result * result;
 }

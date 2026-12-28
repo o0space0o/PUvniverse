@@ -19,31 +19,18 @@ function randomInt(index, salt) {
   return (value ^ (value >>> 16)) & 0x7fffffff;
 }
 
-function sectorAt(position) {
-  return position.map((coordinate) => Math.floor(coordinate / 4096));
-}
-
-function biome([x, y, z], selected, regionSeed) {
-  return selected === 3 ? randomInt(Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ regionSeed, 7) % 6 : selected - Number(selected > 3);
-}
-
-// Each 4,096-unit sector has its own colour signature. Adaptive sectors mix
-// the biome palette with a hashed partner palette and weight the four channel
-// families unevenly, so every sector reveals a distinct mood. Keep in sync
-// with Universe::SectorPalette in Source/Universe.cpp.
-function sectorPalette(position, selected, regionSeed, options) {
+// Match Universe::BasePalette. Region tint is sampled at the material site.
+function basePalette(selected, regionSeed, options) {
   const custom=selected===7;
   const base=custom ? options.colors.flatMap(c=>[c>>16,(c>>8)&255,c&255].map(n=>n/255)) : null;
   if (custom && !options.vary) return [...base, 0];
-  const [x, y, z] = sectorAt(position);
-  const sectorKey = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ regionSeed) >>> 0;
-  const index = biome([x, y, z], selected, regionSeed);
+  const index = selected === 3 ? randomInt(regionSeed, 7) % 6 : selected - Number(selected > 3);
   const regional = selected === 3 || custom;
-  const sample = salt => (randomInt(sectorKey, salt) & 65535) / 65535;
+  const sample = salt => (randomInt(regionSeed, salt) & 65535) / 65535;
   let result = base ?? colors[index].slice();
   let range = 0.14;
   if (regional) {
-    const partner = (index + 1 + randomInt(sectorKey, 59) % 5) % 6;
+    const partner = (index + 1 + randomInt(regionSeed, 59) % 5) % 6;
     const mix = (options.variation??1)*(0.12 + 0.30 * sample(60));
     result = result.map((value, i) => value + (colors[partner][i] - value) * mix);
     range = 0.30;
@@ -241,9 +228,9 @@ export class Universe {
   }
 
   update(position, selected, dt) {
-    const target = sectorPalette(position, selected, this.regionSeed, this.options);
+    const target = basePalette(selected, this.regionSeed, this.options);
     if (dt === 0) {
-      // Preserve the exact frame of a paused regional blend until a color
+      // Preserve the exact frame of a paused palette blend until a color
       // or variation edit changes that blend's destination.
       if (target.every((value, i) => value === this.paletteTarget[i])) return false;
       this.applyPalette(target);
@@ -264,7 +251,7 @@ export class Universe {
 
   reset(position, selected) {
     this.lastRate = -1;
-    this.applyPalette(sectorPalette(position, selected, this.regionSeed, this.options));
+    this.applyPalette(basePalette(selected, this.regionSeed, this.options));
   }
 
   applyPalette(target) {
@@ -286,6 +273,22 @@ function compose([x,y,z,w], [a,b,c,d]) {
           w*c + x*b - y*a + z*d, w*d - x*a - y*b - z*c];
 }
 
+const thrustResponse = 4.5;
+
+// Match the bulge direction in DistanceLight without reading back the sky.
+function galacticCenter(seed) {
+  let key = Math.imul(0x5926b4d7, 0x9e3779b9) ^ Math.imul(seed, 0x27d4eb2d);
+  key ^= key >>> 16;
+  const axis = salt => {
+    let h = key + salt;
+    h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+    h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+    return ((h ^ (h >>> 16)) >>> 8) / 16777216 - .5;
+  };
+  const yaw = .88 * axis(0x9e3779b9), pitch = .32 * axis(0x85ebca6b);
+  return [Math.sin(yaw)*Math.cos(pitch), Math.sin(pitch), Math.cos(yaw)*Math.cos(pitch)];
+}
+
 export class Camera {
   constructor() { this.reset(); }
 
@@ -294,7 +297,12 @@ export class Camera {
     this.bank = null;
     this.position = [...initialPosition];
     this.flightTime = 0;
+    this.leg = 0;
+    this.history = [];
+    this.arc = null;
     this.velocity = [0, 0, 0];
+    this.thrust = [0, 0, 0];
+    this.stationary = false;
     this.orientation = [0, 0, 0, 1];
     this.rotate(0, 0.04);
     this.rotate(-0.02, 0);
@@ -304,6 +312,7 @@ export class Camera {
   }
 
   pointAt({key, offset}, kind) {
+    this.flightTime = 0;
     const target = direction(offset);
     const angle = Math.atan2(Math.hypot(dot(target, this.right), dot(target, this.up)), dot(target, this.forward));
     // Match Camera::PointAt. A quarter turn takes 5.7 seconds.
@@ -332,7 +341,10 @@ export class Camera {
   }
 
   look(x, y) {
-    if (x || y) this.turn = null;
+    if (x || y) {
+      this.turn = null;
+      this.flightTime = 0;
+    }
     this.rotate(y * 0.0021, x * 0.0021);
   }
 
@@ -385,16 +397,62 @@ export class Camera {
     return view;
   }
 
+  // Match Camera::PlanTurn. Preserve the first rear view, then choose a
+  // new direction once per leg with the core framed a little off center.
+  planTurn(seed, galaxy) {
+    const pick = salt => randomInt(seed + this.leg, salt) / 2147483648;
+    if (!this.history.length || dot(this.history[0], this.forward) < .98) {
+      this.history.unshift(this.forward);
+      if (this.history.length > 4) this.history.pop();
+    }
+    const center = galaxy ? galacticCenter(seed) : [0,0,0];
+    let best = -2;
+    for (let i=0; i<(this.leg ? 10 : 1); ++i) {
+      const salt = 87 + 3*i;
+      const tilt = (pick(salt)-.5) * (this.leg ? 2.1 : 1.16);
+      const angle = !this.leg ? 2.84 + .60*pick(88) :
+        (this.leg === 1 ? 1.45 + .65*pick(salt+1) : 1.28 + 1.60*pick(salt+1));
+      const x = Math.sin(tilt), y = Math.cos(tilt) * (pick(salt+2)<.5 ? -1 : 1);
+      const end = this.forward.map((v,k) => v*Math.cos(angle) +
+        (this.right[k]*y - this.up[k]*x)*Math.sin(angle));
+      let closest = this.history.length < 4 ? 0 : -1;
+      for (const old of this.history) closest = Math.max(closest, dot(end,old));
+      const score = -closest + .28*Math.max(0, 1-7*Math.abs(dot(center,end)-.927));
+      if (score <= best) continue;
+      best = score;
+      this.arc = { hold: this.leg ? 8.5 + 5*pick(118) : 9,
+        duration: this.leg ? Math.max(19, angle*8.6) + 4*pick(119) : 28,
+        pitch: angle*x, yaw: angle*y };
+    }
+  }
+
+  // Match Camera::Cruise. Use the difference of the eased arc endpoints
+  // so a movie, a slow CPU and a fast display take the same turn.
+  cruise(dt, seed, galaxy = true) {
+    const arc = t => {
+      const u = Math.max(0, Math.min(1, (t - this.arc.hold) / this.arc.duration));
+      return u*u*(3 - 2*u);
+    };
+    while (dt > 0) {
+      if (this.flightTime === 0) this.planTurn(seed, galaxy);
+      const length = this.arc.hold + this.arc.duration;
+      const step = Math.min(dt, length - this.flightTime);
+      const swept = arc(this.flightTime + step) - arc(this.flightTime);
+      if (swept > 0) this.rotate(swept*this.arc.pitch, swept*this.arc.yaw);
+      this.flightTime += step;
+      dt -= step;
+      if (this.flightTime >= length) { this.flightTime = 0; ++this.leg; }
+    }
+  }
+
   update(dt, settings, forward, strafe, lift, boost, universe, time, play) {
     if (play?.paused) return;
     if (this.bank) this.axes(this.orientation);
+    this.stationary = settings.paused;
+    if (play) this.flightTime = 0;
     if (settings.autoFlight && !settings.paused) {
-      const t = this.flightTime + .5 * dt;
-      this.flightTime += dt;
-      if (!this.turn) {
-        this.rotate(-0.021 * Math.sin(t * 0.083 + 0.6) * dt,
-          (0.037 * Math.sin(t * 0.11) + 0.018 * Math.sin(t * 0.37 + 1.4)) * dt);
-      }
+      if (!play && !this.turn && !settings.reducedMotion)
+        this.cruise(dt, universe.particleSeed, settings.milkyWay > 0 && settings.coreLight > 0);
       forward += 1;
       strafe *= 0.5;
       lift *= 0.5;
@@ -403,7 +461,7 @@ export class Camera {
     const travel = settings.paused ? [0, 0, 0] : this.move(dt, exposure, settings, forward, strafe, lift, boost);
     if (this.turn) this.steer(dt, universe, time);
     const fraction = exposure / Math.max(dt, 0.0001);
-    const view = play || this.bank ? this.gameView(dt,play) : this.orientation;
+    const view = play || this.bank ? this.gameView(dt,settings.reducedMotion ? null : play) : this.orientation;
     const [i,j,k,w] = this.previous;
     const [x,y,z,d] = compose([-i,-j,-k,w], view);
     this.previous = view;
@@ -411,6 +469,14 @@ export class Camera {
     const scale = sine < 1e-12 ? 0 : 2 * fraction * Math.atan2(sine, Math.abs(d)) / (d < 0 ? -sine : sine);
     this.shutterRotation = [x*scale, y*scale, z*scale];
     this.shutterTravel = [dot(this.right, travel), dot(this.up, travel), dot(this.forward, travel)];
+  }
+
+  // Integrate the same exponential thrust response over an asteroid pass.
+  meanVelocity(duration) {
+    if (this.stationary) return [0, 0, 0];
+    const t = duration * thrustResponse;
+    const residual = -Math.expm1(-t) / t;
+    return this.thrust.map((v, i) => v + (this.velocity[i] - v) * residual);
   }
 
   move(dt, exposure, settings, forward, strafe, lift, boost) {
@@ -421,17 +487,19 @@ export class Camera {
     const speed = settings.speed * (settings.autoFlight ? 1.3 : 1) * (boost ? settings.boostGain : 1) / inputLength;
     // Inertial flight: thrust accelerates toward the requested velocity, while
     // releasing the controls conserves momentum. Opposite thrust brakes.
-    const rate = 4.5;
+    const rate = thrustResponse;
     const response = -Math.expm1(-dt * rate);
     const shutter = Math.expm1(exposure * rate) / rate;
     const travel = [0, 0, 0];
     for (let axis = 0; axis < 3; axis++) {
       if (!thrusting) {
+        this.thrust[axis] = this.velocity[axis];
         this.position[axis] += this.velocity[axis] * dt;
         travel[axis] = this.velocity[axis] * exposure;
         continue;
       }
       const desired = (this.forward[axis] * forward + this.right[axis] * strafe + this.up[axis] * lift) * speed;
+      this.thrust[axis] = desired;
       const change = (desired - this.velocity[axis]) * response;
       this.position[axis] += desired * dt - change / rate;
       this.velocity[axis] += change;

@@ -8,10 +8,11 @@ const introduced = {
   milkyWay: 3, coreLight: 3, farDust: 3,
 };
 export const settingsLimit = 16 * 1024;
+export const fieldOfView = { min: 80, default: 100, max: 120 };
 const pages = new Set(["Camera","Electron","Stars","Clouds","Optics","Universe"]);
 const ranges = [
   ["speed", 4, 160],
-  ["fov", 80, 120],
+  ["fov", fieldOfView.min, fieldOfView.max],
   ["density", 0.45, 1.55],
   ["stars", 0.35, 1.65],
   ["quality", 0, defaultQuality, true],

@@ -1,4 +1,5 @@
 #include "Video.h"
+#include "Frame pacing.h"
 #include "Renderer.h"
 #include "Interface.h"
 #include "Memory budget.h"
@@ -8,6 +9,7 @@
 #include <mfreadwrite.h>
 #include <filesystem>
 #include <stdexcept>
+#include <thread>
 
 namespace star
 {
@@ -172,7 +174,7 @@ namespace star
                 auto context=graphics.Context();
                 context->CopyResource(staging.Get(),graphics.FrameTexture());
                 D3D11_MAPPED_SUBRESOURCE mapped{};
-                Require(context->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped));
+                Require(ReadPixels(context,staging.Get(),mapped,graphics.CpuRendering()));
                 struct Scope {
                     ID3D11DeviceContext* context;
                     ID3D11Texture2D* texture;
@@ -246,8 +248,11 @@ namespace star
             ElectronMotion motion;
             Music meter;
             LONGLONG cursor=0;
+            using Clock = std::chrono::steady_clock;
+            const bool pace = IsDevKit2023();
             for(int i=0;i<frames;++i) {
                 if(job.cancel) return;
+                const auto started = Clock::now();
                 CheckFrameMemory(i);
                 const double t=double(i)/fps;
                 const double delta=settings.paused?0:t*settings.motionSpeed;
@@ -271,6 +276,14 @@ namespace star
                         [&](BYTE* data){Stereo(song,cursor,UINT(next-cursor),data);});
                 cursor=next;
                 job.completed=i+1;
+                // This worker runs independently of the visible window. Leave
+                // time for it between readbacks without changing movie time.
+                if (pace && i+1 < frames) {
+                    const auto now = Clock::now();
+                    const auto nextFrame = now + FrameRest(now - started);
+                    while (!job.cancel && Clock::now() < nextFrame)
+                        std::this_thread::sleep_until(std::min(nextFrame,Clock::now()+std::chrono::milliseconds(10)));
+                }
             }
             Require(sink.writer->Finalize());
         }
@@ -456,13 +469,14 @@ namespace star
                     (plan.Batch() || owner.music_.At(owner.music_.Index()).key==ui.music_.At(ui.music_.Index()).key))
                     ui.music_.AnalyzeAt(owner.music_.current_,ui.music_.position_+dt);
                 renderer.UpdateScope(s,dt,!still && ui.particleMotion_);
-                renderer.MovieFrame(graphics,s,scene.camera,scene.universe,float(scene.time),nullptr);
+                renderer.MovieFrame(graphics,s,scene.camera,scene.universe,float(scene.time),nullptr,still);
                 graphics.CaptureFrame();
                 deadline=GetTickCount64()+30000;
             }
             const bool room=ui.demoRoom_>=-1;
             if (room) ui.lesson_.DemoTime(ui.tourTime_);
-            ui.Draw(graphics,s,UiFrame{width,height,2.5f},waiting?0.f:dt);
+            std::wstring error;
+            if (!ui.Draw(graphics,s,UiFrame{width,height,2.5f},waiting?0.f:dt,error)) throw error;
             if (room && !ui.lessonReady_) {
                 if (ui.lesson_.Failed() || GetTickCount64()>deadline)
                     throw std::wstring(L"Could not render the offline Chillzone lesson");

@@ -57,7 +57,7 @@ namespace star
         }
     }
 
-    void Interface::Smoke(ID2D1RenderTarget* rt,D2D1_RECT_F box,float opacity,float offset,ID2D1Bitmap* mask)
+    void Interface::Glass(ID2D1RenderTarget* rt,D2D1_RECT_F box,float opacity,float offset,unsigned color,float radius,ID2D1Bitmap* mask)
     {
         using namespace D2D1;
         if(!smoke_) {
@@ -74,15 +74,26 @@ namespace star
         const auto origin=Matrix3x2F::Translation(box.left,box.top);
         const auto aa=rt->GetAntialiasMode();
         if(mask) rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
-        auto layer=[&](float weight) {
-            smoke_->SetOpacity(opacity*weight);
-            smoke_->SetTransform(m*origin);
-            if(mask) rt->FillOpacityMask(mask,smoke_.Get(),D2D1_OPACITY_MASK_CONTENT_GRAPHICS,&box);
-            else rt->FillRoundedRectangle(RoundedRect(box,16,16),smoke_.Get());
+        auto layer=[&](ID2D1Brush* brush) {
+            if(!brush) return;
+            if(mask) rt->FillOpacityMask(mask,brush,D2D1_OPACITY_MASK_CONTENT_GRAPHICS,&box);
+            else rt->FillRoundedRectangle(RoundedRect(box,radius,radius),brush);
         };
-        layer(.66f);
+        // Match the browser's source-atop currents with source-over brushes.
+        // Source-over writes to an 8-bit target after each pass. Round each
+        // cumulative coverage before solving for the next brush's opacity.
+        const auto channel=[](float a) { return std::round(a*255.f)/255.f; };
+        const float top=opacity*.26f, middle=opacity*.74f*.66f;
+        const float base=channel((opacity-top-middle)/(1.f-top-middle));
+        const float under=channel((opacity-top)/(1.f-top));
+        layer(ColorBrush(rt,color,base));
+        smoke_->SetOpacity((under-base)/(1.f-base));
+        smoke_->SetTransform(m*origin);
+        layer(smoke_.Get());
         m=Matrix3x2F::Scale(.72f,.72f)*Matrix3x2F::Rotation(-68)*Matrix3x2F::Translation(91-t*4.5f,145+t*1.6f)*m;
-        layer(.26f);
+        smoke_->SetOpacity((channel(opacity)-under)/(1.f-under));
+        smoke_->SetTransform(m*origin);
+        layer(smoke_.Get());
         rt->SetAntialiasMode(aa);
     }
 
@@ -105,11 +116,7 @@ namespace star
             auto props=BitmapProperties(PixelFormat(DXGI_FORMAT_A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
             if(FAILED(rt->CreateBitmap(SizeU(w,h),alpha.data(),w,props,mask.ReleaseAndGetAddressOf()))) return;
         }
-        auto aa=rt->GetAntialiasMode();
-        rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
-        rt->FillOpacityMask(mask.Get(),ColorBrush(rt,0x020d20,opacity*.62f),D2D1_OPACITY_MASK_CONTENT_GRAPHICS,&box);
-        rt->SetAntialiasMode(aa);
-        Smoke(rt,box,opacity*.64f,side?257.f:0.f,mask.Get());
+        Glass(rt,box,opacity,side?257.f:0.f,0x020d20,0,mask.Get());
         auto at=[&](float y){
             float d=Arc(float(h),y,depth);
             return Point2F(side?box.left+d:box.right-d,box.top+y);
@@ -137,12 +144,11 @@ namespace star
         auto& dock=docks_[side];
         const bool touring=Guiding();
         const float inset=GutterX()+16,top=GutterY()+64,half=viewWidth_/2-inset-w;
-        const float reach=asteroid_.shown ? 104.f : 10.f;
         // Anchor to the home page and reserve room for settings and music.
         // Only the backing and hit bounds grow when the user changes pages.
         const float homeHeight=side?kUniversePanelHeight:kFlightPanelHeight;
         const float reserved=std::max(h,540.f);
-        float maxX=std::max(0.f,half-reach),maxY=std::max(0.f,viewHeight_-GutterY()-top-reserved-12);
+        float maxX=std::max(0.f,half-10.f),maxY=std::max(0.f,viewHeight_-GutterY()-top-reserved-12);
         const float homeX=touring?0.f:-inset;
         const float homeY=touring?0.f:std::clamp((viewHeight_-homeHeight)*.5f-top,0.f,maxY);
         if(!side && gridShown_) {
@@ -182,7 +188,7 @@ namespace star
         bool held=(drag_.side==side && drag_.held) || (!side && demoMove_>.02f);
         float age=drag_.side==side?std::min(1.f,(GetTickCount64()-drag_.start)/350.f):0.f;
         unsigned color=held?0xa2ffe4:hotId_==id?0xbaf6ff:0xc2d7f6;
-        FillRounded(rt,box,15,D2D1::ColorF(0x14284d,opacity+.13f));
+        FillRounded(rt,box,15,D2D1::ColorF(0x14284d,opacity));
         StrokeRounded(rt,box,15,D2D1::ColorF(color,hotId_==id?1.f:.32f));
         auto dot=[&](float u,float v,float size,unsigned rgb,float a=1) {
             rt->FillEllipse(D2D1::Ellipse({x+17+u,y+16+v},size,size),ColorBrush(rt,rgb,a));
@@ -304,8 +310,7 @@ namespace star
             s.hideInterface?L"Show interface":L"Hide interface",L"Reset menu positions"};
         const wchar_t* keys[]={L"F",L"P",L"R",L"",L"",L"F12",L"",L"Tab",L""};
         const auto box=quickBounds_;
-        FillRounded(rt,box,16,D2D1::ColorF(0x061126,.96f));
-        Smoke(rt,box,.44f,70);
+        Glass(rt,box,s.overlayOpacity,70,0x061126,16);
         StrokeRounded(rt,box,16,D2D1::ColorF(0x91cfff,.45f));
         float y=box.top+8;
         for(int i=0;i<9;i++){

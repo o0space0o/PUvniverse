@@ -1,9 +1,38 @@
 // Both renderers use the same material coordinates. Adjacent wisps share
 // broad color bands even when the camera crosses a streaming boundary.
 #ifdef GL_ES
+#define float2 vec2
 #define float3 vec3
 #define lerp mix
 #endif
+
+// Use a single broad, smoothly interpolated material coordinate for the
+// two ranges. A change to the variation slider requires no reseeding.
+float RegionBand(float3 bands)
+{
+    return smoothstep(-0.43, 0.43, dot(bands, float3(-0.48, 0.89, 0.54)));
+}
+
+float RegionTone(float tone, float band, float variation)
+{
+    return clamp(tone + 0.36 * (band - 0.5) * variation, 0.0, 1.0);
+}
+
+float RegionTone(float tone, float3 bands, float variation)
+{
+    return RegionTone(tone, RegionBand(bands), variation);
+}
+
+float3 RegionPigment(float3 pigment, float band, float variation)
+{
+    float warmth = (band - 0.5) * variation;
+    return pigment * (1.0 + warmth * float3(0.52, -0.07, -0.46));
+}
+
+float3 RegionPigment(float3 pigment, float3 bands, float variation)
+{
+    return RegionPigment(pigment, RegionBand(bands), variation);
+}
 
 float CloudTone(float3 warp, float detail, float rim)
 {
@@ -29,19 +58,42 @@ float CoreBlend(float pocket, float toward, float away, float cold, float dust)
     return pocket * (1.0 + overlap * (1.0 - pocket)) * (1.0 - cold) * (1.0 - dust);
 }
 
-// Keep the atlas channel in the integer part and two 10-bit values in
-// the fraction. Cloud sites still occupy 48 bytes at every quality level.
-float CloudMaterial(float channel, float tone, float pocket)
+// The atlas channel leaves 22 exact fractional bits, shared between the
+// local pigments, core blend and region. Each site still occupies 48 bytes.
+float CloudMaterial(float channel, float tone, float pocket, float band)
 {
-    return channel + floor(tone * 1023.0 + 0.5) / 1024.0
-                   + floor(pocket * 1023.0 + 0.5) / 1048576.0;
+    return channel + floor(tone * 255.0 + 0.5) / 256.0
+                   + floor(pocket * 255.0 + 0.5) / 65536.0
+                   + floor(band * 63.0 + 0.5) / 4194304.0;
 }
 
-void ReadCloudMaterial(float material, out float tone, out float pocket)
+void ReadCloudMaterial(float material, out float tone, out float pocket, out float band)
 {
-    float bands = (material - floor(material)) * 1024.0;
-    tone = floor(bands) / 1023.0;
-    pocket = (bands - floor(bands)) * (1024.0 / 1023.0);
+    float bands = (material - floor(material)) * 256.0;
+    tone = floor(bands) / 255.0;
+    bands = (bands - floor(bands)) * 256.0;
+    pocket = floor(bands) / 255.0;
+    band = (bands - floor(bands)) * (64.0 / 63.0);
+}
+
+// Octahedral directions fit in twelve bits per vector, including both
+// hemispheres. Fold the lower half onto the corners of the square.
+float PackDirection(float3 axis)
+{
+    axis /= max(0.000001, abs(axis.x) + abs(axis.y) + abs(axis.z));
+    if (axis.z < 0.0)
+        axis.xy = (1.0 - abs(axis.yx)) * (2.0 * step(float2(0.0, 0.0), axis.xy) - 1.0);
+    float2 code = floor(32.0 + 31.5 * axis.xy);
+    return code.x + 64.0 * code.y;
+}
+
+float3 ReadDirection(float code)
+{
+    float y = floor(code / 64.0);
+    float2 uv = float2(code - 64.0 * y, y) * (2.0 / 63.0) - 1.0;
+    float3 axis = float3(uv, 1.0 - abs(uv.x) - abs(uv.y));
+    axis.xy -= sign(axis.xy) * max(0.0, -axis.z);
+    return normalize(axis);
 }
 
 // A soft range from turquoise through blue and violet to rose and amber.
@@ -66,6 +118,7 @@ float3 CoreLight(float3 pigment, float3 body, float radiance, float tone, float 
 }
 
 #ifdef GL_ES
+#undef float2
 #undef float3
 #undef lerp
 #endif

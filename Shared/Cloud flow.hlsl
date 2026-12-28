@@ -10,12 +10,16 @@
 
 // Material is seeded once at unit radius and weight. Apply the current
 // coverage here so the disk receives the same mass as the visible clouds.
-void ResolveSite(inout CloudSite site)
+void ResolveSite(inout CloudSite site, out float strand, out float incident)
 {
     float band = floor(site.light.z);
     float weight = detailLight[int(band)] * tuning.x;
-    site.light.z = frac(site.light.z) * kTwoPi;
-    site.geometry.w *= tuning.y;
+    float angle = frac(site.light.z) * 1024.0;
+    strand = frac(angle) * 4096.0;
+    site.light.z = floor(angle) * (kTwoPi / 1024.0);
+    float size = floor(site.geometry.w / 8192.0);
+    incident = site.geometry.w - 8192.0 * size;
+    site.geometry.w = size * (tuning.y / 16.0);
     site.weights *= weight;
     site.light.xy *= weight;
 }
@@ -207,6 +211,20 @@ void DepositCloud(int index, CloudSite site, inout float4 position, inout float4
     mass *= site.geometry.w * tuning.y / 40.0;
     color = float4(mass, mass * flow.incident, 0.0);
     position = float4((axis.w + 0.5) / 16.0 - 1.0, 0.0, 0.5, 1.0);
+}
+
+// Stretch along a shared contour while preserving projected area. Looking
+// down the filament or entering its interior smoothly restores roundness.
+void ShapeStrand(float code, float3 view, float strength, inout float3 right, inout float3 up)
+{
+    float3 axis = ReadDirection(code);
+    axis -= view * dot(view, axis);
+    float span = dot(axis, axis);
+    float stretch = 1.0 + strength * span;
+    float width = 1.0 / stretch;
+    float3 shear = axis * (strength * (1.0 + width));
+    right = right * width + shear * dot(axis, right);
+    up = up * width + shear * dot(axis, up);
 }
 
 void ShapeWisp(CloudFlow flow, float3 view, inout float3 right, inout float3 up)

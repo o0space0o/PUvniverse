@@ -28,19 +28,29 @@ float SensorScale()
     return min(quality.z, max(0.58, viewport.y / 1080.0)) * sqrt(focal);
 }
 
+// Exchange luminosity classes between the three spatial catalogues. The
+// proportions preserve the total number of bright stars, but nearby stars
+// can be faint and distant clusters can contain luminous giants.
+uint StellarClass(uint layer, float draw)
+{
+    float faint = layer == 0u ? 0.857 : (layer == 1u ? 0.235 : 0.355);
+    float giant = layer == 0u ? 0.024 : (layer == 1u ? 0.070 : 0.481);
+    return draw < faint ? 0u : (draw < 1.0 - giant ? 1u : 2u);
+}
+
 // A beacon just outside the image can still illuminate the sensor. Allow
 // the full 104 × 1.34 wing at the selected reach, plus shutter and wander.
-float StarMargin(uint layer, float pixel, float lensScale)
+float StarMargin(uint population, float pixel, float lensScale)
 {
-    if (layer != 2u) return 20.0 * pixel;
+    if (population != 2u) return 20.0 * pixel;
     return max(193.0 * pixel, 140.0 * lensScale * lensStyle.y + 6.0 * pixel);
 }
 
 // Use physical range even for binaries, which occupy near-layer slots.
 // Leave the transition into the brightest stars' diffraction wings intact.
-float DistantFocus(float eyeRange, uint layer, float tail, bool pair)
+float DistantFocus(float eyeRange, uint population, float tail, bool pair)
 {
-    float beacon = layer == 2u && !pair ? smoothstep(0.86, 0.935, tail) : 0.0;
+    float beacon = population == 2u && !pair ? smoothstep(0.86, 0.935, tail) : 0.0;
     return smoothstep(480.0, 1700.0, eyeRange) * (1.0 - beacon);
 }
 
@@ -77,6 +87,7 @@ float CatalogFlux(uint index, float baseCount)
 
 float3 StarTint(uint key, float3 thermal)
 {
+    if (starStyle.x <= 0.0 || starStyle.y <= 0.0) return thermal;
     float3 family = ParticleRandom(key + 0x5c28a31du);
     float threshold = 0.975 * family.x;
     float amount = starStyle.y * smoothstep(threshold, threshold + 0.025, starStyle.x);

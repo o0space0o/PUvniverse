@@ -11,6 +11,25 @@ uniform sampler2D FieldGrains;
 uniform sampler2D FrontGrains;
 uniform bool inTransit, hasGrains;
 uniform highp sampler2D inspectionDepth;
+uniform sampler2D rockFacets;
+
+// Restore the working range of the mineral palette, add optical emission
+// and expose once. Keep the sky untouched under a translucent silhouette.
+vec3 RockDisplay(vec3 stone,vec3 emission)
+{
+    vec3 light=stone*(.16+.31*stone)+emission;
+    return LinearToSrgb(ToneMap(light*(exp2(postParams.x)/.6)));
+}
+
+vec3 RockComposite(vec3 scene,vec3 field,float coverage,vec3 emission)
+{
+    vec3 lit=scene;
+    if (coverage<1. && any(greaterThan(emission,vec3(0.))))
+        lit+=RockDisplay(vec3(0.),emission);
+    if (coverage>0.)
+        lit=mix(lit,RockDisplay(field/coverage,emission),coverage);
+    return mix(scene,lit,rockSpin.z);
+}
 
 // Reconstruct the nearest attached grain in the inspector's current view.
 // This keeps the entry flash behind opaque stone when viewed from the exit.
@@ -48,6 +67,20 @@ vec3 RockSurfaceLight(vec2 uv, float extent, float px, vec3 color)
     // Carry a little neighboring light across a shared face, preserving
     // the fine veins in the center sample. Darken sheltered depressions.
     vec3 joined=(color+.075*neighborhood)/(1.+.075*dot(weights,vec4(1.)));
+    // Sample the current sky at the stored facet normal, even on a frame
+    // where the asteroid has not moved. Recover its position from depth.
+    vec4 facet=textureLod(rockFacets,uv,0.);
+    vec3 n=facet.xyz*2.-1.;
+    n*=inversesqrt(max(.001,dot(n,n)));
+    vec2 p=(uv-.5)*(2.*extent*distanceZ/4.8);
+    vec3 v=normalize(vec3(-p,distanceZ));
+    vec2 centerPx=vec2(rockView.x,target.y-rockView.y);
+    vec2 sampleAt=(centerPx+(.47*p+1.32*n.xy)*rockView.z)*target.zw;
+    vec3 ambient=max(textureLod(MenuLight,clamp(sampleAt,.0,1.),0.).rgb,vec3(0.));
+    float rim=1.-clamp(dot(n,v),0.,1.);
+    vec3 gain=(.17+.84*rim*rim)*ambient/(ambient+.012);
+    vec3 bounced=(.065+facet.w)*gain;
+    joined+=bounced/(1.+.87*bounced);
     return joined*(1.+.14*dot(plane,vec2(.73,-.67))-.22*hollow);
 }
 uniform float rockCorner;
@@ -92,7 +125,8 @@ float3 InspectRock(float3 scene, float2 pixel)
     float distanceToCenter = length(q);
     float extent = StrikeExtent(rockSpin.w);
 #ifdef GL_ES
-    float3 field = scene;
+    float3 field = vec3(0.);
+    float3 emission = vec3(0.);
     if (!inTransit && rockSpin.w<0.0 && distanceToCenter>1.45) return scene;
 #else
     if (distanceToCenter >= max(2.05,extent)) return scene;
@@ -187,7 +221,7 @@ float3 InspectRock(float3 scene, float2 pixel)
                 float2(1.0,1.0),-2.0);
             float dim = playing && incoming ? 1.0 : InspectionVisible(q,extent,head.z,px);
             float halo = exp(-dot(offset,offset)/max(.000001,12.0*width*width));
-            field += (color+.16*strength*halo*hue)*dim;
+            emission += (color+.16*strength*halo*hue)*dim;
         }
 #else
         float fade = 1.0-smoothstep(1.58,2.05,distanceToCenter);
@@ -211,7 +245,7 @@ float3 InspectRock(float3 scene, float2 pixel)
 #endif
         // Flash at the entry and, only on breakthrough, the exit.
 #ifdef GL_ES
-        if (t>.65+exitTime && rockEmission.y>.65+exitTime) return lerp(scene,field,rockSpin.z);
+        if (t>.65+exitTime && rockEmission.y>.65+exitTime) return RockComposite(scene,field,coverage,emission);
 #endif
         for (int i=0;i<2;++i)
         {
@@ -245,7 +279,7 @@ float3 InspectRock(float3 scene, float2 pixel)
 #ifdef GL_ES
             visibility = InspectionVisible(q,extent,hit.z,px);
             float3 ion = lerp(hue,float3(1.0,.52,.24),.32);
-            field += (ion*bloom*.65+lerp(hue,float3(1.0,.98,.92),.69)*(spark*2.8+beam))
+            emission += (ion*bloom*.65+lerp(hue,float3(1.0,.98,.92),.69)*(spark*2.8+beam))
                    * flash*visibility;
 #else
             field += (float3(1.0,.41,.13)*bloom*.62 + float3(1.0,.86,.63)*(spark*3.1+beam))
@@ -253,7 +287,11 @@ float3 InspectRock(float3 scene, float2 pixel)
 #endif
         }
     }
+#ifdef GL_ES
+    return RockComposite(scene,field,coverage,emission);
+#else
     return lerp(scene,field,rockSpin.z);
+#endif
 }
 
 #ifdef GL_ES

@@ -1,4 +1,4 @@
-import { formatSettings, parseSettings, settingsLimit } from "./Settings.js";
+import { fieldOfView, formatSettings, parseSettings, settingsLimit } from "./Settings.js";
 import { beginWait, choose, download, whileWaiting } from "./Files.js";
 import {Guide} from "./Guide.js";
 import {Video} from "./Video.js";
@@ -32,10 +32,9 @@ const toast = byId("toast");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const openingDuration = 14000;
 const chargePoint = .081 * openingDuration;
-const defaultFov = 80;
 const budget = new GraphicsBudget(desktop?.memory ?? navigator.deviceMemory);
-const settings = { ...defaults(), cloudTime:0,colors:[0x2149ff,0xaedfff,0xff963a,0xff4180], quality: defaultQuality, palette: 3, speed: 10, fov: defaultFov,
-  density: 1, stars: 1,  autoFlight: true, paused: motion.matches, hidden: false };
+const settings = { ...defaults(), cloudTime:0,colors:[0x2149ff,0xaedfff,0xff963a,0xff4180], quality: defaultQuality, palette: 3, speed: 10, fov: fieldOfView.default,
+  density: 1, stars: 1, autoFlight: true, paused: motion.matches, reducedMotion: motion.matches, hidden: false };
 if (desktop) {
   // The host owns the only camera, scene, player, title bar and flight panel.
   // This document draws transparent game particles over the running D3D frame.
@@ -82,7 +81,7 @@ const colorState={};
 const sliderGroups = [
   ["flight-sliders", [
     ["speed", "Flight speed", 4, 160, (value) => `${value.toFixed(0)} u/s`],
-    ["fov", "Field of view", defaultFov, 1.5 * defaultFov, (value) => `${Math.round(200 * (value / defaultFov - 1))}%`],
+    ["fov", "Field of view", fieldOfView.min, fieldOfView.max, (value) => `${Math.round(value)}%`],
   ]],
   ["generator-sliders", [
     ["density", "Volumetric density", 0.45, 1.55, (value) => `${value.toFixed(2)}×`],
@@ -781,9 +780,9 @@ function render(now, clip) {
   last = closed ? undefined : now;
   if (!motion.matches) inkTime += dt;
   const move = (...bindings) => Number(bindings.some((key) => keys.has(key)));
-  const forward = move("w", "arrowup") - move("s", "arrowdown");
-  const strafe = games.preview || particleInterface.transition?.next === "games"
-    ? move("d") - move("a") : move("d", "arrowright") - move("a", "arrowleft");
+  const arrows = !games.active && particleInterface.transition?.next !== "games";
+  const forward = arrows ? move("w", "arrowup") - move("s", "arrowdown") : move("w") - move("s");
+  const strafe = arrows ? move("d", "arrowright") - move("a", "arrowleft") : move("d") - move("a");
   const lift = move("e", " ") - move("q", "control");
   const boost = keys.has("shift");
   guide.update(dt);
@@ -809,14 +808,15 @@ function render(now, clip) {
     const wasMoving = camera.velocity.some((speed) => Math.abs(speed) > 0.0001);
     const hadShutterMotion = camera.bank || camera.shutterRotation.some((angle) => angle !== 0);
     const turning = !!camera.turn;
-    if (!held) camera.update(dt, settings, forward, strafe, lift, boost, universe, time, motion.matches ? null : play);
+    if (!held) camera.update(dt, settings, forward, strafe, lift, boost, universe, time, play);
     const blending = (live || dirty) && universe.update(camera.position,settings.palette,live ? dt : 0);
     const observing = renderer.updateScope(settings, dt, !motion.matches);
     const flying = live && (settings.motionSpeed > 0 || settings.autoFlight || keys.size || wasMoving);
     const detailing = !clip && renderer.updateDetail(settings, dt, !motion.matches);
     if (clip || detailing || dirty || blending || observing || (!held && (turning || hadShutterMotion)) || flying) {
       const previousWidth = canvas.width, previousHeight = canvas.height;
-      renderer.draw(camera, universe, time, settings, false, clip);
+      if (clip?.length) renderer.movieFrame(camera, universe, time, settings, clip, [forward, strafe, lift, boost]);
+      else renderer.draw(camera, universe, time, settings, false, clip);
       if (canvas.width !== previousWidth || canvas.height !== previousHeight) inkingAt = 0;
     }
     // The electron clock advances on every rendered frame, independently of the
@@ -838,7 +838,12 @@ function render(now, clip) {
     const rows = viewing || desktop ? [] : portals.update(dt, motion.matches, chrome.hidden, particleInterface.transition, panels);
     // The game HUD only changes on input, a score change or a new message.
     // Aim, the incoming shot and the debris are independent GPU passes.
-    const refreshInk = now >= inkingAt && !(desktop && play);
+    // In a clean fullscreen flight, skip both the full-size mask upload and
+    // its composite. Draw once on each visibility change to sync scrollbars,
+    // transient bounds and the title bar, even before the next 32 ms tick.
+    const emptyMask = !desktop && !opening && !closed && !viewing && !switching && !clip && !play &&
+      settings.hidden && chrome.hidden && titlebar.hidden && toast.hidden && particleInterface.quick.root.hidden;
+    const refreshInk = emptyMask !== !!renderer.emptyMask || (now >= inkingAt && !(desktop && play));
     // The Windows overlay owns only the Games panel. During its transfer the
     // controls are inert. Move the same grains on the GPU instead of painting
     // and uploading a full-window canvas for every step. Rebuild on input,
@@ -846,7 +851,8 @@ function render(now, clip) {
     const transfer = desktop && games.active && particleInterface.transition;
     if (transfer?.maskReady && !dirty && !panels.drag && !chrome.hidden) {
       particleInterface.measureTravel();
-    } else if (viewing || clip || switching || wasMoving || portals.moving || refreshInk || dirty || panels.drag) {
+    } else if (emptyMask ? !renderer.emptyMask :
+        viewing || clip || switching || wasMoving || portals.moving || refreshInk || dirty || panels.drag) {
       const { width, height } = canvas;
       const orbits = settings.hidden || closed || motion.matches ? null : controlOrbits;
       const moving = !opening && !settings.paused;
@@ -858,7 +864,8 @@ function render(now, clip) {
         boost: moving && boost,
       };
       const mask = particleInterface.draw(width, height, inkTime, dt, motion.matches, orbits, flight, settings.overlayOpacity);
-      renderer.uploadInterface(mask);
+      if (!emptyMask) renderer.uploadInterface(mask);
+      renderer.emptyMask = emptyMask;
       if (transfer) transfer.maskReady = !!particleInterface.travel;
       inkingAt = now + 32;
     }
@@ -894,7 +901,7 @@ function render(now, clip) {
     const surface = rock && renderer.inspection?.layer;
     const missing = rock && !renderer.inspection?.models.has(renderer.asteroid[3]);
     renderer.present(time, settings, opening ? renderer.targets.stars : null,
-      canvas.width / main.clientWidth, inkTime, particleInterface.travel, particleInterface.chillzone.videoPreview,
+      emptyMask ? 0 : scale, inkTime, particleInterface.travel, particleInterface.chillzone.videoPreview,
       particleInterface.electronBounds, particleInterface.electronFrame, rows,roomActive?room.tiles:[],clip ? guide : null);
     if (rock && !renderer.asteroidError && renderer.inspection?.layer && (missing || surface !== renderer.inspection.layer)) {
       const ready = beginWait();
@@ -940,7 +947,8 @@ function aimAt(event) {
 }
 
 canvas.addEventListener("pointerdown", (event) => {
-  if (opening || closed || guide.restore || drag || !event.isPrimary || event.button !== 0) return;
+  if (opening || closed || guide.restore || drag || document.pointerLockElement === canvas ||
+      !event.isPrimary || event.button !== 0) return;
   if (play) {
     if (renderingStill || play.paused || event.altKey || event.ctrlKey || event.metaKey) return;
     aimAt(event);
@@ -963,22 +971,30 @@ canvas.addEventListener("pointerdown", (event) => {
   drag = { id: event.pointerId, mouse: event.pointerType === "mouse",
     x: event.clientX, y: event.clientY, travel: 0 };
   canvas.setPointerCapture(event.pointerId);
+  // Pointer lock restores the cursor to where the lock began. Use the
+  // press position for flight so the end of the drag has a steady anchor.
+  if (!play) requestLookLock();
 });
 
-// Keep ordinary clicks, touch and pen on pointer capture. A real mouse drag
-// can continue over the screen edge once the browser grants pointer lock.
+// Keep touch, pen and Windows Games on pointer capture. In browser Games,
+// a click aims and fires before the mouse can enter relative steering.
 function requestLookLock() {
-  const owner = lockOwner = drag;
-  owner.requested = true;
+  if (desktop || !drag.mouse || drag.requested || lockOwner || !canvas.requestPointerLock) return;
+  drag.requested = true;
+  lockOwner = drag;
   try {
-    canvas.requestPointerLock()?.catch(() => {
-      if (lockOwner === owner) lockOwner = undefined;
-    });
+    // Both versions of the API report completion via document events.
+    // Keep ownership until that event so it can't settle a later drag.
+    canvas.requestPointerLock()?.catch(() => {});
   } catch {
     lockOwner = undefined;
   }
 }
-document.addEventListener("pointerlockerror", () => { lockOwner = undefined; });
+document.addEventListener("pointerlockerror", () => {
+  const denied = lockOwner;
+  lockOwner = undefined;
+  if (denied && drag === denied && !canvas.hasPointerCapture(denied.id)) releaseDrag();
+});
 document.addEventListener("pointerlockchange", () => {
   if (document.pointerLockElement === canvas) {
     // Permission may arrive after mouseup, blur or a different drag.
@@ -990,7 +1006,7 @@ document.addEventListener("pointerlockchange", () => {
   }
 });
 canvas.addEventListener("mousemove", (event) => {
-  if (!drag?.locked || document.pointerLockElement !== canvas) return;
+  if (!drag || drag !== lockOwner || document.pointerLockElement !== canvas) return;
   if (!(event.buttons & 1)) return releaseDrag();
   camera.look(event.movementX * settings.lookGain, event.movementY * settings.lookGain);
   invalidate();
@@ -1012,8 +1028,7 @@ window.addEventListener("pointermove", (event) => {
     drag.x = event.clientX;
     drag.y = event.clientY;
     drag.travel += Math.hypot(dx, dy);
-    if (!desktop && drag.mouse && drag.travel >= 4 && !drag.requested && !lockOwner && canvas.requestPointerLock)
-      requestLookLock();
+    if (play && drag.travel >= 4) requestLookLock();
     invalidate();
   }
   syncVisibility();
@@ -1028,7 +1043,8 @@ function releaseDrag() {
 // Lock implicitly releases pointer capture. Keep tracking the same drag
 // through that handoff, even on browsers that only send mouse events in lock.
 canvas.addEventListener("lostpointercapture", (event) => {
-  if (drag?.id === event.pointerId && drag !== lockOwner) releaseDrag();
+  if (drag?.id === event.pointerId && (drag !== lockOwner || document.pointerLockElement !== canvas))
+    releaseDrag();
 });
 window.addEventListener("mouseup", (event) => {
   if (drag?.mouse && event.button === 0) releaseDrag();
@@ -1223,6 +1239,7 @@ new ResizeObserver(() => {
   invalidate();
 }).observe(main);
 motion.addEventListener("change", (event) => {
+  settings.reducedMotion = event.matches;
   if (event.matches) {
     quietOpening = true;
     setSwitch("paused", true);
@@ -1257,6 +1274,9 @@ function stopGraphics(error, current, message = "Could not prepare the graphics 
   console.error(error);
   stopped = true;
   preparing = true;
+  // The Guide temporarily swaps in an offline panel. The viewer always
+  // holds the live room, including capture requests still awaiting consent.
+  viewer.room.close();
   if (frame !== undefined) cancelAnimationFrame(frame);
   frame = undefined;
   renderer = null;
@@ -1313,6 +1333,9 @@ function syncDesktop(data) {
     dirty = true;
   }
   camera.position = data.position;
+  camera.velocity = data.velocity;
+  camera.thrust = data.thrust;
+  camera.stationary = data.stationary;
   camera.orientation = data.orientation;
   time = data.time;
   if (data.light?.length === 24*14*6) {

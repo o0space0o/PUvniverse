@@ -160,7 +160,7 @@ function grip(opacity,time) {
     ctx.beginPath();
     ctx.roundRect(.5,.5,107,31,[16,10,16,10]);
     ctx.fillStyle = bed;
-    ctx.globalAlpha=Math.min(.95,opacity+.13);
+    ctx.globalAlpha=opacity;
     ctx.fill();
     ctx.globalAlpha=1;
     ctx.strokeStyle = hot ? tint : "#95d4ff46";

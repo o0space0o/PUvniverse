@@ -33,7 +33,7 @@ namespace star::preferences
         };
         constexpr Field fields[] = {
             {L"speed", &Settings::flightSpeed, 4, 160},
-            {L"fov", &Settings::fieldOfView, 80, 120},
+            {L"fov", &Settings::fieldOfView, kFovMin, kFovMax},
             {L"density", &Settings::density, .45, 1.55},
             {L"stars", &Settings::starRichness, .35, 1.65},
 #define PUV_KEY_IMPL(id) L##id

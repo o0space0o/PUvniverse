@@ -115,7 +115,36 @@ float3 BlackHoleColorMap(float t, float temperature)
 }
 
 #ifndef PORTAL_ONLY
-#if !defined(SKY_COMPOSITE)
+// Eight columns of 64-pixel disks followed by four 128-pixel close-ups.
+// The inner tiles cover half the field, giving four times the linear detail.
+#if defined(BEAM_BLUR) || !defined(GL_ES)
+float4 BlackHoleBeam(float2 pixel)
+{
+    bool closeUp = pixel.y >= 256.0;
+    float size = closeUp ? 128.0 : 64.0;
+    float2 origin = floor(pixel / size) * size;
+    float sigma = 1.25;
+    if (closeUp)
+    {
+        int index = int(holeFocus[int(pixel.x / 128.0)]);
+        float radiusPixels = shadows[index].z * holeBlur.w;
+        // A 0.65 output-pixel beam in units of the 32 samples per radius.
+        sigma = clamp(0.65 * 32.0 / radiusPixels, 0.55, 1.25);
+    }
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    float total = 0.0;
+    for (int k = -5; k <= 5; ++k)
+    {
+        float w = exp(-0.5 * float(k * k) / (sigma * sigma));
+        float2 tap = clamp(pixel + holeBlur.xy * float(k), origin + 0.5, origin + size - 0.5);
+        sum += ReadDiskTexel(tap) * w;
+        total += w;
+    }
+    return sum / total;
+}
+#endif
+
+#if !defined(SKY_COMPOSITE) && !defined(BEAM_BLUR)
 float BlackHoleKnot(float phi, float rho, float radius, float center, float width, float rhoWidth)
 {
     float dphi = 1.0 - cos(phi - center);
@@ -141,8 +170,9 @@ float2 BlackHoleDiskPattern(float phi, float lr, float h, float omega, float age
     return float2(0.24 + 0.80 * clump * (0.55 + 0.45 * ridge), warp);
 }
 
-// Optically thin emissivity of a slim-to-moderate Keplerian accretion disk.
-float BlackHolePlasma(float3 x, float3 U, float3 V, float3 N, float time, float phase, float4 disk, float3 supply)
+// Return emissivity, cylindrical radius and angular speed together. The
+// Doppler calculation uses the same orbit as the moving disk texture.
+float3 BlackHolePlasma(float3 x, float3 U, float3 V, float3 N, float time, float phase, float4 disk, float3 supply)
 {
     float a = dot(x, U);
     float b = dot(x, V);
@@ -151,12 +181,12 @@ float BlackHolePlasma(float3 x, float3 U, float3 V, float3 N, float time, float 
     float rho = sqrt(rho2);
     float scaleHeight = (0.055 + 0.115 * rho) * disk.y;
     // A Keplerian disk ends at the innermost stable circular orbit (6M).
-    if (rho < 1.1547 || rho > 2.75 || abs(h) > 2.8 * scaleHeight) return 0.0;
+    if (rho < 1.1547 || rho > 2.75 || abs(h) > 2.8 * scaleHeight) return float3(0.0, 0.0, 0.0);
 
     float inner = smoothstep(1.1547, 1.32, rho);
     float edge = 1.90 + 0.82 * disk.w;
     float outer = exp(-(1.95 - 1.50 * disk.w) * max(rho - 1.1547, 0.0)) * (1.0 - smoothstep(edge - 0.53, edge, rho));
-    if (inner * outer <= 0.0002) return 0.0;
+    if (inner * outer <= 0.0002) return float3(0.0, 0.0, 0.0);
 
     float vertical = exp(-0.5 * h * h / (scaleHeight * scaleHeight));
     float radial = pow(1.22 / max(rho, 0.95), 2.4) * inner * outer;
@@ -198,16 +228,16 @@ float BlackHolePlasma(float3 x, float3 U, float3 V, float3 N, float time, float 
     density *= 1.0 + 0.16 * supply.x + 0.93 * contact * contact;
 
     // A slimmer disk has a shorter vertical column through the same emissivity.
-    return radial * vertical * density * 4.0;
+    return float3(radial * vertical * density * 4.0, rho, omega);
 }
 
-// Each tile spans eight critical radii, with dark margins for the beam.
 // Returns linear RGB radiance in rgb and optical depth in alpha.
-float4 BlackHoleEmission(float2 uv)
+float4 BlackHoleEmission(float2 pixel)
 {
-    float column = uv.x * extras.w;
-    int index = int(column);
-    float2 p = (float2(frac(column), uv.y) - 0.5) * 8.0;
+    bool closeUp = pixel.y >= 256.0;
+    int index = closeUp ? int(holeFocus[int(pixel.x / 128.0)])
+                        : int(pixel.y / 64.0) * 8 + int(pixel.x / 64.0);
+    float2 p = (frac(pixel / (closeUp ? 128.0 : 64.0)) - 0.5) * (closeUp ? 4.0 : 8.0);
     float distanceToHole = length(p);
     if (distanceToHole > 3.1) return float4(0.0, 0.0, 0.0, 0.0);
 
@@ -228,14 +258,15 @@ float4 BlackHoleEmission(float2 uv)
     float3 v = normalize(float3(p.x, p.y, -D));
     float3 hv = cross(x, v);
     float h2 = dot(hv, hv);
+    // A central force conserves angular momentum. The physical photon
+    // travels in the opposite direction to the ray traced from the observer.
+    float lambda = -dot(hv, N);
     float3 acceleration = BlackHoleAccel(x, h2);
 
-    // Accumulate bolometric weight and its temperature moment. The thermal
-    // spectrum is evaluated once per pixel from the light-weighted mean
-    // observed temperature, which keeps the Doppler and radial colour shift
-    // without paying for a Planck integral at every geodesic step.
-    float radiance = 0.0;
-    float temperatureMoment = 0.0;
+    // Keep strongly redshifted, intermediate and blueshifted contributions
+    // separate when a bent ray crosses different parts of the flow.
+    float3 radiance = float3(0.0, 0.0, 0.0);
+    float3 temperatureMoment = float3(0.0, 0.0, 0.0);
     float depth = 0.0;
 
     for (int step = 0; step < 72; ++step)
@@ -244,25 +275,25 @@ float4 BlackHoleEmission(float2 uv)
         float radius = sqrt(r2);
         float dl = min(1.9, 0.12 * radius + 0.16 * max(radius - 1.3, 0.0));
 
-        float emissivity = BlackHolePlasma(x + v * (0.5 * dl), U, V, N, time, phase, disk, supply);
-        if (emissivity > 0.0)
+        float3 plasma = BlackHolePlasma(x + v * (0.5 * dl), U, V, N, time, phase, disk, supply);
+        if (plasma.x > 0.0)
         {
-            float3 mid = x + v * (0.5 * dl);
-            float3 inPlane = mid - N * dot(mid, N);
-            float rhoM = max(length(inPlane), 1.1547);
-            float omega = sqrt(0.19245 / (rhoM * rhoM * rhoM));
-            // Physical photon momentum is opposite to the traced backward ray.
-            float lambda = -dot(cross(mid, v), N);
+            float rhoM = max(plasma.y, 1.1547);
+            float omega = plasma.z;
             float gravity = sqrt(max(1.0 - 0.57735 / rhoM, 0.02));
             float shift = clamp(gravity / max(1.0 - omega * lambda, 0.15), 0.15, 2.8);
-            float columnDensity = emissivity * dl;
+            float columnDensity = plasma.x * dl;
             // The redshift scales the emitted temperature as well as the
             // bolometric intensity (I_obs = g^4 I_em), so the approaching side
             // is both brighter and hotter in colour.
             float emittedTemperature = innerTemperature * pow(1.1547 / rhoM, 0.75);
             float observedTemperature = clamp(emittedTemperature * shift, 800.0, 60000.0);
             float beaming = shift * shift * shift * shift;
-            float weight = columnDensity * beaming;
+            // Adjacent bands overlap with zero slope at each boundary.
+            // Their weights sum to one, so beaming enters exactly once.
+            float cool = 1.0 - smoothstep(0.62, 0.88, shift);
+            float hot = smoothstep(0.94, 1.20, shift);
+            float3 weight = float3(cool, 1.0 - cool - hot, hot) * (columnDensity * beaming);
             radiance += weight;
             temperatureMoment += weight * observedTemperature;
             depth += columnDensity * 0.56;
@@ -278,8 +309,15 @@ float4 BlackHoleEmission(float2 uv)
         if (nextR2 > D * D && dot(x, v) > 0.0) break;
     }
 
-    float meanTemperature = temperatureMoment / max(radiance, 1e-6);
-    float3 color = BlackbodyLinear(meanTemperature) * radiance;
+    // Integrate the visible spectrum only for occupied bands, once per
+    // ray. Combine the results in linear light before the telescope beam.
+    float3 color = float3(0.0, 0.0, 0.0);
+    for (int band = 0; band < 3; ++band)
+    {
+        float energy = radiance[band];
+        if (energy > 0.0)
+            color += BlackbodyLinear(temperatureMoment[band] / energy) * energy;
+    }
     float fade = (disk.z / sqrt(disk.y)) * (1.0 - smoothstep(2.75, 3.1, distanceToHole));
     return float4(color * fade, depth * fade);
 }
@@ -361,14 +399,32 @@ float3 LensSky(float2 uv)
         if (r2 >= 15.6025) continue;
         float r = sqrt(r2);
         float pixel = min(0.4, target.w / hole.z);
-        float2 tile = q * 0.125 + 0.5;
-        float4 beam = ReadBeam(float2((float(j) + tile.x) / 32.0, tile.y));
+        float2 atlas = float2(512.0, 384.0);
+        float2 origin = float2(float(uint(j) & 7u), float(uint(j) >> 3u)) * 64.0;
+        float4 beam = ReadBeam((origin + clamp(q * 8.0 + 32.0, 0.5, 63.5)) / atlas);
+        // Blend in projected size and radial distance. The threshold rises
+        // with the fifth-largest disk, preventing a pop when ranks swap.
+        if (radiusPixels > holeBlur.z && r < 1.85)
+        {
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                if (int(holeFocus[slot]) != j) continue;
+                float2 focus = float2(float(slot) * 128.0 + 64.0, 320.0) + q * 32.0;
+                float blend = smoothstep(holeBlur.z, holeBlur.z + 8.0, radiusPixels)
+                            * (1.0 - smoothstep(1.48, 1.85, r));
+                beam = lerp(beam, ReadBeam(focus / atlas), blend);
+            }
+        }
         // Compress the brightest knots before the scene's exposure and bloom.
         // Optical depth is accumulated separately from radiance.
         float3 raw = max(beam.rgb, 0.0);
         float light = dot(raw, float3(0.2126, 0.7152, 0.0722));
         float contrast = 0.015 + 0.985 * smoothstep(0.38, 1.08 + 0.25 * pixel, r);
-        float mapped = contrast * 2.75 * light / (light + 0.85);
+        // A subpixel disk needs its energy concentrated in a few samples.
+        // As the crescent resolves, leave headroom for bloom and the film
+        // shoulder so the hot arc keeps its colour and turbulent structure.
+        float detail = smoothstep(1.2, 10.0, radiusPixels);
+        float mapped = contrast * lerp(2.75, 1.10, detail) * light / (light + lerp(0.85, 1.05, detail));
         float3 plasma = raw * (mapped / max(light, 1e-6));
         sky = sky * exp(-beam.a * resolved) + plasma * resolved;
     }
